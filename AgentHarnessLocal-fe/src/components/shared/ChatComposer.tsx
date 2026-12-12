@@ -1,10 +1,9 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Form giao diện, chọn mô hình và menu phê duyệt dùng chung ===
 import { useTranslation } from '../../effects/useTranslation.effect';
-import { useId } from 'react';
 import type { ChangeEvent, FormEvent, KeyboardEvent } from 'react';
 import type { ApprovalMode, ChatAttachment, ChatAttachmentKind, ChatModel } from '../../config/chat.config';
 import { Icon } from '../ui/Icon';
-import { SelectField } from '../ui/SelectField';
+import {ChatModelMenu} from './ChatModelMenu';
 import { ChatAttachmentMenu } from './ChatAttachmentMenu';
 import { ChatAttachmentList } from './ChatAttachmentList';
 import { ChatPermissionMenu } from './ChatPermissionMenu';
@@ -17,6 +16,11 @@ interface ChatComposerProps {
   onRemoveAttachment: (id: string) => void;
   approvalMode: ApprovalMode;
   modelId: string | null;
+  thinking:boolean;
+  sending?:boolean;
+  onStop?:()=>void;
+  onManageModels?:()=>void;
+  onThinkingChange:(value:boolean)=>void;
   models: readonly ChatModel[];
   onDraftChange: (value: string) => void;
   onApprovalChange: (mode: ApprovalMode) => void;
@@ -26,17 +30,17 @@ interface ChatComposerProps {
 
 const EMPTY_ATTACHMENTS: readonly ChatAttachment[] = [];
 
-export function ChatComposer({ draft, attachments = EMPTY_ATTACHMENTS, onAddAttachments, onRemoveAttachment, approvalMode, modelId, models, onDraftChange, onApprovalChange, onModelChange, onSend }: ChatComposerProps) {
+export function ChatComposer({ draft, attachments = EMPTY_ATTACHMENTS, onAddAttachments, onRemoveAttachment, approvalMode, modelId, models, thinking, sending=false, onStop, onThinkingChange, onManageModels, onDraftChange, onApprovalChange, onModelChange, onSend }: ChatComposerProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
   const t = useTranslation();
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: ID độc lập cho bộ chọn mô hình ===
-  const modelFieldId = useId();
+
 
   // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Không tạo option mẫu khi chưa có mô hình ===
-  const options = models.map((model) => ({ value: model.id, label: model.name }));
+
   const selectedModel = models.find((model) => model.id === modelId);
-  const canSend = Boolean((draft.trim() || attachments.length > 0) && selectedModel);
-  const modelTitle = models.length === 0 ? t("No model configured") : t("Model");
+  const canSend = !sending && Boolean((draft.trim() || attachments.length > 0) && selectedModel);
+
   const sendTitle = selectedModel ? t("Send message") : t("No model configured");
 
   // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Enter gửi khi đủ điều kiện, Shift+Enter giữ xuống dòng ===
@@ -60,17 +64,16 @@ export function ChatComposer({ draft, attachments = EMPTY_ATTACHMENTS, onAddAtta
   return (
     <form className="chat-composer" onSubmit={handleSubmit} aria-label={t("Compose a message")}>
       <ChatAttachmentList attachments={attachments} onRemove={onRemoveAttachment} />
-      <textarea className="chat-composer-input" aria-label={t("Message")} placeholder={t("Message Agent…")} value={draft} onChange={handleChange} onKeyDown={handleKeyDown} rows={1} />
+      <textarea disabled={sending} className="chat-composer-input" aria-label={t("Message")} placeholder={t("Message Agent…")} value={draft} onChange={handleChange} onKeyDown={handleKeyDown} rows={1} />
       <div className="chat-composer-toolbar">
-        <div className="chat-composer-actions">
+        <div className="chat-composer-actions" inert={sending||undefined}>
           <ChatAttachmentMenu onAdd={onAddAttachments} />
           <ChatPermissionMenu value={approvalMode} onChange={onApprovalChange} />
         </div>
         <div className="chat-composer-controls">
-          <div className="chat-model-picker">
-            <SelectField id={modelFieldId} label={t("Model")} title={modelTitle} value={selectedModel?.id ?? ''} options={options} onChange={onModelChange} disabled={models.length === 0} />
-          </div>
-          <button className="chat-send-button" type="submit" aria-label={t("Send message")} disabled={!canSend} data-tooltip={sendTitle}><Icon name="send" /></button>
+          <button type="button" className="chat-thinking-toggle" role="switch" aria-checked={thinking} disabled={sending||!selectedModel?.thinking} aria-label={t('Thinking')} data-tooltip={t(selectedModel?.thinking?'Toggle Thinking':'This model does not support Thinking.')} onClick={()=>onThinkingChange(!thinking)}><Icon name="sparkles" /><span>{t('Thinking')}</span></button>
+          <ChatModelMenu disabled={sending} models={models} value={selectedModel?.id??null} onChange={onModelChange} onManageModels={onManageModels} />
+          {sending?<button className="chat-send-button" type="button" aria-label={t('Stop response')} disabled={!onStop} data-tooltip={t('Stop response')} onClick={onStop}><Icon name="stop" /></button>:<button className="chat-send-button" type="submit" aria-label={t("Send message")} disabled={!canSend} data-tooltip={sendTitle}><Icon name="send" /></button>}
         </div>
       </div>
     </form>

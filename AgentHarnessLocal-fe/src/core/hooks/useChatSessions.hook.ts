@@ -1,12 +1,19 @@
-// === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: React và kiểu dữ liệu tĩnh; chưa gọi API phiên chat ===
+// === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Điều phối phiên đã lưu và request chat qua native bridge ===
 import { useEffect, useRef, useState } from 'react';
-import { CHAT_MODELS, DEFAULT_APPROVAL_MODE, NEW_CHAT_TITLE } from '../../config/chat.config';
-import type { ApprovalMode, ChatAttachment, ChatAttachmentKind, ChatFolder, ChatMessage, ChatPageContext, ChatSession } from '../../config/chat.config';
+import {runStoredChatCode} from '../services/runCode.service';
+import {writeClipboard} from '../../api/clipboard.api';
+import { DEFAULT_APPROVAL_MODE, NEW_CHAT_TITLE } from '../../config/chat.config';
+import type { ApprovalMode, ChatAttachment, ChatAttachmentKind, ChatFolder, ChatPageContext, ChatSession } from '../../config/chat.config';
 import { SESSION_SAVE_DELAY_MS } from '../../config/storage.config';
 import { SessionPersistence, storageBootstrap, deserializeSession, persistStorageMutation, hasPendingStorageMutation } from '../services/sessionPersistence.service';
+import {useChatRequests} from './useChatRequests.hook';
+import {createChatModelActions} from '../services/chatModels.service';
+import {useModelCatalog} from './useModelCatalog.hook';
+import {chatModels} from '../utils/models.util';
+import {cloneChatSession} from '../utils/cloneChatSession.util';
 import { getAutoChatTitle } from '../utils/getAutoChatTitle.util';
-
 export function useChatSessions(initialSessionId?: string) {
+  const {catalog}=useModelCatalog();const models=chatModels(catalog);
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Giữ phiên khi đóng/mở panel trong cùng layout ===
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [folders, setFolders] = useState<ChatFolder[]>([]);
@@ -32,8 +39,8 @@ export function useChatSessions(initialSessionId?: string) {
     }
   };
   const newId = () => crypto.randomUUID();
+  const requests=useChatRequests({get:id=>deleted.current.has(id)?undefined:sessionsRef.current.find(s=>s.id===id),model:id=>models.find(m=>m.id===id)??models.find(m=>m.id===catalog.defaultModelId),flush:flushChat,commit:commitChat});
   const activeSessionRef = useRef<string | null>(null);
-
   // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Khôi phục metadata, tải thân phiên khi chọn và ghi thay đổi ===
   useEffect(() => {
     mounted.current = true;
@@ -122,8 +129,12 @@ export function useChatSessions(initialSessionId?: string) {
   useEffect(() => {
     if (!storageLoading && window.desktop?.saveState && !initialSessionId) void persistStorageMutation('state-active-session', () => window.desktop!.saveState!({activeSessionId})).catch(reportError);
   }, [activeSessionId, storageLoading, initialSessionId]);
-
   // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Nạp phiên và áp dụng thao tác sau khi đủ dữ liệu ===
+  // Ghi snapshot trước khi gửi để không mất bản nháp nếu app đóng hoặc API lỗi.
+  async function flushChat(value:ChatSession){if(!persistence.current)throw {code:'native_only'};persistence.current.schedule(value);try{await persistence.current.flush();}catch{throw {code:'storage'};}}
+  // Snapshot native trả lời vẫn đi qua hàng đợi CAS đang có, không ghi đè dữ liệu cửa sổ khác.
+  async function commitChat(value:ChatSession){if(!mounted.current||deleted.current.has(value.id))throw {code:'session'};persisted.current.set(value.id,value);sessionsRef.current=sessionsRef.current.map(s=>s.id===value.id?value:s);setSessions(items=>items.map(s=>s.id===value.id?value:s));await flushChat(value);}
+  function sendMessage(id:string|null=activeSessionRef.current){const session=sessionsRef.current.find(s=>s.id===id);if(!id||!session||!models.some(m=>m.id===session.modelId||m.id===catalog.defaultModelId))return false;return requests.send(id);}
   // Tải thân phiên đúng một lần khi cần, giữ stub khỏi luồng ghi cho tới khi đọc thành công.
   function ensureHydrated(id: string): Promise<void> {
     if (hydrated.current.has(id) || !window.desktop?.loadSession) return Promise.resolve();
@@ -154,7 +165,6 @@ export function useChatSessions(initialSessionId?: string) {
     }
     setSessions(items => items.map(item => item.id === id ? update(item) : item));
   }
-
   // Giữ toàn bộ nội dung cục bộ dưới UUID mới, sau đó cho phép đọc lại phiên gốc từ native.
   function saveAsNewSession(targetId: string | null = conflictSessionIds[0] ?? activeSessionRef.current) {
     if (!targetId) return null;
@@ -174,18 +184,16 @@ export function useChatSessions(initialSessionId?: string) {
     setStorageError(null);
     return id;
   }
-
   // Tạo phiên ở đầu danh sách Gần đây, không tự tạo nội dung hội thoại giả.
   function createSession(folderId: string | null = null) {
     const id = newId();
     hydrated.current.add(id);
     changed.current.add(id);
-    setSessions((items) => [{ id, title: NEW_CHAT_TITLE, titleMode: 'auto', folderId, pinned: false, archived: false, draft: '', approvalMode: DEFAULT_APPROVAL_MODE, modelId: null, messages: [], attachments: [] }, ...items]);
+    setSessions((items) => [{ id, title: NEW_CHAT_TITLE, titleMode: 'auto', folderId, pinned: false, archived: false, draft: '', approvalMode: DEFAULT_APPROVAL_MODE, modelId: catalog.defaultModelId, messages: [], attachments: [] }, ...items]);
     activeSessionRef.current = id;
     setActiveSessionId(id);
     return id;
   }
-
   // Tạo dự án sau khi form xác nhận; trả ID để core gắn cây thư mục.
   function createFolder(title: string) {
     if (!title.trim()) return null;
@@ -193,39 +201,34 @@ export function useChatSessions(initialSessionId?: string) {
     setFolders((items) => [...items, folder]);
     return folder.id;
   }
-
   // Đổi tên dự án sau khi EditValueDialog xác nhận, không sửa trực tiếp trên danh sách.
   function renameFolder(id: string, title: string) {
     if (!title.trim()) return;
     setFolders((items) => items.map((item) => item.id === id ? { ...item, title: title.trim() } : item));
     if (typeof window !== 'undefined' && window.desktop?.saveProject) void persistStorageMutation(`project-rename:${id}`, () => window.desktop!.saveProject!({id, title: title.trim()})).catch(reportError);
   }
-
   // Ghim chỉ đổi cách nhóm hiển thị, không nhân bản một phiên thành nhiều dữ liệu.
   function togglePin(id: string) {
     updateSession(id, (item) => ({ ...item, pinned: !item.pinned }));
   }
-
   // Tên hiển thị dùng chung trong Đã ghim, Thư mục và Gần đây.
   function renameSession(id: string, title: string) {
     if (!title.trim()) return;
     updateSession(id, (item) => ({ ...item, title: title.trim(), titleMode: 'custom' }));
   }
-
   // Di chuyển phiên về thư mục hoặc về danh sách không phân thư mục.
   function moveSession(id: string, folderId: string | null) {
     updateSession(id, (item) => ({ ...item, folderId }));
   }
-
   // Xóa một nguồn dữ liệu chung để phiên biến mất khỏi Ghim, Dự án và Gần đây cùng lúc.
   function deleteSession(id: string) {
+    void requests.cancel(id);
     deleted.current.add(id);
     void persistence.current?.delete(id).catch(reportError);
     setSessions((items) => items.filter((item) => item.id !== id));
     if (activeSessionRef.current === id) activeSessionRef.current = null;
     setActiveSessionId((current) => current === id ? null : current);
   }
-
   // Chọn phiên hiện có, đồng bộ tham chiếu cho các thao tác liên tiếp trong cùng một sự kiện.
   function selectSession(id: string) {
     if (!sessions.some((session) => session.id === id)) return;
@@ -233,27 +236,19 @@ export function useChatSessions(initialSessionId?: string) {
     setActiveSessionId(id);
     if (typeof window !== 'undefined' && window.desktop?.loadSession) void ensureHydrated(id).catch(() => {});
   }
-
   // Giữ bản nháp theo phiên; nhập ở màn trống mới khởi tạo một phiên thật trong bộ nhớ.
   function setDraft(value: string, targetId: string | null = activeSessionRef.current) {
     if (!value && !targetId) return;
     const id = targetId ?? createSession();
     updateSession(id, (session) => ({ ...session, draft: value, title: session.titleMode !== 'custom' && session.messages.length === 0 ? getAutoChatTitle(value) : session.title }));
   }
-
   // Lưu chế độ của phiên; lựa chọn này chưa tự cấp quyền thực thi công cụ hoặc quyền OS.
   function setApprovalMode(mode: ApprovalMode, targetId: string | null = activeSessionRef.current) {
     const id = targetId ?? createSession();
     updateSession(id, (session) => ({ ...session, approvalMode: mode }));
   }
-
-  // Chỉ nhận ID đã có trong danh sách mô hình được cấu hình.
-  function setModel(modelId: string, targetId: string | null = activeSessionRef.current) {
-    if (!CHAT_MODELS.some((model) => model.id === modelId)) return;
-    const id = targetId ?? createSession();
-    updateSession(id, (session) => ({ ...session, modelId }));
-  }
-
+  // Model/Thinking dùng chung cho chat chính và chat tách, vẫn cập nhật qua hàng đợi phiên.
+  const {setModel,setThinking}=createChatModelActions({sessions,models,defaultModelId:catalog.defaultModelId,activeId:()=>activeSessionRef.current,createSession,updateSession});
   // Giữ File thật theo phiên; thư mục được nhóm theo đường dẫn mà bộ chọn cung cấp.
   function addAttachments(files: File[], kind: ChatAttachmentKind, targetId: string | null = activeSessionRef.current) {
     if (!files.length) return;
@@ -264,23 +259,8 @@ export function useChatSessions(initialSessionId?: string) {
       : files.map((file) => ({ id: newId(), name: file.name, kind: 'file', files: [file] }));
     updateSession(id, (session) => ({ ...session, attachments: [...session.attachments, ...attachments] }));
   }
-
   // Gỡ bản tham chiếu đính kèm, không thay đổi dữ liệu trên filesystem.
-  function removeAttachment(attachmentId: string, targetId: string | null = activeSessionRef.current) {
-    const id = targetId;
-    if (!id) return;
-    updateSession(id, (session) => ({ ...session, attachments: session.attachments.filter((item) => item.id !== attachmentId) }));
-  }
-
-  // Chặn gửi khi chưa có mô hình; không xóa bản nháp hoặc tạo phản hồi Agent giả.
-  function sendMessage(targetId: string | null = activeSessionRef.current) {
-    const session = sessions.find((item) => item.id === targetId);
-    if (!session || (!session.draft.trim() && !session.attachments.length) || !CHAT_MODELS.some((model) => model.id === session.modelId)) return false;
-    const message: ChatMessage = { id: newId(), role: 'user', content: session.draft.trim(), attachments: session.attachments };
-    updateSession(session.id, item => ({ ...item, draft: '', attachments: [], messages: [...item.messages, message] }));
-    return true;
-  }
-
+  function removeAttachment(attachmentId:string,targetId:string|null=activeSessionRef.current){if(targetId)updateSession(targetId,session=>({...session,attachments:session.attachments.filter(item=>item.id!==attachmentId)}));}
   // Phân nhánh bằng bản sao độc lập của lịch sử/bản nháp; File bất biến giữ tham chiếu thật.
   function branchSession(id: string) {
     const source = sessions.find((item) => item.id === id);
@@ -291,34 +271,30 @@ export function useChatSessions(initialSessionId?: string) {
     const branchId = newId();
     hydrated.current.add(branchId);
     changed.current.add(branchId);
-    const copyAttachments = (items: ChatAttachment[]) => items.map((item) => ({ ...item, id: newId(), files: [...item.files] }));
-    const branch: ChatSession = { ...source, id: branchId, revision:0, title: `Branch of ${source.title}`, titleMode: 'custom', pinned: false, archived: false, attachments: copyAttachments(source.attachments), messages: source.messages.map((message) => ({ ...message, id: newId(), attachments: message.attachments ? copyAttachments(message.attachments) : undefined })) };
+    const branch=cloneChatSession(source,branchId,newId);
     setSessions((items) => [branch, ...items]);
     activeSessionRef.current = branchId;
     setActiveSessionId(branchId);
     return branchId;
   }
-
   // Lưu trữ không xóa lịch sử, bản nháp, tệp hoặc liên kết dự án.
   function archiveSession(id: string) {
     updateSession(id, (item) => ({ ...item, archived: true }));
     if (activeSessionRef.current === id) { activeSessionRef.current = null; setActiveSessionId(null); }
   }
-
   // Khôi phục phiên vào đúng nhóm ban đầu.
-  function restoreSession(id: string) {
-    updateSession(id, (item) => ({ ...item, archived: false }));
-  }
-
+  function restoreSession(id:string){updateSession(id,item=>({...item,archived:false}));}
   // Ràng buộc callback theo ID để cửa sổ tách không sửa nhầm phiên đang chọn ở cửa sổ chính.
   function sessionContext(id: string | null, fallbackFolderId: string | null = null): ChatPageContext {
     const session = sessions.find((item) => item.id === id) ?? null;
-    const folderId = session?.folderId ?? fallbackFolderId;
-    return { session: session && (typeof window === 'undefined' || !window.desktop?.loadSession || hydrated.current.has(session.id)) ? session : null, loading: storageLoading || !!(session && !hydrated.current.has(session.id) && typeof window !== 'undefined' && window.desktop?.loadSession), projectName: folders.find((folder) => folder.id === folderId)?.title, models: CHAT_MODELS,
+    const folderId = session ? session.folderId : fallbackFolderId;
+    const request=requests.state(id);
+    const modelId=models.some(m=>m.id===session?.modelId)?session!.modelId:catalog.defaultModelId;
+    const presented=session?{...session,modelId,thinking:!!(session.thinking&&models.find(m=>m.id===modelId)?.thinking)}:null;
+    return { onRunCode:id&&typeof window!=='undefined'&&window.desktop?.runtime==='tauri'?(code,language)=>runStoredChatCode(id,code,language,{get:id=>deleted.current.has(id)?undefined:sessionsRef.current.find(item=>item.id===id),flush:flushChat}):undefined,onCopyCode:writeClipboard,onCopyMessage:async messageId=>{const message=session?.messages.find(item=>item.id===messageId);if(message)await writeClipboard(message.content);},partial:request.partial,sending:request.pending,requestError:request.error,onStop:id&&request.canStop?()=>{void requests.cancel(id);}:undefined,onRetry:id?()=>{void requests.retry(id);}:undefined,session: session && (typeof window === 'undefined' || !window.desktop?.loadSession || hydrated.current.has(session.id)) ? presented : null, loading: storageLoading || !!(session && !hydrated.current.has(session.id) && typeof window !== 'undefined' && window.desktop?.loadSession), projectName: folders.find((folder) => folder.id === folderId)?.title, models, defaultModelId:catalog.defaultModelId,
       onDraftChange: (value) => setDraft(value, id), onApprovalChange: (mode) => setApprovalMode(mode, id),
-      onModelChange: (modelId) => setModel(modelId, id), onSend: () => sendMessage(id),
+      onThinkingChange: value=>setThinking(value,id), onModelChange: (modelId) => setModel(modelId, id), onSend: () => sendMessage(id),
       onAddAttachments: (files, kind) => addAttachments(files, kind, id), onRemoveAttachment: (attachmentId) => removeAttachment(attachmentId, id) };
   }
-
   return { storageLoading, storageError, loadingSessionId, conflictSessionIds, saveAsNewSession, branchSession, archiveSession, restoreSession, sessionContext, sessions, folders, activeSessionId, deleteSession, createSession, createFolder, renameFolder, togglePin, renameSession, moveSession, selectSession, setDraft, setApprovalMode, setModel, sendMessage, addAttachments, removeAttachment };
 }

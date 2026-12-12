@@ -1,0 +1,57 @@
+/* Markdown chat dùng cùng font, syntax tokens và controls của cửa sổ Code. */
+.chat-markdown {white-space:normal;min-width:0;overflow-wrap:anywhere;}
+.chat-markdown>:first-child {margin-top:0;}
+.chat-markdown>:last-child {margin-bottom:0;}
+.chat-markdown :is(p,ul,ol,blockquote,table,hr) {margin-block:var(--space-3);}
+.chat-markdown :is(h1,h2,h3,h4,h5,h6) {margin:var(--space-4) 0 var(--space-2);font-size:var(--font-panel-heading);font-weight:600;line-height:1.5;}
+.chat-markdown :is(ul,ol) {padding-inline-start:var(--space-dialog);}
+.chat-markdown li+li {margin-top:var(--space-2);}
+.chat-markdown li>p {margin-block:var(--space-2);}
+.chat-markdown a {color:var(--color-accent-text);text-decoration:underline;text-underline-offset:var(--size-border);}
+.chat-markdown blockquote {margin-inline:0;padding-inline-start:var(--space-3);border-inline-start:var(--size-border) solid var(--color-border);color:var(--color-secondary);}
+.chat-markdown hr {border:0;border-top:var(--size-border) solid var(--color-border);}
+.chat-inline-code {padding:var(--space-menu-row-block) var(--space-menu-inset);border-radius:var(--radius-small);background:var(--color-sidebar);font:var(--font-code-size) var(--font-code);white-space:break-spaces;}
+.chat-code-block {min-width:0;max-width:100%;margin-block:var(--space-3);border:var(--size-border) solid var(--color-border);border-radius:var(--radius-dialog);overflow:hidden;background:var(--color-bg);}
+.chat-code-block>summary {display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);min-height:var(--size-control);padding:var(--space-menu-row-block) var(--space-control-inline);background:var(--color-sidebar);border-bottom:var(--size-border) solid var(--color-border);color:var(--color-secondary);font-size:var(--font-caption);}
+.chat-code-block .code-source {max-width:100%;min-height:0;overflow-x:auto;white-space:pre;tab-size:2;scrollbar-width:thin;scrollbar-color:var(--color-border) transparent;}
+.chat-code-block .ui-field-error {padding:var(--space-2) var(--space-3);}
+.chat-markdown-table {max-width:100%;overflow-x:auto;}
+.chat-markdown table {width:100%;border-collapse:collapse;font-size:var(--font-body);}
+.chat-markdown :is(th,td) {padding:var(--space-2) var(--space-3);border:var(--size-border) solid var(--color-border);text-align:start;}
+.chat-markdown th {background:var(--color-sidebar);font-weight:500;}
+.chat-markdown input[type="checkbox"] {accent-color:var(--color-accent);}
+
+/* Thinking như một hoạt động có thể mở rộng; mũi tên ở mép phải và nhánh con giữ nội dung dài. */
+.chat-thinking {min-width:0;margin-bottom:var(--space-3);color:var(--color-secondary);font-size:var(--font-caption);}
+.chat-thinking>summary {display:flex;align-items:center;gap:var(--space-control-icon);min-height:var(--size-chat-row);padding:var(--space-menu-row-block) 0;list-style:none;cursor:pointer;}
+.chat-thinking>summary::-webkit-details-marker {display:none;}
+.chat-thinking>summary>.icon {width:var(--size-icon-small);height:var(--size-icon-small);flex-shrink:0;}
+.chat-thinking-time {white-space:nowrap;font-variant-numeric:tabular-nums;}
+.chat-thinking-chevron {margin-inline-start:auto;}
+.chat-thinking[open] .chat-thinking-chevron {transform:rotate(90deg);}
+.chat-thinking-body {margin-top:var(--space-2);margin-inline-start:var(--space-2);padding:var(--space-2) var(--space-control-inline);border-inline-start:var(--size-border) solid var(--color-border);max-height:var(--size-chat-thinking);overflow:auto;scrollbar-width:thin;}
+.chat-thinking-body>.chat-markdown {font-size:var(--font-caption);}
+.chat-thinking>summary:hover {color:var(--color-text);}
+.chat-thinking.is-thinking>summary>.icon:first-child {animation:chat-thinking-pulse var(--motion-thinking-pulse) ease-in-out infinite;}
+@keyframes chat-thinking-pulse {50%{opacity:.35;}}
+:root[data-motion="off"] .chat-thinking.is-thinking>summary>.icon:first-child,
+:root[data-motion="reduced"] .chat-thinking.is-thinking>summary>.icon:first-child {animation:none;}
+@media(prefers-reduced-motion:reduce){.chat-thinking.is-thinking>summary>.icon:first-child{animation:none;}}
+.chat-code-actions {display:flex;align-items:center;gap:var(--space-2);}
+.chat-code-actions .ui-icon-button:disabled {opacity:.4;cursor:default;}
+
+/* Code và kết quả có thể thu gọn độc lập, cùng ngôn ngữ hoạt động của Thinking. */
+.chat-code-block>summary {cursor:pointer;list-style:none;}
+.chat-code-block>summary::-webkit-details-marker,.chat-code-result>summary::-webkit-details-marker {display:none;}
+.chat-code-chevron {width:var(--size-icon-small);height:var(--size-icon-small);flex-shrink:0;}
+:is(.chat-code-block,.chat-code-result)[open]>summary .chat-code-chevron {transform:rotate(90deg);}
+.chat-code-result {min-width:0;border:var(--size-border) solid var(--color-border);border-radius:var(--radius-dialog);background:var(--color-bg);margin-block:var(--space-2) var(--space-3);overflow:hidden;}
+.chat-code-result>summary {display:flex;align-items:center;gap:var(--space-control-icon);padding:var(--space-2) var(--space-control-inline);list-style:none;cursor:pointer;font-size:var(--font-caption);color:var(--color-secondary);}
+.chat-code-result>summary>span {flex:1;min-width:0;}
+.chat-code-result>summary>.icon {width:var(--size-icon-small);height:var(--size-icon-small);}
+.chat-code-output {height:var(--size-code-result);min-height:0;max-width:100%;padding:var(--space-2) var(--space-control-inline);}
+.chat-code-result>footer {display:flex;align-items:center;justify-content:flex-end;gap:var(--space-2);padding:var(--space-2) var(--space-control-inline);font-size:var(--font-caption);color:var(--color-secondary);}
+.chat-code-result>footer>.icon {width:var(--size-icon-small);height:var(--size-icon-small);}
+.chat-code-result>footer.is-error {color:var(--color-danger);}
+
+.chat-code-preparing {display:flex;align-items:center;gap:var(--space-control-icon);color:var(--color-secondary);font-size:var(--font-caption);margin-block:var(--space-2);}

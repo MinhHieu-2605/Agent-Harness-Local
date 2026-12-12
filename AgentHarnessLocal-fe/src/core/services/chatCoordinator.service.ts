@@ -1,0 +1,46 @@
+// === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Một lượt chat có stream; không render UI hoặc thực thi công cụ ===
+import {CHAT_ATTACHMENT_BYTES} from '../../config/chatApi.config';
+import type {ChatApiBridge,ChatPartial,ChatReply} from '../../config/chatApi.config';
+import type {ChatSession,ChatModel,ChatMessage} from '../../config/chat.config';
+import {chatApiError} from '../utils/chatApi.util';
+interface Port {get:(id:string)=>ChatSession|undefined;model:(id:string|null)=>ChatModel|undefined;flush:(session:ChatSession)=>Promise<void>;commit:(session:ChatSession)=>Promise<void>;}
+interface Status {pending:boolean;error:string;partial?:ChatPartial;}
+interface Job {previousId?:string;requestId:string;cancelled:boolean;finished:boolean;partial?:ChatPartial;abort?:Promise<void>;}
+const IDLE:Status={pending:false,error:''};
+export class ChatCoordinator {
+ private jobs=new Map<string,Job>();private states=new Map<string,Status>();private listeners=new Set<()=>void>();
+ constructor(private api:Pick<ChatApiBridge,'begin'|'generate'|'cancel'|'release'>,private port:Port){}
+ subscribe(listener:()=>void){this.listeners.add(listener);return()=>{this.listeners.delete(listener);};}
+ getState(id:string){return this.states.get(id)??IDLE;}
+ owns(id:string){return this.jobs.has(id);}
+ canStop(id:string){const job=this.jobs.get(id);return !!job&&!job.cancelled&&!job.finished;}
+ private publish(id:string,value:Status){this.states.set(id,value);for(const listener of this.listeners)listener();}
+ // Delta chỉ thuộc lease hiện tại; snapshot cũ/trùng hoặc đến sau kết thúc không được hồi sinh UI.
+ acceptDelta(partial:ChatPartial){const job=this.jobs.get(partial.sessionId);if(!job||job.requestId!==partial.requestId||job.cancelled||job.finished||partial.sequence<=(job.partial?.sequence??0))return;job.partial=partial;this.publish(partial.sessionId,{pending:true,error:'',partial});}
+ // Lease trước khi dùng bản nháp; mọi lần retry giữ nguyên tin người dùng.
+ async send(id:string,retry=false):Promise<boolean>{
+  if(this.jobs.has(id))return false;let session=this.port.get(id);const model=session&&this.port.model(session.modelId);
+  if(!session||!model)return false;const last=session.messages.at(-1);if(retry?last?.role!=='user'&&last?.role!=='assistant':!session.draft.trim()&&!session.attachments.length)return false;
+  const job:Job={previousId:retry&&last?.role==='assistant'&&!last.interrupted?last.id:undefined,requestId:crypto.randomUUID(),cancelled:false,finished:false};this.jobs.set(id,job);this.publish(id,{pending:true,error:''});let leased=false;
+  try{
+   if(!retry)await validateAttachments(session);await this.port.flush(session);if(job.cancelled)throw {code:'cancelled'};
+   await this.api.begin({sessionId:id,requestId:job.requestId,modelId:model.id,thinking:!!(model.thinking&&session.thinking)});leased=true;if(job.cancelled)throw {code:'cancelled'};
+   if(!retry){const latest=this.port.get(id);if(!latest)throw {code:'session'};const message={id:crypto.randomUUID(),role:'user' as const,createdAt:Date.now(),content:session.draft.trim(),attachments:session.attachments};session={...latest,modelId:model.id,thinking:!!(model.thinking&&session.thinking),draft:'',attachments:[],messages:[...latest.messages,message]};await this.port.commit(session);}
+   if(retry&&(session.modelId!==model.id||session.thinking!==!!(model.thinking&&session.thinking))){const latest=this.port.get(id);if(!latest)throw {code:'session'};await this.port.commit({...latest,modelId:model.id,thinking:!!(model.thinking&&session.thinking)});}
+   if(job.cancelled)throw {code:'cancelled'};const reply=await this.api.generate(id,job.requestId,job.previousId);if(job.cancelled)throw {code:'cancelled'};job.finished=true;
+   this.publish(id,{pending:true,error:''});await this.commitReply(id,job,reply,false);this.publish(id,IDLE);return true;
+  }catch(error){
+   if(leased&&!job.finished){await this.capturePartial(id,job);if(job.partial&&(job.partial.content||job.partial.thinking)&&this.port.get(id)){this.publish(id,{pending:true,error:''});try{await this.commitReply(id,job,job.partial,true);}catch{error={code:'storage'};}}}
+   this.publish(id,{pending:false,error:chatApiError(job.cancelled?{code:'cancelled'}:error)});return false;
+  }finally{
+   if(leased)try{await this.api.release(id,job.requestId);}catch{/* Native owner cleanup/expiry releases abandoned jobs. */}
+   if(this.jobs.get(id)===job)this.jobs.delete(id);for(const listener of this.listeners)listener();
+  }
+ }
+ // Abort lấy phần cuối đã nhận từ Rust trước khi giải phóng lease/lưu đoạn dở dang.
+ private capturePartial(id:string,job:Job){if(!job.abort)job.abort=this.api.cancel(id,job.requestId).then(partial=>{if(partial&&partial.requestId===job.requestId&&partial.sessionId===id&&partial.sequence>=(job.partial?.sequence??0))job.partial=partial;}).catch(()=>{});return job.abort;}
+ private async commitReply(id:string,job:Job,reply:ChatReply,interrupted:boolean){if(job.previousId&&interrupted)return;const latest=this.port.get(id);if(!latest)throw {code:'session'};if(job.previousId&&latest.messages.at(-1)?.id!==job.previousId)throw {code:'session'};const rows=job.previousId||latest.messages.at(-1)?.interrupted?latest.messages.slice(0,-1):latest.messages;const message:ChatMessage={id:crypto.randomUUID(),role:'assistant',createdAt:Date.now(),content:reply.content,modelId:reply.modelId,modelName:reply.modelName,thinking:reply.thinking,thinkingMs:reply.thinkingMs,interrupted,requestId:job.requestId,streamSequence:job.partial?.sequence};await this.port.commit({...latest,messages:[...rows,message]});}
+ async cancel(id:string){const job=this.jobs.get(id);if(!job||job.finished||job.cancelled)return;job.cancelled=true;for(const listener of this.listeners)listener();await this.capturePartial(id,job);}
+ stopAll(){for(const id of this.jobs.keys())void this.cancel(id);}
+}
+async function validateAttachments(session:ChatSession){let total=0;for(const attachment of session.attachments)for(const file of attachment.files){total+=file.size;if(total>CHAT_ATTACHMENT_BYTES)throw {code:'context_limit'};const bytes=new Uint8Array(await file.arrayBuffer());try{if(bytes.includes(0))throw Error();new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw {code:'attachments'};}}}

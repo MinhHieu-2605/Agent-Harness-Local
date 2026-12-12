@@ -13,3 +13,5 @@ export const SETTINGS_SECTIONS = [
   { id: 'about', label: 'About', icon: 'file', group: 'Apex Local' },
 ] as const satisfies readonly { id: string; label: string; icon: IconName; group: typeof SETTINGS_GROUPS[number] }[];
 export type SettingsSectionId = typeof SETTINGS_SECTIONS[number]['id'];
+
+export const MODELS_SETTINGS_ROUTE='/settings?section=models';

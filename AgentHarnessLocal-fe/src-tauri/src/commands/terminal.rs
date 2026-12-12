@@ -68,3 +68,28 @@ pub async fn terminal_preferences(window:Webview,app:tauri::AppHandle)->Result<s
 pub fn host_closed(app:&tauri::AppHandle){
     if app.state::<TerminalRuntime>().detached.swap(false,Ordering::AcqRel){if let Some(main)=app.get_window("main"){let _=main.show();let _=main.set_focus();}let _=app.emit("terminal-owner-changed",false);}
 }
+
+// === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Clipboard GTK chạy trên main thread, không phụ thuộc quyền WebKit ===
+// Đọc CLIPBOARD bất đồng bộ để Wayland/X11 trả dữ liệu mà không chặn vòng lặp GTK.
+#[tauri::command]
+pub async fn terminal_clipboard_read(window:Webview,app:tauri::AppHandle)->Result<String,String>{
+    owner(&window,&app)?;
+    #[cfg(target_os="linux")]
+    {
+        let (sender,receiver)=std::sync::mpsc::channel();
+        app.run_on_main_thread(move||{
+            gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).request_text(move|_,text|{
+                let _=sender.send(text.unwrap_or_default().to_owned());
+            });
+        }).map_err(|error|error.to_string())?;
+        tauri::async_runtime::spawn_blocking(move||receiver.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_|"Clipboard reading timed out.".to_string())).await.map_err(|error|error.to_string())?
+    }
+    #[cfg(not(target_os="linux"))]
+    Err("Native terminal clipboard is supported on Linux.".into())
+}
+// Ghi nội dung được chọn, chỉ từ cửa sổ đang sở hữu Terminal.
+#[tauri::command]
+pub async fn terminal_clipboard_write(window:Webview,app:tauri::AppHandle,text:String)->Result<(),String>{
+    owner(&window,&app)?;
+    super::clipboard::write(app,text).await
+}

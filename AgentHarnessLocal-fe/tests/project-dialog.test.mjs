@@ -80,3 +80,19 @@ test('tạo nhiều dự án giữ đúng cây riêng; mở lại và đổi tê
   }
   assert.equal(renderToStaticMarkup(createElement(Scenario)), '<span>verified</span>');
 });
+
+test('new independent chat clears the previous tree; project chats restore only their own tree',()=>{
+ let projectA,projectB,chatA,chatB,loose;
+ function Scenario(){const p=useProjectWorkspace();const [step,next]=useState(0);
+ if(step===0){p.createProject('A',{name:'tree-a',entries:[]});next(1);}
+ else if(step===1){projectA=p.chat.folders[0].id;assert.equal(p.chat.sessions.find(s=>s.id===p.chat.activeSessionId)?.folderId,projectA);chatA=p.chat.createSession(projectA);next(2);}
+ else if(step===2){assert.equal(p.workspace.root.name,'tree-a');p.createProject('B',{name:'tree-b',entries:[]});next(3);}
+ else if(step===3){projectB=p.chat.folders[1].id;chatB=p.chat.createSession(projectB);next(4);}
+ else if(step===4){assert.equal(p.workspace.root.name,'tree-b');loose=p.chat.createSession();next(5);}
+ else if(step===5){assert.equal(p.workspace.root,null);assert.equal(p.workspace.activeProjectId,null);p.chat.selectSession(chatA);next(6);}
+ else if(step===6){assert.equal(p.workspace.root.name,'tree-a');p.chat.selectSession(chatB);next(7);}
+ else if(step===7){assert.equal(p.workspace.root.name,'tree-b');p.chat.selectSession(loose);next(8);}
+ else {assert.equal(p.workspace.root,null);assert.equal(p.chat.sessionContext(loose,projectA).projectName,undefined);}
+ return createElement('span',null,step===8?'verified':'pending');}
+ assert.equal(renderToStaticMarkup(createElement(Scenario)),'<span>verified</span>');
+});

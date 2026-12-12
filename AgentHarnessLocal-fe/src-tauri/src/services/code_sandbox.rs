@@ -1,0 +1,258 @@
+// === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Box Linux mỗi lần chạy: workspace sao chép, root/mạng/PID riêng ===
+use super::code_snapshot;
+use crate::config::{CODE_BOX_CACHE, CODE_BOX_ORPHAN_GRACE_SECS, TERMINAL_SHELL_GATE};
+use portable_pty::CommandBuilder;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+};
+pub struct CodeSandbox {
+    pub directory: PathBuf,
+    pub workspace: PathBuf,
+    control: PathBuf,
+}
+impl Drop for CodeSandbox {
+    fn drop(&mut self) {
+        remove_box(&self.directory);
+    }
+}
+fn remove_box(root: &Path) {
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        if !fs::symlink_metadata(&path)
+            .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
+        {
+            continue;
+        }
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o700));
+        if let Ok(entries) = fs::read_dir(&path) {
+            for entry in entries.flatten() {
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    pending.push(entry.path());
+                }
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
+fn cache_root() -> Result<PathBuf, String> {
+    let home = std::env::var_os("HOME").ok_or("A home directory is required for the box cache.")?;
+    let root = PathBuf::from(home).join(CODE_BOX_CACHE);
+    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    root.canonicalize().map_err(|e| e.to_string())
+}
+fn process_stamp(pid: u32) -> Option<String> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    stat.rsplit_once(") ")?
+        .1
+        .split_whitespace()
+        .nth(19)
+        .map(String::from)
+}
+pub fn cleanup_stale() {
+    let Ok(root) = cache_root() else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name
+            .strip_prefix("box-")
+            .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+            || !entry.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            continue;
+        }
+        let path = entry.path();
+        let owner = fs::read(path.join("owner.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+        let dead = if let Some(owner) = owner {
+            let pid = owner["pid"].as_u64().unwrap_or(0) as u32;
+            owner["stamp"]
+                .as_str()
+                .is_none_or(|stamp| process_stamp(pid).as_deref() != Some(stamp))
+        } else {
+            entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|time| time.elapsed().ok())
+                .is_some_and(|age| age.as_secs() > CODE_BOX_ORPHAN_GRACE_SECS)
+        };
+        if dead {
+            remove_box(&path);
+        }
+    }
+}
+impl CodeSandbox {
+    pub fn prepare(project: Option<&Path>) -> Result<Self, String> {
+        let cache = cache_root()?;
+        let directory = cache.join(format!("box-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&directory).map_err(|e| e.to_string())?;
+        let sandbox = Self {
+            workspace: directory.join("workspace"),
+            control: directory.join("control"),
+            directory,
+        };
+        fs::set_permissions(&sandbox.directory, fs::Permissions::from_mode(0o700))
+            .map_err(|e| e.to_string())?;
+        fs::write(
+            sandbox.directory.join("owner.json"),
+            serde_json::json!({"pid":std::process::id(),"stamp":process_stamp(std::process::id())})
+                .to_string(),
+        )
+        .map_err(|e| e.to_string())?;
+        for path in [&sandbox.workspace, &sandbox.control] {
+            fs::create_dir(path).map_err(|e| e.to_string())?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+                .map_err(|e| e.to_string())?;
+        }
+        if let Some(project) = project {
+            code_snapshot::copy_project(project, &sandbox.workspace, &cache)?;
+        }
+        let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+        fs::write(
+            sandbox.control.join("passwd"),
+            format!("sandbox:x:{uid}:{gid}:Sandbox:/home/sandbox:/bin/bash\n"),
+        )
+        .map_err(|e| e.to_string())?;
+        fs::write(sandbox.control.join("group"), format!("sandbox:x:{gid}:\n"))
+            .map_err(|e| e.to_string())?;
+        Ok(sandbox)
+    }
+    pub fn script(&self, extension: &str, code: &str) -> Result<PathBuf, String> {
+        let name = format!(".apex-run-{}.{extension}", uuid::Uuid::new_v4());
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(self.workspace.join(&name))
+            .map_err(|e| e.to_string())?;
+        file.write_all(code.as_bytes()).map_err(|e| e.to_string())?;
+        Ok(PathBuf::from("/workspace").join(name))
+    }
+    pub fn command(
+        &self,
+        bwrap: &Path,
+        runtime: &Path,
+        shell: &str,
+        extension: &str,
+        script: &Path,
+    ) -> Result<CommandBuilder, String> {
+        let runtime = runtime.canonicalize().map_err(|e| e.to_string())?;
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args(["-c", TERMINAL_SHELL_GATE, "apex-box"]);
+        command.arg(bwrap);
+        command.args([
+            "--unshare-all",
+            "--die-with-parent",
+            "--new-session",
+            "--cap-drop",
+            "ALL",
+            "--clearenv",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--symlink",
+            "usr/bin",
+            "/bin",
+            "--symlink",
+            "usr/sbin",
+            "/sbin",
+            "--symlink",
+            "usr/lib",
+            "/lib",
+        ]);
+        if Path::new("/usr/lib64").exists() {
+            command.args(["--symlink", "usr/lib64", "/lib64"]);
+        }
+        command.args([
+            "--proc",
+            "/proc",
+            "--remount-ro",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--tmpfs",
+            "/tmp",
+            "--dir",
+            "/home/sandbox",
+            "--dir",
+            "/etc",
+            "--dir",
+            "/run/apex-runtime",
+            "--hostname",
+            "apex-code-box",
+        ]);
+        command.arg("--bind");
+        command.arg(&self.workspace);
+        command.arg("/workspace");
+        for name in ["passwd", "group"] {
+            command.arg("--ro-bind");
+            command.arg(self.control.join(name));
+            command.arg(format!("/etc/{name}"));
+        }
+        command.args(["--ro-bind-try", "/etc/localtime", "/etc/localtime"]);
+        let name = match extension {
+            "py" => "python3",
+            "js" => "node",
+            "ps1" => "pwsh",
+            _ => "bash",
+        };
+        let inside = if shell == "powershell" {
+            command.arg("--ro-bind");
+            command.arg(
+                runtime
+                    .parent()
+                    .ok_or("PowerShell runtime directory is unavailable.")?,
+            );
+            command.arg("/run/apex-powershell");
+            PathBuf::from("/run/apex-powershell/pwsh")
+        } else {
+            let inside = PathBuf::from("/run/apex-runtime").join(name);
+            command.arg("--ro-bind");
+            command.arg(&runtime);
+            command.arg(&inside);
+            inside
+        };
+        for (key, value) in [
+            (
+                "PATH",
+                "/run/apex-runtime:/run/apex-powershell:/usr/local/bin:/usr/bin:/bin",
+            ),
+            ("HOME", "/home/sandbox"),
+            ("USER", "sandbox"),
+            ("LOGNAME", "sandbox"),
+            ("LANG", "C.UTF-8"),
+            ("TERM", "xterm-256color"),
+            ("TERM_PROGRAM", "ApexLocalBox"),
+            ("TMPDIR", "/tmp"),
+            ("PYTHONPATH", "/workspace"),
+            ("NODE_PATH", "/workspace/node_modules"),
+            ("POWERSHELL_TELEMETRY_OPTOUT", "1"),
+            ("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "1"),
+        ] {
+            command.args(["--setenv", key, value]);
+        }
+        command.args(["--chdir", "/workspace", "--"]);
+        command.arg(inside);
+        match extension {
+            "py" => {
+                command.arg("-u");
+            }
+            "ps1" => {
+                command.args(["-NoLogo", "-NoProfile", "-File"]);
+            }
+            _ => {}
+        }
+        command.arg(script);
+        Ok(command)
+    }
+}

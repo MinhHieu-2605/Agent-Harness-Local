@@ -1,0 +1,250 @@
+// === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Một yêu cầu mỗi phiên, có hủy HTTP và giữ lease đến khi FE lưu xong ===
+use super::stream_decoder::StreamChunk;
+use super::{
+    chat_types::{ChatEndpoint, ChatJob, ChatPartial},
+    types::ProbeError,
+};
+use crate::config::MODEL_CHAT_MAX_JOBS;
+use crate::config::MODEL_CHAT_STREAM_INTERVAL_MS;
+use std::{
+    collections::HashMap,
+    future::Future,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+use tokio::sync::oneshot;
+struct Active {
+    job: ChatJob,
+    endpoint: ChatEndpoint,
+    thinking: bool,
+    sender: Option<oneshot::Sender<()>>,
+    receiver: Option<oneshot::Receiver<()>>,
+    partial: ChatPartial,
+    emitted: Option<Instant>,
+    thinking_clock: Option<Instant>,
+}
+#[derive(Default)]
+pub struct ChatRuntime {
+    jobs: Mutex<HashMap<String, Active>>,
+}
+impl ChatRuntime {
+    // Đặt chỗ trước khi FE xóa bản nháp, ngăn gửi trùng từ chat chính và chat tách.
+    pub fn begin(
+        &self,
+        owner: &str,
+        session_id: &str,
+        request_id: &str,
+        endpoint: ChatEndpoint,
+        thinking: bool,
+    ) -> Result<(), ProbeError> {
+        let mut jobs = self.jobs.lock().map_err(|_| internal())?;
+        if jobs.contains_key(session_id) {
+            return Err(busy());
+        }
+        if jobs.len() >= MODEL_CHAT_MAX_JOBS {
+            return Err(ProbeError::new(
+                "capacity",
+                "Too many chats are waiting for a model. Wait or stop another response.",
+            ));
+        }
+        let (sender, receiver) = oneshot::channel();
+        jobs.insert(
+            session_id.into(),
+            Active {
+                job: ChatJob {
+                    session_id: session_id.into(),
+                    request_id: request_id.into(),
+                    owner: owner.into(),
+                },
+                partial: ChatPartial {
+                    session_id: session_id.into(),
+                    request_id: request_id.into(),
+                    sequence: 0,
+                    content: String::new(),
+                    thinking: String::new(),
+                    thinking_ms: None,
+                    model_id: endpoint.model_id.clone(),
+                    model_name: endpoint.model_name.clone(),
+                    parent_message_id: None,
+                },
+                emitted: None,
+                thinking_clock: None,
+                endpoint,
+                thinking,
+                sender: Some(sender),
+                receiver: Some(receiver),
+            },
+        );
+        Ok(())
+    }
+    // Receiver chỉ lấy được một lần; requestId và chủ sở hữu phải khớp lease đã đặt.
+    pub fn take(
+        &self,
+        owner: &str,
+        session_id: &str,
+        request_id: &str,
+    ) -> Result<(ChatEndpoint, bool, oneshot::Receiver<()>), ProbeError> {
+        let mut jobs = self.jobs.lock().map_err(|_| internal())?;
+        let active = jobs
+            .get_mut(session_id)
+            .filter(|active| {
+                active.job.owner == owner
+                    && active.job.request_id == request_id
+                    && active.sender.is_some()
+            })
+            .ok_or_else(cancelled)?;
+        let receiver = active.receiver.take().ok_or_else(busy)?;
+        Ok((active.endpoint.clone(), active.thinking, receiver))
+    }
+    // Gắn câu trả lời vào đúng tin người dùng trước khi bắt đầu nhận delta.
+    pub fn set_parent(
+        &self,
+        owner: &str,
+        id: &str,
+        request: &str,
+        parent: String,
+    ) -> Result<(), ProbeError> {
+        let mut jobs = self.jobs.lock().map_err(|_| internal())?;
+        let active = jobs
+            .get_mut(id)
+            .filter(|a| a.job.owner == owner && a.job.request_id == request && a.sender.is_some())
+            .ok_or_else(cancelled)?;
+        active.partial.parent_message_id = Some(parent);
+        Ok(())
+    }
+    // Lưu mọi phần nhận được, chỉ gộp việc phát sự kiện UI để không dồn hàng nghìn render mỗi giây.
+    pub fn append(
+        &self,
+        owner: &str,
+        id: &str,
+        request: &str,
+        delta: StreamChunk,
+    ) -> Option<ChatPartial> {
+        let mut jobs = self.jobs.lock().ok()?;
+        let active = jobs.get_mut(id).filter(|a| {
+            a.job.owner == owner && a.job.request_id == request && a.sender.is_some()
+        })?;
+        if !delta.thinking.is_empty()
+            && active.partial.content.is_empty()
+            && active.thinking_clock.is_none()
+        {
+            active.thinking_clock = Some(Instant::now());
+        }
+        if !delta.content.is_empty() {
+            if let Some(clock) = active.thinking_clock.take() {
+                active.partial.thinking_ms = Some(clock.elapsed().as_millis() as u64);
+            }
+        }
+        active.partial.content.push_str(&delta.content);
+        active.partial.thinking.push_str(&delta.thinking);
+        active.partial.sequence += 1;
+        if active.emitted.is_none_or(|time| {
+            time.elapsed() >= Duration::from_millis(MODEL_CHAT_STREAM_INTERVAL_MS)
+        }) {
+            active.emitted = Some(Instant::now());
+            Some(partial_snapshot(active))
+        } else {
+            None
+        }
+    }
+    pub fn partial(&self, owner: &str, id: &str, request: &str) -> Option<ChatPartial> {
+        let jobs = self.jobs.lock().ok()?;
+        jobs.get(id)
+            .filter(|a| a.job.owner == owner && a.job.request_id == request)
+            .map(partial_snapshot)
+    }
+    // Dừng HTTP nhưng giữ lease đến khi FE lưu phần dở dang và gọi release.
+    pub fn abort(
+        &self,
+        owner: &str,
+        id: &str,
+        request: &str,
+    ) -> Result<Option<ChatPartial>, ProbeError> {
+        let mut jobs = self.jobs.lock().map_err(|_| internal())?;
+        if let Some(active) = jobs
+            .get_mut(id)
+            .filter(|a| a.job.owner == owner && a.job.request_id == request)
+        {
+            if let Some(clock) = active.thinking_clock.take() {
+                active.partial.thinking_ms = Some(clock.elapsed().as_millis() as u64);
+            }
+            if let Some(sender) = active.sender.take() {
+                let _ = sender.send(());
+            }
+            return Ok(Some(partial_snapshot(active)));
+        }
+        Ok(None)
+    }
+    // Giải phóng cả lease đang chuẩn bị và request đang chờ, không ảnh hưởng phiên khác.
+    pub fn cancel(
+        &self,
+        owner: &str,
+        session_id: &str,
+        request_id: &str,
+    ) -> Result<(), ProbeError> {
+        let mut jobs = self.jobs.lock().map_err(|_| internal())?;
+        if jobs
+            .get(session_id)
+            .is_some_and(|active| active.job.owner == owner && active.job.request_id == request_id)
+        {
+            if let Some(mut active) = jobs.remove(session_id) {
+                if let Some(sender) = active.sender.take() {
+                    let _ = sender.send(());
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn cancel_session(&self, id: &str) {
+        if let Ok(mut jobs) = self.jobs.lock() {
+            jobs.remove(id);
+        }
+    }
+    pub fn cancel_owner(&self, owner: &str) -> Vec<ChatPartial> {
+        let Ok(mut jobs) = self.jobs.lock() else {
+            return Vec::new();
+        };
+        let ids: Vec<String> = jobs
+            .iter()
+            .filter(|(_, a)| a.job.owner == owner)
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| jobs.remove(&id).map(|active| partial_snapshot(&active)))
+            .collect()
+    }
+    pub fn snapshot(&self) -> Vec<ChatJob> {
+        if let Ok(jobs) = self.jobs.lock() {
+            jobs.values().map(|active| active.job.clone()).collect()
+        } else {
+            Vec::new()
+        }
+    }
+}
+// Thời gian đo từ thinking delta đầu tới text delta đầu, không tính thời gian nạp model.
+fn partial_snapshot(active: &Active) -> ChatPartial {
+    let mut partial = active.partial.clone();
+    if let Some(clock) = active.thinking_clock {
+        partial.thinking_ms = Some(clock.elapsed().as_millis() as u64);
+    }
+    partial
+}
+// Hủy thắng nếu cả phản hồi và lệnh dừng cùng sẵn sàng; drop future sẽ đóng HTTP đang chờ.
+pub async fn wait_for_reply<T>(
+    cancel: oneshot::Receiver<()>,
+    reply: impl Future<Output = Result<T, ProbeError>>,
+) -> Result<T, ProbeError> {
+    tokio::select! {biased;_=cancel=>Err(cancelled()),result=reply=>result}
+}
+fn internal() -> ProbeError {
+    ProbeError::new("internal", "Chat is temporarily unavailable.")
+}
+fn busy() -> ProbeError {
+    ProbeError::new("busy", "This chat is already waiting for a model response.")
+}
+fn cancelled() -> ProbeError {
+    ProbeError::new(
+        "cancelled",
+        "Response stopped. You can retry the last message.",
+    )
+}

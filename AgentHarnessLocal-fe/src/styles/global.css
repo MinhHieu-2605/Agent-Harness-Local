@@ -11,8 +11,10 @@
 @import './folder-window.css';
 @import './file-icons.css';
 @import './chat-window.css';
+@import './chat-markdown.css';
 @import './code-window.css';
 @import './settings.css';
+@import './models.css';
 @import './browser-window.css';
 @import './terminal.css';
 @import './motion.css';

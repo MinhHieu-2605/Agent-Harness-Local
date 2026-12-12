@@ -123,6 +123,12 @@
   --space-menu-inset: 6px;
   --size-menu-item: 36px;
   --size-dialog: 440px;
+  --size-model-dialog: 520px;
+  --size-scrollbar: 8px;
+  --size-activity-dot: 4px;
+  --size-chat-thinking: 240px;
+  --size-code-result: 200px;
+  --motion-thinking-pulse: 1.5s;
   --size-search-dialog: 520px;
   --size-search-results: 320px;
   --space-dialog: 24px;

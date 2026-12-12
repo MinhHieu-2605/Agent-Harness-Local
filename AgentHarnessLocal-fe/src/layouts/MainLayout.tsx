@@ -1,3 +1,5 @@
+import {MODELS_SETTINGS_ROUTE} from '../config/settings.config';
+import {useModelSettingsNavigation} from '../effects/useModelSettingsNavigation.effect';
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: State giao diện, router và thành phần điều hướng ===
 import { useMotionPresence,useMotionChange } from '../effects/useMotionPresence.effect';
 import { useTranslation } from '../effects/useTranslation.effect';
@@ -44,6 +46,7 @@ export function MainLayout() {
   // === [TẦNG 3 - BỐI CẢNH HỆ THỐNG & STORE]: Đọc màn đang chọn từ URL ===
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
+  useModelSettingsNavigation(navigate);
 
   // Hook giữ phiên/thư mục trong layout; đóng panel không tháo state của useChatSessions.
   const projects = useProjectWorkspace();
@@ -76,7 +79,7 @@ export function MainLayout() {
   const panelPresence=useMotionPresence<HTMLElement>(isPanelOpen,'left');
   const pageMotion=useMotionChange(`${pathname}${search}:${fileViewer.view}:${fileViewer.view==='code'?fileViewer.activeId:chat.activeSessionId}`);
   const hasFolder = workspace.root !== null;
-  const chatContext: ChatPageContext = chat.sessionContext(chat.activeSessionId, workspace.activeProjectId);
+  const chatContext: ChatPageContext = {...chat.sessionContext(chat.activeSessionId, workspace.activeProjectId),onManageModels:()=>navigate(MODELS_SETTINGS_ROUTE)};
   const activeProject = chat.folders.find((project) => project.id === workspace.activeProjectId);
 
   // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Kéo panel chỉ cập nhật chiều rộng DOM ===
@@ -184,7 +187,7 @@ export function MainLayout() {
         {isSettingsPage && <SettingsSidebar activeId={settingsSection.id} onSelect={handleSettingsSection} />}
       </aside>
       {detachedChat.error && <p className="chat-action-notice" role="alert">{detachedChat.error}</p>}
-      {detachedChat.target && <DetachedChatWindow target={detachedChat.target} context={chat.sessionContext(detachedChat.target.sessionId)} />}
+      {detachedChat.target && <DetachedChatWindow target={detachedChat.target} context={{...chat.sessionContext(detachedChat.target.sessionId),onManageModels:()=>navigate(MODELS_SETTINGS_ROUTE)}} />}
       {windowControls.error && <p className="chat-action-notice" role="alert">{windowControls.error}</p>}
       <TooltipLayer />
       {fileViewer.storageError && <p className="chat-action-notice" role="alert">{fileViewer.storageError}</p>}

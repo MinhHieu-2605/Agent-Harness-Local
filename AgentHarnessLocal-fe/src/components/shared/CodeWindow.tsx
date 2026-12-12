@@ -2,7 +2,7 @@
 import { useTranslation } from '../../effects/useTranslation.effect';
 import { memo, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { CodeEditorMode, CodeToken, OpenCodeFile } from '../../config/folder.config';
+import type { CodeEditorMode, OpenCodeFile } from '../../config/folder.config';
 import { getFileIcon } from '../../core/utils/getFileIcon.util';
 import { highlightCode } from '../../core/utils/highlightCode.util';
 import { getCodeDraft, hasCodeChanges } from '../../core/utils/fileViewer.util';
@@ -10,11 +10,11 @@ import { useCodeEditor } from '../../effects/useCodeEditor.effect';
 import { ConfirmDiscardDialog } from '../ui/ConfirmDiscardDialog';
 import { ImagePreview } from './ImagePreview';
 import { Icon } from '../ui/Icon';
+import {CodeTokenNode} from './CodeTokenNode';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Callback ghi file do core điều phối ===
 interface CodeWindowProps { files: OpenCodeFile[]; activeId: string | null; onSelect: (id: string) => void; onClose: (id: string) => void; onReload: (id: string) => void; onEdit: (id: string, value: string) => void; mode?: CodeEditorMode; onMode: (mode: CodeEditorMode) => void; onSave: (id: string) => void; headingActions?: ReactNode; }
 interface CodeFileTabProps { file: OpenCodeFile; active: boolean; onSelect: (id: string) => void; onClose: (id: string) => void; }
-interface CodeTokenNodeProps { token: CodeToken; }
 interface CodeDocumentProps { mode: CodeEditorMode; file: OpenCodeFile; active: boolean; onEdit: CodeWindowProps["onEdit"]; onSave: CodeWindowProps["onSave"]; }
 
 function CodeFileTab({ file, active, onSelect, onClose }: CodeFileTabProps) {
@@ -30,11 +30,6 @@ function CodeFileTab({ file, active, onSelect, onClose }: CodeFileTabProps) {
     <button type="button" className="code-file-tab-name" role="tab" aria-selected={active} onClick={handleSelect} data-tooltip={file.path}><Icon name={icon} className={iconClass} /><span>{file.name}</span></button>
     <button className="ui-icon-button" type="button" onClick={handleClose} disabled={file.saving} aria-label={`${t('Close')} ${file.name}`} data-tooltip={`${t('Close')} ${file.path}`}><Icon name="close" /></button>
   </div>;
-}
-function CodeTokenNode({ token }: CodeTokenNodeProps) {
-  // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: React escape nội dung, tuyệt đối không dùng innerHTML ===
-  if (token.type === 'text') return token.value;
-  return <span className={token.className}>{token.children.map((child, index) => <CodeTokenNode key={index} token={child} />)}</span>;
 }
 const CodeDocument = memo(function CodeDocument({ file, active, mode, onEdit, onSave }: CodeDocumentProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===

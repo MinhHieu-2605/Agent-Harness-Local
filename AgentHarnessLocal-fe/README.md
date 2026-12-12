@@ -1,10 +1,10 @@
-# Agent Harness Local — Frontend
+# Apex Local — Linux desktop workspace
 
-Ứng dụng desktop Linux Tauri + Rust với giao diện React + TypeScript. Có thanh ngang File/Folder, thanh icon **Home**, **Library**, **Settings** và panel phiên chat. Nút đóng/mở panel hiện trên cả ba màn, trạng thái riêng từng màn; danh sách phiên chat chỉ có ở Trang chủ. Panel Thư viện/Cài đặt chưa có nội dung và mặc định đóng. Backend Rust cục bộ quản lý phiên/dự án/file; chưa kết nối AI.
+Ứng dụng desktop Linux Tauri + Rust với giao diện React + TypeScript: quản lý phiên/dự án, đọc/sửa mã nguồn, trình duyệt, Terminal PTY và chat API thật. Settings → Models lưu kết nối cùng máy/LAN/cloud; chat gửi lịch sử đến model đã chọn qua Rust và lưu phản hồi theo phiên. Chưa có vòng lặp agent hoặc thực thi công cụ từ model.
 
 ## Chạy app desktop Linux (Tauri/Rust)
 
-Phần native nằm trong `src-tauri/`, cạnh `src/`; 9 thư mục frontend giữ nguyên. Rust quản lý file, cửa sổ và lưu trữ; chưa có server/model/agent AI.
+Phần native nằm trong `src-tauri/`, cạnh `src/`; 9 thư mục frontend giữ nguyên. Rust quản lý file, cửa sổ, lưu trữ, clipboard Terminal và HTTP chat; chưa có vòng lặp agent AI.
 
 Linux cần Rust stable, Node.js và GTK3/WebKitGTK4.1. Ubuntu/Debian:
 
@@ -81,7 +81,7 @@ Menu phiên chat có **Xóa cuộc trò chuyện**, icon và chữ màu đỏ. A
 
 Trang chủ có header phiên, vùng tin nhắn cuộn riêng và composer ở dưới. Bản nháp và chế độ phê duyệt lưu riêng theo từng phiên trong lần chạy app. Ba lựa chọn: Yêu cầu phê duyệt, Phê duyệt giúp tôi, Toàn quyền truy cập; mặc định Yêu cầu phê duyệt. Các lựa chọn hiện là cấu hình của phiên, chưa cấp quyền OS hoặc thực thi công cụ Agent.
 
-Danh sách CHAT_MODELS tại config hiện rỗng: ô mô hình không hiển thị tên giả, selector và nút gửi bị khóa khi chưa có mô hình hợp lệ. Vẫn có thể nhập bản nháp và đổi chế độ. Không có phản hồi Agent, API model hoặc trạng thái xử lý giả. Thư viện/Cài đặt không hiển thị composer.
+Danh sách model lấy từ Settings → Models. Chưa cấu hình model hợp lệ thì nút gửi bị khóa, vẫn nhập bản nháp được. Khi gửi, Rust gọi đúng Model ID đã lưu và trả phản hồi thật; Thư viện/Cài đặt không hiển thị composer.
 
 Composer hiện là lớp nổi gọn ở đáy: tin nhắn cuộn bên dưới, phần ngoài ô nhập không bị phủ nền. Ba chế độ có icon riêng (khiên, tia sáng, tam giác cảnh báo); Toàn quyền truy cập có icon/chữ đỏ ở cả menu và nút đang chọn. Bố cục control giữ cùng hàng khi đổi chế độ.
 
@@ -167,3 +167,46 @@ Chạy `node scripts/check-frame-rate.mjs` để kiểm tra UI thật, nhịp ca
 
 ## Chuyển động giao diện
 Settings → Appearance → Motion có Full / Reduced / Off, độc lập với giới hạn FPS và lưu theo máy. Full dùng chuyển động ngắn cho panel, menu, hộp thoại và đổi màn; Reduced giữ fade nhẹ; Off tắt hiệu ứng dùng chung. Ưu tiên giảm chuyển động của hệ điều hành được tôn trọng. Kéo thay đổi kích thước vẫn theo con trỏ, không thêm độ trễ.
+
+## Models và kết nối API
+Settings → Models quản lý kết nối và model trong hai bảng riêng. Form kết nối nhận Base URL cùng máy/LAN/VPN/cloud, chuẩn OpenAI-compatible/Ollama/Anthropic và thông tin xác thực tùy chọn; API key có nút mắt, mặc định được che khi mở form. Form model nhận đúng Model ID, tên hiển thị và khả năng Thinking. Xóa kết nối cần xác nhận và xóa cả các model phụ thuộc.
+
+Cấu hình được lưu tại dữ liệu ứng dụng trên máy bằng Rust, không nằm trong mã nguồn. Chat chính/chat riêng đồng bộ danh sách model; model mặc định được gắn khi tạo chat, lựa chọn và Thinking lưu theo phiên. Mô hình không hỗ trợ sẽ khóa Thinking. Lưu cấu hình tham gia rào chắn đóng cửa sổ. Test connection kiểm tra endpoint metadata; Test model gửi một prompt kiểm tra ngắn đến đúng Model ID. Đã nối chat API; chưa có vòng lặp agent.
+
+Bộ chọn model ở chat có nút **+ Add model**, dẫn tới Settings → Models; chat native tách riêng đưa cửa sổ chính về đúng mục này. Tên kết nối/nhà cung cấp, API format, tên model và Model ID đều nhập tay. Hosting, Authentication và chọn kết nối dùng menu của app. Add model luôn mở form kể cả chưa có kết nối; thêm kết nối trong cửa sổ con sẽ quay lại model với bản nháp được giữ nguyên.
+
+## Kiểm tra kết nối mô hình bằng Rust
+Trong cửa sổ kết nối có **Test connection**; trong cửa sổ model có **Test model**. Hỗ trợ API format nhập tay `openai`, `openai-compatible`, `ollama`, `anthropic` (không phân biệt hoa/thường với các tên chuẩn này). Tên nhà cung cấp và Model ID vẫn do người dùng nhập, không lấy từ danh sách bắt buộc. Chuẩn tùy biến chưa có adapter trả lỗi rõ ràng, không đoán JSON theo tên hãng.
+
+Mở app, lưu cấu hình hoặc chọn model không tự gọi server. Test connection kiểm tra metadata; danh sách rỗng vẫn có thể là API hợp lệ. Test model mới gửi `Reply with OK only.` với giới hạn32 token, không có lịch sử chat hoặc công cụ. Các request dùng HTTP client Rust, hỗ trợ localhost/LAN/VPN/cloud, TLS hợp lệ, timeout kết nối5 giây/yêu cầu60 giây, tối đa2 phép thử đồng thời và phản hồi1MiB. Không tự theo redirect hoặc proxy của môi trường. Các giá trị giới hạn ở `src-tauri/src/config.rs`.
+
+`bearer` dùng Authorization; `api-key` dùng x-api-key với Anthropic và api-key với các adapter khác. OpenAI có thể đổi max_tokens sang max_completion_tokens nếu server từ chối rõ tham số cũ. Lỗi không đưa nội dung phản hồi server hoặc key lên UI. Kết quả phép thử chỉ có hiệu lực cho bản nháp đang kiểm tra; sửa cấu hình hoặc đóng form sẽ bỏ kết quả cũ.
+
+Kiểm thử tự động dùng server HTTP giả lập trên loopback, không sử dụng API key cá nhân hay gọi nhà cung cấp thật. Hợp đồng giao thức tham chiếu [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create), [Ollama Chat](https://docs.ollama.com/api/chat), [Anthropic Messages](https://platform.claude.com/docs/en/api/messages).
+
+## Chat API thật
+Send gửi lịch sử văn bản và các tệp code UTF-8 được đính kèm rõ ràng. Bản nháp được lưu trước khi đặt lease; tin người dùng được lưu trước khi gọi model. Phản hồi hoàn chỉnh hiện khi server trả xong, giữ tên/ID model và phần thinking mà API thực sự cung cấp. Có Waiting, Stop và Retry; Retry không nhân đôi tin người dùng. Tệp nhị phân/ảnh chưa được gửi theo dạng vision, có lỗi rõ ràng thay vì âm thầm bỏ tệp.
+
+Rust đặt lease riêng từng session để chat chính/chat tách không gửi trùng. Key được đọc từ cấu hình local ở Rust; các request chat của FE chỉ chứa ID. Stop hủy HTTP bằng oneshot/select; đóng/reload cửa sổ hoặc xóa phiên cũng hủy request. Lease chỉ được giải phóng sau khi FE lưu phản hồi. Không có retry lỗi mạng tự động, agent loop hoặc công cụ thực thi. Lỗi/giới hạn không tự xóa lịch sử, không cắt bớt context âm thầm. Giới hạn mặc định:200 tin,512KiB context,4096 output token,2 lượt chat đồng thời. Chat không giới hạn tổng thời gian sinh phản hồi; lease giữ đến khi hoàn tất/lưu xong, Dừng hoặc đóng/xóa phiên, không tự hết hạn theo đồng hồ.
+
+Thinking dùng tham số của từng chuẩn: OpenAI reasoning_effort, Ollama think, Anthropic adaptive với fallback manual chỉ khi server từ chối rõ adaptive. Nếu model không hỗ trợ tắt Thinking, app báo lỗi để người dùng đổi lựa chọn, không âm thầm bật chế độ mặc định tốn thêm chi phí.
+
+## Dán Terminal Linux
+Ctrl+V / Ctrl+Shift+V đọc GTK CLIPBOARD qua command native cố định và đưa qua xterm.paste để giữ cơ chế bracketed paste. Ctrl+Shift+C sao chép vùng chọn; Ctrl+C vẫn gửi interrupt. Output chỉ đọc, phiên đã kết thúc hoặc emulator đã tháo không nhận paste. Kiểm thử nền không mở cửa sổ và không thao tác clipboard cá nhân; tương tác GTK thực tế cần người dùng thử trong app.
+
+## Phản hồi chat theo luồng
+Chat nhận SSE (OpenAI-compatible/Anthropic) hoặc NDJSON (Ollama) trực tiếp từ Rust và cập nhật nội dung ngay khi server gửi; không dùng hiệu ứng gõ giả. Thinking được cập nhật riêng. Stop/lỗi giữ phần đã nhận, Retry thay phần gián đoạn và không nhân đôi tin người dùng. Đóng/reload cửa sổ lưu phần đã nhận bằng revision và ID tin gốc. Server bỏ qua `stream: true` và trả JSON thường vẫn đọc được, nhưng chỉ hiển thị khi phản hồi đó hoàn tất.
+
+Cây Folder theo dự án của phiên chat đang chọn. New chat ngoài dự án mở cây trống; New chat trong dự án và chọn lại phiên thuộc dự án mở đúng cây tương ứng. Tạo dự án khi đang ở một chat đã thuộc dự án khác tạo phiên mới, giữ nguyên liên kết của phiên cũ. Kết quả mở thư mục trả về muộn không được thay cây của phiên mới.
+
+Tin nhắn có icon Copy; phản hồi cuối có Regenerate. Tạo lại gửi lịch sử tới đúng câu hỏi cuối, giữ câu trả lời cũ nếu thất bại và chỉ thay khi thành công. Giờ gửi lưu theo từng tin nhắn mới; tin cũ không có timestamp sẽ không hiển thị giờ phỏng đoán. Clipboard của chat trên Linux dùng GTK qua IPC tin cậy, độc lập với cửa sổ sở hữu Terminal.
+
+Chat hiển thị Markdown/GFM và khối code tô màu cùng bộ token của cửa sổ Code. Mỗi khối có tên ngôn ngữ, cuộn ngang và Copy code (không kèm dấu fence); hỗ trợ fence chưa đóng khi đang streaming. HTML từ model không được thực thi, ảnh trong Markdown không tự tải. Nội dung gốc vẫn giữ nguyên để sao chép/lưu; phản hồi quá lớn dùng text nguyên vẹn để tránh parse quá nặng.
+
+Thinking là dòng trạng thái mở rộng có thời gian do Rust đo từ thinking delta đầu tới content delta đầu; Stop đóng băng đồng hồ. Thời gian lưu cùng phản hồi, còn tin cũ không có số đo sẽ không tự tạo thời gian. Thao tác của tin người dùng căn theo mép phải bong bóng.
+
+Khối code có Run cho Python, Bash, PowerShell và JavaScript. Mỗi lần Run tạo box Linux mới bằng Bubblewrap, dùng bản sao riêng của dự án; chat độc lập dùng workspace rỗng. Dự án gốc không được mount hay ghi ngược. JavaScript import từ bản sao dự án. Box có filesystem, PID, mạng riêng (mặc định offline), HOME/tmp riêng và môi trường đã làm sạch; runtime hệ thống chỉ đọc. Đây là cách ly namespace dùng chung kernel Linux, không phải máy ảo. Thiếu Bubblewrap thì báo lỗi, không chạy trực tiếp trên máy thay thế.
+
+Kết quả chạy thật hiển thị ngay dưới code, có Stop, trạng thái và mã thoát. Chạy xong, Stop hoặc đóng run sẽ xóa box cùng toàn bộ tệp phát sinh, chỉ giữ đầu ra và trạng thái trong phần kết quả. Code/kết quả thu gọn độc lập; thu gọn giữ tiến trình, rời đoạn mã dọn tiến trình riêng. Core giữ tối đa 1 MiB mỗi kết quả sau khi nhận hết output và giải phóng PTY. Box tạm nằm trong `~/.cache/agent-harness-local/code-boxes`; bản sao bỏ qua `.git`, giới hạn 2 GiB/200.000 mục/128 tầng ở config Rust. Box sót do app thoát bất thường được dọn lần khởi động sau. Chỉ nút Run mới thực thi; không tự chạy khi model streaming hoặc render, không tự cài runtime/thư viện. Terminal chính của app vẫn độc lập.
+
+Chân tin nhắn người dùng hiện khi hover gần/focus trên máy dùng chuột; màn hình cảm ứng luôn có thao tác. Giữ khoảng trống footer để không nhảy bố cục.

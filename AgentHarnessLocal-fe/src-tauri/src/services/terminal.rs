@@ -5,6 +5,7 @@ use serde::Serialize;
 use std::{collections::BTreeMap,path::PathBuf,sync::{Arc,Mutex,atomic::{AtomicU32,Ordering}}};
 #[path="terminal_buffer.rs"] mod buffer;
 #[path="terminal_io.rs"] mod io;
+#[path="terminal_run.rs"] mod run;
 use buffer::OutputBuffer;
 pub use buffer::OutputChunk;
 pub use io::{Session,TerminalMeta};
@@ -42,7 +43,7 @@ impl Terminals {
             loop{let mut info:libc::siginfo_t=unsafe{std::mem::zeroed()};let stopped=unsafe{libc::waitid(libc::P_PID,pid,&mut info,libc::WSTOPPED|libc::WNOHANG|libc::WNOWAIT)==0&&info.si_pid()!=0};if stopped{break;}
                 if std::time::Instant::now()>=deadline{let _=child.kill();let _=child.wait();return Err("Shell initialization timed out.".into());}std::thread::sleep(std::time::Duration::from_millis(TERMINAL_IO_RETRY_MS));}
         }
-        let session=Arc::new(Session{id:uuid::Uuid::new_v4().to_string(),project_id,cwd,shell:shell.into(),sequence:self.sequence.fetch_add(1,Ordering::AcqRel)+1,pid,io:Mutex::new(Some(Io{master:pair.master,writer})),child:Mutex::new(child),output:Mutex::new(OutputBuffer::new(TERMINAL_BUFFER_BYTES)),closed:false.into(),started:(!attach_gate).into(),exit:(-1).into(),delivered:0.into()});
+        let session=Arc::new(Session{id:uuid::Uuid::new_v4().to_string(),project_id,cwd,shell:shell.into(),sequence:self.sequence.fetch_add(1,Ordering::AcqRel)+1,pid,io:Mutex::new(Some(Io{master:pair.master,writer})),child:Mutex::new(child),output:Mutex::new(OutputBuffer::new(TERMINAL_BUFFER_BYTES)),closed:false.into(),cleanup:Mutex::new(None),started:(!attach_gate).into(),exit:(-1).into(),delivered:0.into()});
         sessions.insert(session.id.clone(),session.clone());drop(sessions);session.start_reader(reader,fd);Ok(session)
     }
     pub fn get(&self,id:&str)->Result<Arc<Session>,String>{self.sessions.lock().map_err(|_|"Terminals are busy")?.get(id).cloned().ok_or("Terminal is closed.".into())}

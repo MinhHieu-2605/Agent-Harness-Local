@@ -56,23 +56,8 @@ test('tạm ẩn Archived khỏi sidebar và giữ dữ liệu lưu trữ nguyê
  assert.doesNotMatch(html,/aria-label="Archived"|Restore chat/);assert.equal(session.archived,true);assert.equal(session.draft,'keep');
 });
 
-test('branch sao chép lịch sử và file tin nhắn độc lập, archive giữ ghim/dự án',async()=>{
- const {CHAT_MODELS}=await server.ssrLoadModule('/src/config/chat.config.ts');
- CHAT_MODELS.push({id:'test-model',name:'Test-only model'});
- let original,branch,project; const file=new File(['source'],'source.ts');
- function Scenario(){
-  const chat=useChatSessions();const [step,next]=useState(0);
-  if(step===0){project=chat.createFolder('Project');original=chat.createSession(project);chat.setDraft('Sent message');chat.setModel('test-model');chat.addAttachments([file],'file');next(1);}
-  else if(step===1){assert.equal(chat.sendMessage(),true);next(2);}
-  else if(step===2){branch=chat.branchSession(original);next(3);}
-  else if(step===3){
-   const source=chat.sessions.find(s=>s.id===original),copy=chat.sessions.find(s=>s.id===branch);
-   assert.equal(copy.messages[0].content,'Sent message');assert.notEqual(copy.messages,source.messages);assert.notEqual(copy.messages[0],source.messages[0]);assert.notEqual(copy.messages[0].attachments,source.messages[0].attachments);assert.equal(copy.messages[0].attachments[0].files[0],file);
-   chat.togglePin(original);chat.archiveSession(original);next(4);
-  } else if(step===4){chat.restoreSession(original);next(5);}
-  else {const source=chat.sessions.find(s=>s.id===original);assert.equal(source.pinned,true);assert.equal(source.folderId,project);assert.equal(source.messages.length,1);}
-  return createElement('span',null,step===5?'verified':'pending');
- }
- try {assert.equal(renderToStaticMarkup(createElement(Scenario)),'<span>verified</span>');}
- finally {CHAT_MODELS.splice(0);}
+test('branch sao chép lịch sử và file tin nhắn độc lập, giữ dự án và metadata model',async()=>{
+ const {cloneChatSession}=await server.ssrLoadModule('/src/core/utils/cloneChatSession.util.ts');const file=new File(['source'],'source.ts');let id=0;
+ const source={id:'s',title:'Chat',draft:'next',folderId:'project',pinned:true,archived:true,modelId:'m',thinking:true,attachments:[],messages:[{id:'msg',role:'user',content:'Sent message',attachments:[{id:'file',name:'source.ts',kind:'file',files:[file]}]},{id:'answer',role:'assistant',content:'Reply',modelName:'My model'}]};
+ const copy=cloneChatSession(source,'branch',()=>String(++id));assert.equal(copy.messages[0].content,'Sent message');assert.notEqual(copy.messages,source.messages);assert.notEqual(copy.messages[0],source.messages[0]);assert.notEqual(copy.messages[0].attachments,source.messages[0].attachments);assert.equal(copy.messages[0].attachments[0].files[0],file);assert.equal(copy.messages[1].modelName,'My model');assert.equal(copy.folderId,'project');assert.equal(copy.pinned,false);assert.equal(copy.archived,false);assert.equal(source.pinned,true);
 });

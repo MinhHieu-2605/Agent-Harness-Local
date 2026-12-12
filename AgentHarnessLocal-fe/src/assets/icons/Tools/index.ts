@@ -1,3 +1,7 @@
+import {PlayIcon} from './PlayIcon';
+import {StopIcon} from './StopIcon';
+import {EyeIcon} from './EyeIcon';
+import {EyeOffIcon} from './EyeOffIcon';
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Các component icon công cụ độc lập ===
 import { TerminalIcon } from './TerminalIcon';
 import { BookmarkIcon } from './BookmarkIcon';
@@ -46,6 +50,9 @@ import { SaveIcon } from './SaveIcon';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: ID ổn định để giao diện tra đúng component ===
 export const TOOL_ICONS = {
+  'stop': {id:'stop',component:StopIcon},
+  'eye': {id:'eye',component:EyeIcon},
+  'eye-off': {id:'eye-off',component:EyeOffIcon},
   'terminal': { id: 'terminal', component: TerminalIcon },
   'bookmark': { id: 'bookmark', component: BookmarkIcon },
   'open-window': { id: 'open-window', component: OpenWindowIcon },
@@ -60,6 +67,7 @@ export const TOOL_ICONS = {
   'restore': { id: 'restore', component: RestoreIcon },
   'archive': { id: 'archive', component: ArchiveIcon },
   'window': { id: 'window', component: WindowIcon },
+  'play':{id:'play',component:PlayIcon},
   'copy': { id: 'copy', component: CopyIcon },
   'branch': { id: 'branch', component: BranchIcon },
   'panel-right': { id: 'panel-right', component: PanelRightIcon },

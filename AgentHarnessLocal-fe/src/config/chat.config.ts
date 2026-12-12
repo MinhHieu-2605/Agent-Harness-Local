@@ -1,3 +1,5 @@
+import type {CodeRunHandle} from './codeRun.config';
+import type {ChatPartial} from './chatApi.config';
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Dữ liệu FE của panel; core/hooks/useChatSessions.hook.ts quản lý thao tác ===
 export interface ChatSession {
   revision?: number;
@@ -10,6 +12,7 @@ export interface ChatSession {
   draft: string;
   approvalMode: ApprovalMode;
   modelId: string | null;
+  thinking?: boolean;
   messages: ChatMessage[];
   attachments: ChatAttachment[];
 }
@@ -30,22 +33,42 @@ export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  createdAt?:number;
   attachments?: ChatAttachment[];
+  modelId?:string;
+  modelName?:string;
+  interrupted?:boolean;
+  requestId?:string;
+  streamSequence?:number;
+  thinkingMs?:number;
+  thinking?:string;
 }
 
 export interface ChatModel {
   id: string;
   name: string;
+  thinking?: boolean;
 }
 
 export interface ChatPageContext {
   loading?: boolean;
+  sending?:boolean;
+  partial?:ChatPartial;
+  requestError?:string;
+  onStop?:()=>void;
+  onRetry?:()=>void;
+  onRunCode?:(code:string,language:string)=>Promise<CodeRunHandle>;
+  onCopyCode?:(text:string)=>Promise<void>;
+  onCopyMessage?:(messageId:string)=>Promise<void>;
+  defaultModelId?:string|null;
   projectName?: string;
   session: ChatSession | null;
   models: readonly ChatModel[];
   onDraftChange: (value: string) => void;
   onApprovalChange: (mode: ApprovalMode) => void;
   onModelChange: (modelId: string) => void;
+  onThinkingChange: (value: boolean) => void;
+  onManageModels?:()=>void;
   onSend: () => void;
   onAddAttachments: (files: File[], kind: ChatAttachmentKind) => void;
   onRemoveAttachment: (id: string) => void;
@@ -58,8 +81,6 @@ export const APPROVAL_OPTIONS = [
   { id: 'full', label: 'Full access' },
 ] as const;
 
-// Chỉ thêm mô hình khi có cấu hình kết nối thật; không hiển thị dữ liệu mẫu.
-export const CHAT_MODELS: readonly ChatModel[] = [];
 
 
 export type ChatAttachmentKind = 'file' | 'folder';
@@ -78,3 +99,5 @@ export const CHAT_WELCOME_PROMPTS = [
   "Let's turn your ideas into code.",
   'Ready to build something together?',
 ] as const;
+
+export const CHAT_SCROLL_END_TOLERANCE=1;

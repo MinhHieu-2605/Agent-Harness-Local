@@ -56,3 +56,57 @@ fn output_until(session:&Session,text:&str)->String{
     std::thread::sleep(Duration::from_millis(100));assert_eq!(session.read(0).unwrap().end,0);assert!(!session.started.load(Ordering::Acquire));
     session.resize(123,19).unwrap();session.write(b"stty size; printf '\\107\\101\\124\\105\\137\\117\\113\\n'\r").unwrap();assert!(output_until(&session,"GATE_OK").contains("19 123"));manager.close(&session.id,true).unwrap();
 }
+
+#[test]
+fn run_code_uses_real_python_terminal_in_exact_cwd_and_cleans_script(){
+ let temp=std::env::temp_dir().join(format!("apex-run-test-{}",uuid::Uuid::new_v4()));std::fs::create_dir_all(&temp).unwrap();
+ let manager=Terminals::default();let meta=manager.run_code(Some("project".into()),temp.clone(),"python","import os\nprint('CODE_RUN_' + 'OK')\nprint(os.getcwd())\nprint(\"$() ' \\\" chào\")").unwrap();let directory=manager.run_directory(&meta.id);assert!(directory.exists());let session=manager.get(&meta.id).unwrap();session.resize(100,24).unwrap();let output=output_until(&session,"CODE_RUN_OK");assert!(output.contains("CODE_RUN_OK"));assert_eq!(meta.project_id.as_deref(),Some("project"));manager.close(&meta.id,true).unwrap();assert_eq!(manager.run_file_count(),0);assert!(!directory.exists());std::fs::remove_dir_all(temp).unwrap();
+}
+#[test]
+fn run_code_rejects_unsupported_empty_and_oversized_input_without_creating_a_terminal(){
+ let manager=Terminals::default();assert!(manager.run_code(None,std::env::temp_dir(),"html","<p>x</p>").is_err());assert!(manager.run_code(None,std::env::temp_dir(),"python","  ").is_err());assert!(manager.run_code(None,std::env::temp_dir(),"python",&"x".repeat(crate::config::TERMINAL_CODE_BYTES+1)).is_err());assert!(manager.list().is_empty());
+}
+#[test]
+fn run_code_routes_bash_powershell_and_javascript_to_real_runtimes(){
+ for(language,code,marker,shell)in [("bash","printf 'BASH_RUN_OK\\n'","BASH_RUN_OK","bash"),("powershell","[Console]::WriteLine('PS_RUN_OK')","PS_RUN_OK","powershell"),("javascript","console.log('JS_RUN_OK')","JS_RUN_OK","bash")]{
+  if language=="powershell"&&shell_path("powershell").is_none(){continue;}
+  let manager=Terminals::default();let result=manager.run_code(None,std::env::temp_dir(),language,code);if language=="javascript"&&result.as_ref().is_err_and(|error|error=="Node.js is not installed."){continue;}
+  let meta=result.unwrap();assert_eq!(meta.shell,shell);let session=manager.get(&meta.id).unwrap();session.resize(100,24).unwrap();output_until(&session,marker);manager.close(&meta.id,true).unwrap();
+ }
+}
+#[test]
+fn inline_run_exit_code_is_real_and_stopping_javascript_removes_project_script(){
+ let temp=std::env::temp_dir().join(format!("apex-inline-{}",uuid::Uuid::new_v4()));std::fs::create_dir_all(&temp).unwrap();
+ let manager=Terminals::default();let meta=manager.run_code(None,temp.clone(),"python","print('INLINE_REAL_EXIT'); raise SystemExit(7)").unwrap();let session=manager.get(&meta.id).unwrap();session.resize(100,24).unwrap();output_until(&session,"INLINE_REAL_EXIT");let until=Instant::now()+Duration::from_secs(4);while session.metadata().exit_code.is_none()&&Instant::now()<until{std::thread::sleep(Duration::from_millis(20));}assert_eq!(session.metadata().exit_code,Some(7));manager.close(&meta.id,true).unwrap();
+ let result=manager.run_code(None,temp.clone(),"javascript","console.log('INLINE_JS_RUNNING'); setInterval(()=>{},1000)");if let Ok(meta)=result{let session=manager.get(&meta.id).unwrap();session.resize(100,24).unwrap();output_until(&session,"INLINE_JS_RUNNING");session.terminate();assert!(!std::fs::read_dir(&temp).unwrap().flatten().any(|entry|entry.file_name().to_string_lossy().starts_with(".apex-run-")));assert!(session.read(0).unwrap().end>0);manager.close(&meta.id,true).unwrap();}
+ std::fs::remove_dir_all(temp).unwrap();
+}
+#[test]
+fn javascript_project_relative_and_package_imports_work_in_cjs_and_esm(){
+ if std::process::Command::new("node").arg("--version").output().is_err(){return;}
+ for esm in [false,true]{
+  let root=std::env::temp_dir().join(format!("apex import 'quote-{}",uuid::Uuid::new_v4()));let package=root.join("node_modules/fixture-package");std::fs::create_dir_all(&package).unwrap();
+  std::fs::write(root.join("package.json"),if esm{r#"{"type":"module"}"#}else{r#"{"type":"commonjs"}"#}).unwrap();
+  std::fs::write(root.join("local.js"),if esm{"export default 'REL_';"}else{"module.exports='REL_';"}).unwrap();std::fs::write(package.join("package.json"),if esm{r#"{"type":"module","exports":"./index.js"}"#}else{r#"{"main":"index.js"}"#}).unwrap();std::fs::write(package.join("index.js"),if esm{"export default 'PKG';"}else{"module.exports='PKG';"}).unwrap();
+  let code=if esm{"import local from './local.js'; import pkg from 'fixture-package'; console.log(local+pkg);"}else{"console.log(require('./local.js')+require('fixture-package'));"};let manager=Terminals::default();let meta=manager.run_code(Some("project".into()),root.clone(),"javascript",code).unwrap();let session=manager.get(&meta.id).unwrap();session.resize(100,24).unwrap();output_until(&session,"REL_PKG");manager.close(&meta.id,true).unwrap();assert!(!std::fs::read_dir(&root).unwrap().flatten().any(|entry|entry.file_name().to_string_lossy().starts_with(".apex-run-")));std::fs::remove_dir_all(root).unwrap();
+ }
+}
+#[test]
+fn code_run_isolated_copy_cannot_write_the_project_or_read_neighbor_files(){
+ let root=std::env::temp_dir().join(format!("apex-box-test-{}",uuid::Uuid::new_v4()));let source=root.join("project");std::fs::create_dir_all(&source).unwrap();std::fs::write(source.join("original.txt"),"HOST").unwrap();let secret=root.join("host-only.txt");std::fs::write(&secret,"PRIVATE").unwrap();
+ let code=format!("import os\nfrom pathlib import Path\nassert os.getcwd() == '/workspace'\nassert not Path({:?}).exists()\nassert os.environ['HOME'] == '/home/sandbox'\nPath('original.txt').write_text('BOX')\nPath('generated.txt').write_text('inside')\nprint('ISOLATED_'+'OK')",secret.to_string_lossy());
+ let manager=Terminals::default();let meta=manager.run_code(Some("project".into()),source.clone(),"python",&code).unwrap();let session=manager.get(&meta.id).unwrap();session.resize(100,24).unwrap();output_until(&session,"ISOLATED_OK");manager.close(&meta.id,true).unwrap();assert_eq!(std::fs::read_to_string(source.join("original.txt")).unwrap(),"HOST");assert!(!source.join("generated.txt").exists());std::fs::remove_dir_all(root).unwrap();
+}
+#[test]
+fn sandbox_removes_workspace_on_exit_without_ui_and_each_run_starts_fresh(){
+ let source=std::env::temp_dir().join(format!("apex-fresh-box-{}",uuid::Uuid::new_v4()));std::fs::create_dir_all(&source).unwrap();std::fs::write(source.join("original.txt"),"FIRST").unwrap();
+ let manager=Terminals::default();let meta=manager.run_code(Some("project".into()),source.clone(),"python","from pathlib import Path\nPath('generated.txt').write_text('box only')\nPath('locked').mkdir()\nPath('locked/file').write_text('x')\nPath('locked').chmod(0)\nprint('BOX_FINISHED')").unwrap();let directory=manager.run_directory(&meta.id);let session=manager.get(&meta.id).unwrap();session.resize(100,24).unwrap();output_until(&session,"BOX_FINISHED");let until=Instant::now()+Duration::from_secs(4);while directory.exists()&&Instant::now()<until{std::thread::sleep(Duration::from_millis(20));}assert!(!directory.exists(),"box must be removed without waiting for UI close");assert!(session.read(0).unwrap().end>0);assert!(!source.join("generated.txt").exists());
+ std::fs::write(source.join("original.txt"),"SECOND").unwrap();let second=manager.run_code(Some("project".into()),source.clone(),"python","from pathlib import Path\nassert not Path('generated.txt').exists()\nassert Path('original.txt').read_text() == 'SECOND'\nprint('FRESH_BOX_OK')").unwrap();let run=manager.get(&second.id).unwrap();run.resize(100,24).unwrap();output_until(&run,"FRESH_BOX_OK");manager.shutdown();std::fs::remove_dir_all(source).unwrap();
+}
+#[test]
+fn sandbox_symlinks_environment_and_network_do_not_expose_host_data(){
+ use std::os::unix::fs::symlink;
+ let root=std::env::temp_dir().join(format!("apex-box-boundary-{}",uuid::Uuid::new_v4()));let source=root.join("project");std::fs::create_dir_all(&source).unwrap();std::fs::write(source.join("inside.txt"),"INSIDE").unwrap();std::fs::write(root.join("secret.txt"),"HOST_SECRET").unwrap();symlink("../secret.txt",source.join("outside-link")).unwrap();symlink(source.join("inside.txt"),source.join("inside-link")).unwrap();
+ let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let port=listener.local_addr().unwrap().port();
+ let code=format!("import os,socket\nfrom pathlib import Path\nassert Path('inside-link').read_text() == 'INSIDE'\nassert not Path('outside-link').exists()\nassert not Path('/var/run/docker.sock').exists()\nassert os.environ['HOME'] == '/home/sandbox'\nassert '/home/minhhieu' not in os.environ.get('PATH','')\ns=socket.socket();s.settimeout(1);assert s.connect_ex(('127.0.0.1',{port})) != 0\nprint('BOUNDARY_'+'OK')");let manager=Terminals::default();let meta=manager.run_code(Some("project".into()),source.clone(),"python",&code).unwrap();let run=manager.get(&meta.id).unwrap();run.resize(100,24).unwrap();output_until(&run,"BOUNDARY_OK");manager.shutdown();std::fs::remove_dir_all(root).unwrap();
+}

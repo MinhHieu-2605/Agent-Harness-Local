@@ -1,7 +1,7 @@
 // Native commands: validate the calling window before entering services/storage.
 use super::{allowed, blocking, notify};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Webview};
+use tauri::{AppHandle, Emitter, Manager, Webview};
 
 #[tauri::command]
 pub(super) async fn storage_bootstrap(
@@ -56,6 +56,8 @@ pub(super) async fn storage_delete_session(
         Ok(Value::Null)
     })
     .await?;
+    app.state::<crate::services::models::chat_runtime::ChatRuntime>().cancel_session(&changed);
+    let _=app.emit("chat-jobs-changed",app.state::<crate::services::models::chat_runtime::ChatRuntime>().snapshot());
     notify(&app, window.label(), Some(&changed));
     Ok(())
 }
@@ -90,7 +92,7 @@ pub(super) async fn storage_save_state(
     state: Value,
 ) -> Result<(), String> {
     allowed(&window)?;
-    let appearance_changed = state.get("settings").is_some_and(|settings| ["theme", "language", "dayStart", "nightStart", "frameRate", "motion"].iter().any(|key| settings.get(*key).is_some()));
+    let appearance_changed = state.get("settings").is_some_and(|settings| ["theme", "language", "dayStart", "nightStart", "frameRate", "motion", "modelCatalog"].iter().any(|key| settings.get(*key).is_some()));
     blocking(app.clone(), move |s| {
         s.store.save_state(state)?;
         Ok(Value::Null)

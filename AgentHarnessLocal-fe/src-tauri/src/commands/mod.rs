@@ -1,9 +1,13 @@
+pub(crate) mod terminal_run;
+mod clipboard;
 pub mod browser;
 pub mod terminal;
+pub mod chat;
 mod browser_tabs;
 #[cfg(target_os="linux")]
 mod browser_favicon;
 mod storage;
+mod models;
 mod windows;
 mod workspace;
 use crate::NativeState;
@@ -36,6 +40,13 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
     #[cfg(feature = "native-smoke")]
     {
         tauri::generate_handler![
+            clipboard::clipboard_write,chat::chat_begin,
+            chat::chat_generate,
+            chat::chat_cancel,
+            chat::chat_release,
+            chat::chat_state,
+            models::model_connection_test,
+            models::model_test,
             storage::storage_bootstrap,
             storage::storage_load_session,
             storage::storage_save_session,
@@ -48,8 +59,10 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
             workspace::workspace_list,
             workspace::file_read,
             workspace::file_write,
+            terminal::terminal_clipboard_read,
+            terminal::terminal_clipboard_write,
             terminal::terminal_state,
-            terminal::terminal_create,
+            terminal::terminal_create,terminal_run::code_run_status,terminal_run::code_run_write,terminal_run::code_run_start,terminal_run::code_run_read,terminal_run::code_run_resize,terminal_run::code_run_stop,terminal_run::code_run_close,
             terminal::terminal_read,
             terminal::terminal_write,
             terminal::terminal_resize,
@@ -61,6 +74,7 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
             windows::system_theme,
             windows::ui_frame_rate,
             windows::window_action,
+            windows::open_model_settings,
             windows::chat_open,
             windows::chat_exists,
             crate::smoke::smoke_browser_frame,
@@ -75,6 +89,13 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
     #[cfg(not(feature = "native-smoke"))]
     {
         tauri::generate_handler![
+            clipboard::clipboard_write,chat::chat_begin,
+            chat::chat_generate,
+            chat::chat_cancel,
+            chat::chat_release,
+            chat::chat_state,
+            models::model_connection_test,
+            models::model_test,
             storage::storage_bootstrap,
             storage::storage_load_session,
             storage::storage_save_session,
@@ -87,8 +108,10 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
             workspace::workspace_list,
             workspace::file_read,
             workspace::file_write,
+            terminal::terminal_clipboard_read,
+            terminal::terminal_clipboard_write,
             terminal::terminal_state,
-            terminal::terminal_create,
+            terminal::terminal_create,terminal_run::code_run_status,terminal_run::code_run_write,terminal_run::code_run_start,terminal_run::code_run_read,terminal_run::code_run_resize,terminal_run::code_run_stop,terminal_run::code_run_close,
             terminal::terminal_read,
             terminal::terminal_write,
             terminal::terminal_resize,
@@ -100,6 +123,7 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
             windows::system_theme,
             windows::ui_frame_rate,
             windows::window_action,
+            windows::open_model_settings,
             windows::chat_open,
             windows::chat_exists
         ]

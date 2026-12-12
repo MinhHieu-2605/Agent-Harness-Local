@@ -2,6 +2,7 @@
 import { useCallback,useEffect,useRef,useState } from 'react';
 import { TERMINAL_EMPTY,TERMINAL_POLL_MS } from '../../config/terminal.config';
 import type { TerminalAction,TerminalController,TerminalMode,TerminalSession,TerminalShell,TerminalState } from '../../config/terminal.config';
+import { readTerminalClipboard,writeTerminalClipboard } from '../../api/terminalClipboard.api';
 import { encodeTerminalBytes } from '../utils/terminal.util';
 export function useTerminal(projectId?:string|null,standalone=false):TerminalController {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Giao diện không sở hữu vòng đời process ===
@@ -25,11 +26,13 @@ export function useTerminal(projectId?:string|null,standalone=false):TerminalCon
   function confirmClose(){if(!bridge||!closeRequest)return;const id=closeRequest.id;closing.current.add(id);setCloseRequest(null);void change(()=>bridge.close(id,true)).catch(reportError).finally(()=>closing.current.delete(id));}
   const read=useCallback(async(id:string,cursor:number,interactive=true)=>{if(!bridge)throw Error('Open the Linux app to use Terminal.');try{return await bridge.read(id,cursor,interactive);}catch(error){if(closing.current.has(id))return{start:cursor,end:cursor,tail:cursor,data:'',truncated:false,exitCode:0,replayEnd:cursor};throw error;}},[bridge]);
   const write=useCallback((id:string,data:Uint8Array)=>{if(!bridge)return Promise.reject(Error('Open the Linux app to use Terminal.'));const send=()=>bridge.write(id,encodeTerminalBytes(data));const previous=input.current.get(id)??Promise.resolve();const result=data.length===1&&data[0]===3?send():previous.catch(()=>{}).then(send);input.current.set(id,result);const prune=()=>{if(input.current.get(id)===result)input.current.delete(id);};void result.then(prune,prune);return result;},[bridge]);
+  const readClipboard=useCallback(()=>readTerminalClipboard(window.desktop?.runtime==='tauri'),[]);
+  const writeClipboard=useCallback((text:string)=>writeTerminalClipboard(text,window.desktop?.runtime==='tauri'),[]);
   const resize=useCallback(async(id:string,cols:number,rows:number)=>{if(bridge&&!closing.current.has(id)){try{await bridge.resize(id,cols,rows);}catch(error){if(closing.current.has(id)||!liveIds.current.has(id))return;throw error;}}},[bridge]);
   // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Ẩn/đổi màn không gửi lệnh đóng PTY ===
   function action(action:TerminalAction,id?:string){if(bridge)void change(()=>bridge.action(action,id)).catch(reportError);}
   function toggle(){setError(null);if(state.detached){action('focus');return;}if(open){setOpen(false);return;}setOpen(true);if(!state.sessions.length)create();}
   function detach(){setError(null);action('detach');}
   function dock(){setError(null);action('dock');}
-  return {state,active,open,maximized,mode,error,creating,available:Boolean(bridge),shell,closeRequest,toggle,hide:()=>setOpen(false),maximize:()=>setMaximized(value=>!value),setMode,create,select:id=>action('select',id),requestClose,confirmClose,cancelClose:()=>setCloseRequest(null),detach,dock,focus:()=>action('focus'),windowAction:actionValue=>action(actionValue),refreshShells:()=>action('refresh-shells'),read,write,resize,reportError};
+  return {state,active,open,maximized,mode,error,creating,available:Boolean(bridge),shell,closeRequest,toggle,hide:()=>setOpen(false),maximize:()=>setMaximized(value=>!value),setMode,create,select:id=>action('select',id),requestClose,confirmClose,cancelClose:()=>setCloseRequest(null),detach,dock,focus:()=>action('focus'),windowAction:actionValue=>action(actionValue),refreshShells:()=>action('refresh-shells'),read,write,resize,readClipboard,writeClipboard,reportError};
 }

@@ -8,11 +8,14 @@ import { Icon } from './Icon';
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Không thay dữ liệu cho đến khi callback xác nhận được gọi ===
 interface ConfirmDeleteDialogProps {
   name: string;
+  title?: string;
+  confirmLabel?: string;
+  description?: string;
   onConfirm: () => void;
   onClose: () => void;
 }
 
-export function ConfirmDeleteDialog({ name, onConfirm, onClose }: ConfirmDeleteDialogProps) {
+export function ConfirmDeleteDialog({ name, onConfirm, onClose, title = "Delete chat?", confirmLabel="Delete chat", description="This action cannot be undone." }: ConfirmDeleteDialogProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
   const t = useTranslation();
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: ID trợ năng và vòng đời modal ===
@@ -30,16 +33,16 @@ export function ConfirmDeleteDialog({ name, onConfirm, onClose }: ConfirmDeleteD
   return (
     <dialog ref={dialogRef} className="ui-dialog" role="alertdialog" aria-labelledby={titleId} aria-describedby={descriptionId} onCancel={handleCancel}>
       <header className="ui-dialog-heading">
-        <h2 id={titleId}>{t("Delete chat?")}</h2>
+        <h2 id={titleId}>{t(title)}</h2>
         <button className="ui-icon-button" type="button" onClick={onClose} aria-label={t("Close dialog")}><Icon name="close" /></button>
       </header>
       <div className="ui-dialog-body ui-dialog-description" id={descriptionId}>
         <p>{t('Are you sure you want to delete')} “{name}”?</p>
-        <p>{t("This action cannot be undone.")}</p>
+        <p>{t(description)}</p>
       </div>
       <footer className="ui-dialog-footer">
         <button className="ui-button" type="button" onClick={onClose} data-dialog-initial-focus>{t("Cancel")}</button>
-        <button className="ui-button ui-button-danger" type="button" onClick={onConfirm}><Icon name="trash" />{t("Delete chat")}</button>
+        <button className="ui-button ui-button-danger" type="button" onClick={onConfirm}><Icon name="trash" />{t(confirmLabel)}</button>
       </footer>
     </dialog>
   );

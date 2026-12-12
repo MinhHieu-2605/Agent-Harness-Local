@@ -1,3 +1,5 @@
+import type {ChatApiBridge} from './chatApi.config';
+import type {TestConnection,TestModel} from './models.config';
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Các hợp đồng UI/native dùng chung ===
 import type { FrameRate } from './appearance.config';
 import type { TerminalBridge } from './terminal.config';
@@ -73,6 +75,11 @@ export type CodeToken = { type: 'text'; value: string } | { type: 'element'; cla
 // Bridge desktop chỉ trao đổi dữ liệu; không cho renderer truy cập Node trực tiếp.
 export interface DesktopBridge {
   terminal?: TerminalBridge;
+  chat?:ChatApiBridge;
+  testModelConnection?:TestConnection;
+  testModel?:TestModel;
+  openModelSettings?:()=>Promise<void>;
+  onOpenModelSettings?:(callback:()=>void)=>()=>void;
   onBrowserOwnerChanged?: (callback: (detached:boolean)=>void) => ()=>void;
   browserControl?: (request: BrowserRequest) => Promise<BrowserSnapshot | null>;
   getSystemTheme?: () => Promise<'light' | 'dark'>;

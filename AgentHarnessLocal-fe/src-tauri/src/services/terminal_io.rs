@@ -9,7 +9,7 @@ pub struct TerminalMeta {pub id:String,pub title:String,pub project_id:Option<St
 pub struct Io {pub master:Box<dyn MasterPty+Send>,pub writer:Box<dyn Write+Send>}
 pub struct Session {
     pub id:String,pub project_id:Option<String>,pub cwd:PathBuf,pub shell:String,pub sequence:u32,pub pid:u32,
-    pub io:Mutex<Option<Io>>,pub child:Mutex<Box<dyn Child+Send+Sync>>,pub output:Mutex<OutputBuffer>,pub closed:AtomicBool,pub started:AtomicBool,pub exit:AtomicI32,pub delivered:AtomicU64,
+    pub io:Mutex<Option<Io>>,pub child:Mutex<Box<dyn Child+Send+Sync>>,pub output:Mutex<OutputBuffer>,pub closed:AtomicBool,pub cleanup:Mutex<Option<Box<dyn Send>>>,pub started:AtomicBool,pub exit:AtomicI32,pub delivered:AtomicU64,
 }
 impl Session {
     pub fn start_reader(self:&Arc<Self>,mut reader:Box<dyn Read+Send>,fd:i32){
@@ -30,7 +30,7 @@ impl Session {
                     let ready=unsafe{libc::waitid(libc::P_PID,session.pid,&mut info,libc::WEXITED|libc::WNOHANG|libc::WNOWAIT)==0&&info.si_pid()!=0};
                     if !ready{return None;}session.stop_processes();let status=child.try_wait().ok().flatten();if let Some(status)=&status{session.exit.store(status.exit_code() as i32,Ordering::Release);}status
                 });
-                if status.is_some(){break;}
+                if status.is_some(){session.release_cleanup();break;}
                 std::thread::sleep(Duration::from_millis(TERMINAL_EXIT_POLL_MS));
             }
         });
@@ -69,6 +69,7 @@ impl Session {
         if unsafe{libc::getsid(self.pid as i32)}!=self.pid as i32{return;}
         if let Ok(entries)=std::fs::read_dir("/proc"){for entry in entries.flatten(){if let Ok(pid)=entry.file_name().to_string_lossy().parse::<i32>(){let fd=unsafe{libc::syscall(libc::SYS_pidfd_open,pid,0) as i32};if fd>=0{if unsafe{libc::getsid(pid)}==self.pid as i32{unsafe{libc::syscall(libc::SYS_pidfd_send_signal,fd,libc::SIGKILL,std::ptr::null::<libc::siginfo_t>(),0);}}unsafe{libc::close(fd);}}}}}
     }
+    pub fn release_cleanup(&self){if let Ok(mut cleanup)=self.cleanup.lock(){cleanup.take();}}
     pub fn terminate(&self){
         if self.closed.swap(true,Ordering::AcqRel){return;}
         if let Ok(mut child)=self.child.lock(){
@@ -76,5 +77,6 @@ impl Session {
             let status=child.wait().map(|status|status.exit_code() as i32).unwrap_or(255);self.exit.store(status,Ordering::Release);
         }
         if let Ok(mut io)=self.io.lock(){io.take();}
+        self.release_cleanup();
     }
 }

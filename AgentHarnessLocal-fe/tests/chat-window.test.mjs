@@ -30,7 +30,9 @@ test('chưa có mô hình: ô chọn trống, nút gửi khóa, vẫn nhập b�
     onDraftChange: noop, onApprovalChange: noop, onModelChange: noop, onSend: noop,
   }));
   assert.match(html, /Yêu cầu chưa gửi/);
-  assert.match(html, /<select[^>]*aria-label="Model"[^>]*disabled=""/);
+  assert.match(html, /class="chat-model-menu-trigger"[^>]*aria-label="Model"/);
+  assert.match(html, /Add model/);
+  assert.match(html, /icon--plus/);
   assert.match(html, /aria-label="Send message"[^>]*disabled=""/);
   assert.doesNotMatch(html, /<option\b/);
 });
@@ -130,9 +132,9 @@ test('chat trống có lời gợi ý tiếng Anh theo dự án; có tin nhắn 
  const messages=renderToStaticMarkup(createElement(ChatWindow,{...props,session:{id:'test',title:'Test',draft:'',messages:[{id:'m1',role:'user',content:'Build a web app'}],attachments:[],approvalMode:'ask',modelId:null}}));assert.doesNotMatch(messages,/chat-empty-state/);assert.match(messages,/Build a web app/);
 });
 
-test('lời chào vẫn theo workspace sau khi gõ bản nháp ở chat mới',()=>{
+test('chat mới độc lập không lấy tên dự án từ workspace cũ',()=>{
  let projectId;function Scenario(){const chat=useChatSessions();const [step,next]=useState(0);
- if(step===0){projectId=chat.createFolder('Workspace Project');next(1);}else if(step===1){chat.setDraft('Start building');next(2);}else{assert.equal(chat.sessionContext(chat.activeSessionId,projectId).projectName,'Workspace Project');}
+ if(step===0){projectId=chat.createFolder('Workspace Project');next(1);}else if(step===1){chat.setDraft('Start building');next(2);}else{assert.equal(chat.sessionContext(chat.activeSessionId,projectId).projectName,undefined);}
  return createElement('span',null,'ok');}
  renderToStaticMarkup(createElement(Scenario));
 });
@@ -140,4 +142,23 @@ test('lời chào vẫn theo workspace sau khi gõ bản nháp ở chat mới',(
 test('lời chào có ba câu tiếng Anh dùng chung, tên dự án chỉ thay vào câu liên quan',async()=>{
  const {ChatEmptyState}=await server.ssrLoadModule('/src/components/shared/ChatEmptyState.tsx');const html=renderToStaticMarkup(createElement(ChatEmptyState,{projectName:'Web Studio'}));
  assert.equal((html.match(/class="chat-welcome-phrase"/g)??[]).length,3);assert.match(html,/What would you like to build in Web Studio\?/);assert.match(html,/turn your ideas into code/);assert.match(html,/Ready to build something together\?/);assert.doesNotMatch(html,/\{project\}/);
+});
+
+test('message actions use common copy/regenerate icons and only show real saved timestamps',async()=>{
+ const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
+ const message={id:'a',role:'assistant',content:'Answer',modelName:'Qwen',createdAt:Date.UTC(2026,11,12,12,34)};
+ const html=renderToStaticMarkup(createElement(ChatMessageItem,{message,onCopy:async()=>{},onRegenerate:noop}));
+ assert.match(html,/aria-label="Copy message"/);assert.match(html,/aria-label="Regenerate response"/);assert.match(html,/icon--copy/);assert.match(html,/icon--refresh/);assert.match(html,/<time[^>]+dateTime="2026-12-12T12:34:00.000Z"/i);
+ const legacy=renderToStaticMarkup(createElement(ChatMessageItem,{message:{...message,createdAt:undefined},onCopy:async()=>{}}));assert.doesNotMatch(legacy,/<time\b/);
+});
+test('regeneration keeps the previous complete answer visible while the replacement streams',async()=>{
+ const {ChatWindow}=await server.ssrLoadModule('/src/components/shared/ChatWindow.tsx');
+ const html=renderToStaticMarkup(createElement(ChatWindow,{session:{id:'s',title:'Chat',draft:'',messages:[{id:'u',role:'user',content:'Question'},{id:'old',role:'assistant',content:'Previous answer'}],attachments:[]},sending:true,partial:{sessionId:'s',requestId:'r',sequence:1,content:'New streaming answer',thinking:'',modelId:'m',modelName:'Model'},models:[],onDraftChange:noop,onApprovalChange:noop,onModelChange:noop,onSend:noop,onAddAttachments:noop,onRemoveAttachment:noop}));assert.match(html,/Previous answer/);assert.match(html,/New streaming answer/);
+});
+test('message time is below the content at the footer; interrupted label is omitted',async()=>{
+ const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
+ for(const role of ['user','assistant']){
+  const html=renderToStaticMarkup(createElement(ChatMessageItem,{message:{id:role,role,content:'Body text',modelName:'Qwen',createdAt:Date.UTC(2026,11,12,12,34),interrupted:true},onCopy:async()=>{}}));
+  assert.ok(html.indexOf('Body text')<html.indexOf('<footer'));assert.match(html,/<footer class="chat-message-footer"><time/);assert.doesNotMatch(html,/Response interrupted|chat-partial-note/);
+ }
 });

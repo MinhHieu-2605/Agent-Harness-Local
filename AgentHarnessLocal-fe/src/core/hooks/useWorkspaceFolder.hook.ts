@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CodeFileSource, DirectorySelection } from '../../config/folder.config';
 import { buildFileTree } from '../utils/buildFileTree.util';
-import { storageBootstrap, persistStorageMutation } from '../services/sessionPersistence.service';
+import { persistStorageMutation } from '../services/sessionPersistence.service';
 
 export function useWorkspaceFolder() {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Giữ capability theo dự án và theo dõi lần mở đang chạy ===
@@ -21,20 +21,13 @@ export function useWorkspaceFolder() {
   const root = useMemo(() => selection ? buildFileTree(selection) : null, [selection]);
   const reportError = (cause: unknown) => { if (mounted.current) setError(cause instanceof Error ? cause.message : String(cause)); };
 
-  // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Chỉ mở dự án đang chọn sau bootstrap và lưu ID đang mở ===
+  // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Phiên đang chọn quyết định dự án; không khôi phục cây gần nhất độc lập ===
   useEffect(() => {
     mounted.current = true;
-    const bridge = window.desktop;
-    let cancelled = false;
-    if (bridge?.storageBootstrap) {
-      void storageBootstrap(bridge).then(bootstrap => {
-        if (!cancelled && !active.current && bootstrap.activeProjectId) openProject(bootstrap.activeProjectId);
-      }).catch(reportError);
-    }
-    return () => { cancelled = true; mounted.current = false; request.current++; };
+    return () => { mounted.current = false; request.current++; };
   }, []);
   useEffect(() => {
-    if (activeProjectId && window.desktop?.saveState) void persistStorageMutation('state-active-project', () => window.desktop!.saveState!({activeProjectId})).catch(reportError);
+    if (request.current && window.desktop?.saveState) void persistStorageMutation('state-active-project', () => window.desktop!.saveState!({activeProjectId})).catch(reportError);
   }, [activeProjectId]);
 
   // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Mở capability và chỉ tải nhánh người dùng yêu cầu ===
@@ -42,6 +35,16 @@ export function useWorkspaceFolder() {
   function install(projectId: string, selection: DirectorySelection) {
     setSelectionsByProject(current => ({ ...current, [projectId]: selection }));
     setSelectedPath(null);
+  }
+  // Bỏ cây đang hiển thị và vô hiệu hóa tác vụ mở của phiên cũ, giữ cache theo dự án.
+  function closeProject() {
+    request.current++;
+    active.current = null;
+    setActiveProjectId(null);
+    setSelectedPath(null);
+    setLoading(false);
+    setError(null);
+    setLoadingPaths([]);
   }
   // Mở gốc thư mục mới chọn và vô hiệu hóa kết quả mở cũ còn đang chạy.
   function openFolder(projectId: string, selection: DirectorySelection) {
@@ -93,7 +96,7 @@ export function useWorkspaceFolder() {
         return {...current, [projectId]: updated};
       });
       setError(null);
-    } catch (cause) { reportError(cause); }
+    } catch (cause) { if (active.current === projectId) reportError(cause); }
     finally {
       branchRequests.current.delete(key);
       if (mounted.current) setLoadingPaths(paths => paths.filter(path => path !== nodePath));
@@ -110,5 +113,5 @@ export function useWorkspaceFolder() {
     return {projectId: activeProjectId, id:`${activeProjectId}:${nodePath}`, name:relativePath.split('/').pop() ?? relativePath, path:nodePath, workspaceId:selection.workspaceId, relativePath,
       ...(readable && 'arrayBuffer' in readable ? {browserFile:readable as File} : readable ? {browserHandle:readable} : {})};
   }
-  return {getFileSource, root, activeProjectId, selectedPath, openFolder, openProject, loadBranch, loading, error, loadingPaths, selectPath:setSelectedPath};
+  return {getFileSource, root, activeProjectId, selectedPath, openFolder, openProject, closeProject, loadBranch, loading, error, loadingPaths, selectPath:setSelectedPath};
 }

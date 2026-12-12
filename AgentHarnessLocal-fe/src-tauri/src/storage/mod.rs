@@ -7,6 +7,8 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 mod sessions;
+mod models;
+mod chat_partial;
 #[cfg(test)]
 mod tests;
 
@@ -51,6 +53,7 @@ fn metadata(value: &Value) -> Value {
         "archived",
         "approvalMode",
         "modelId",
+        "thinking",
         "createdAt",
         "updatedAt",
         "revision",

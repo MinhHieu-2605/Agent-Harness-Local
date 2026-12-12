@@ -4,7 +4,7 @@ import {readFile,readdir} from 'node:fs/promises';
 import path from 'node:path';
 
 test('UI không dùng title tooltip hệ thống; giữ title props của dialog',async()=>{
- async function scan(dir){for(const entry of await readdir(dir,{withFileTypes:true})){const file=path.join(dir,entry.name);if(entry.isDirectory())await scan(file);else if(file.endsWith('.tsx')){const text=await readFile(file,'utf8');assert.doesNotMatch(text.replace(/<(?:SelectField|ChatSection|EditValueDialog)\s/g, '<Allowed title-prop ').replace(/<Allowed title-prop [^>]*>/gs, ''),/\stitle=/,file);}}}
+ async function scan(dir){for(const entry of await readdir(dir,{withFileTypes:true})){const file=path.join(dir,entry.name);if(entry.isDirectory())await scan(file);else if(file.endsWith('.tsx')){const text=await readFile(file,'utf8');assert.doesNotMatch(text.replace(/<(?:SelectField|ChatSection|EditValueDialog|SettingsFormDialog|ConfirmDeleteDialog)\s/g, '<Allowed title-prop ').replace(/<Allowed title-prop [^>]*>/gs, ''),/\stitle=/,file);}}}
  await scan('src/components');await scan('src/layouts');
 });
 

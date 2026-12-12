@@ -2,7 +2,7 @@
 use super::allowed;
 use crate::NativeState;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager, State, WebviewUrl, Webview, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, Webview, WebviewWindowBuilder};
 
 #[tauri::command]
 pub(super) fn system_theme(window: Webview) -> Result<String, String> {
@@ -75,4 +75,15 @@ pub(super) fn ui_frame_rate(window:Webview,frame_rate:u16)->Result<(),String>{
     #[cfg(target_os="linux")]
     window.with_webview(move|view|crate::services::ui_rendering::configure(&view.inner(),frame_rate)).map_err(|error|error.to_string())?;
     Ok(())
+}
+
+// Chỉ người dùng từ UI tin cậy được đưa cửa sổ chính tới cài đặt mô hình.
+#[tauri::command]
+pub(super) fn open_model_settings(window:Webview,app:AppHandle)->Result<(),String>{
+    allowed(&window)?;
+    let main=app.get_webview_window("main").ok_or("Main window is closed")?;
+    app.emit_to("main","open-model-settings",()).map_err(|error|error.to_string())?;
+    main.unminimize().map_err(|error|error.to_string())?;
+    main.show().map_err(|error|error.to_string())?;
+    main.set_focus().map_err(|error|error.to_string())
 }
