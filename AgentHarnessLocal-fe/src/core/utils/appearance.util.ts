@@ -1,0 +1,20 @@
+// === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Kiểu và giá trị mặc định ===
+import { DEFAULT_APPEARANCE } from '../../config/appearance.config';
+import type { AppearancePreferences } from '../../config/appearance.config';
+
+// === [TẦNG 9 - HÀM TIỆN ÍCH THUẦN TÚY]: Chuẩn hóa dữ liệu trước khi áp dụng ===
+export function isTime(value: unknown): value is string { return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value); }
+export function isValidSchedule(day: string, night: string) { return isTime(day) && isTime(night) && day !== night; }
+export function normalizeAppearance(value: unknown): AppearancePreferences {
+  const data = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  const dayStart = isTime(data.dayStart) ? data.dayStart : DEFAULT_APPEARANCE.dayStart;
+  const nightStart = isTime(data.nightStart) ? data.nightStart : DEFAULT_APPEARANCE.nightStart;
+  return { motion:data.motion==='full'||data.motion==='reduced'||data.motion==='off'?data.motion:DEFAULT_APPEARANCE.motion, frameRate:data.frameRate===30||data.frameRate===60||data.frameRate===120?data.frameRate:DEFAULT_APPEARANCE.frameRate, theme: ['light','dark','system','scheduled'].includes(String(data.theme)) ? data.theme as AppearancePreferences['theme'] : 'dark', language: data.language === 'vi' ? 'vi' : 'en', ...(isValidSchedule(dayStart,nightStart) ? {dayStart,nightStart} : {dayStart:DEFAULT_APPEARANCE.dayStart,nightStart:DEFAULT_APPEARANCE.nightStart}) };
+}
+export function resolveTheme(preferences: AppearancePreferences, systemDark: boolean, now = new Date()): 'light' | 'dark' {
+  if (preferences.theme === 'system') return systemDark ? 'dark' : 'light';
+  if (preferences.theme !== 'scheduled') return preferences.theme;
+  const minutes = (time: string) => Number(time.slice(0,2))*60+Number(time.slice(3));
+  const current = now.getHours()*60+now.getMinutes(), day = minutes(preferences.dayStart), night = minutes(preferences.nightStart);
+  return (day < night ? current >= day && current < night : current >= day || current < night) ? 'light' : 'dark';
+}

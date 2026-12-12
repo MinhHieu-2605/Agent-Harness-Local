@@ -1,0 +1,270 @@
+use super::*;
+use serde_json::json;
+use std::{
+    fs,
+    sync::atomic::{AtomicU64, Ordering},
+};
+static NEXT: AtomicU64 = AtomicU64::new(0);
+struct Temp(PathBuf);
+impl Temp {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "ahl-store-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+    fn store(&self) -> Store {
+        Store::open(self.0.clone()).unwrap()
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+#[test]
+fn bodies_round_trip_but_bootstrap_never_reads_them() {
+    let temp = Temp::new();
+    let store = temp.store();
+    let body = json!({"id":"session-1","title":"First","projectId":"project-1","draft":"private","messages":[{"content":"hello"}],"attachments":[{"data":"YWJj"}],"updatedAt":9});
+    store.save_session(body.clone()).unwrap();
+    assert_eq!(store.load_session("session-1").unwrap(), body);
+    drop(store);
+    let store = temp.store();
+    assert_eq!(store.load_session("session-1").unwrap(), body);
+    for entry in fs::read_dir(temp.0.join("sessions")).unwrap() {
+        fs::write(entry.unwrap().path(), b"broken").unwrap();
+    }
+    let bootstrap = store.bootstrap().unwrap();
+    assert_eq!(bootstrap["sessions"][0]["title"], "First");
+    assert!(bootstrap["sessions"][0].get("messages").is_none());
+    assert!(bootstrap["sessions"][0].get("draft").is_none());
+    assert!(bootstrap["sessions"][0].get("attachments").is_none());
+    assert!(store.load_session("session-1").is_err());
+}
+#[test]
+fn delete_tombstone_survives_restart_and_rejects_late_saves() {
+    let temp = Temp::new();
+    let store = temp.store();
+    let body = json!({"id":"session-1","title":"First"});
+    store.save_session(body.clone()).unwrap();
+    store.delete_session("session-1").unwrap();
+    drop(store);
+    let store = temp.store();
+    assert!(store.save_session(body).is_err());
+    assert!(store.load_session("session-1").is_err());
+    assert_eq!(store.bootstrap().unwrap()["sessions"], json!([]));
+}
+#[test]
+fn safe_ids_and_revisions_reject_invalid_or_stale_mutations() {
+    let temp = Temp::new();
+    let store = temp.store();
+    for id in ["../escape", "", "a/b", "a.b", "a\\b"] {
+        assert!(store.save_session(json!({"id":id})).is_err());
+        assert!(store.delete_session(id).is_err());
+        assert!(store.load_session(id).is_err());
+    }
+    store
+        .save_session(json!({"id":"s-1","title":"new","revision":2}))
+        .unwrap();
+    assert!(store
+        .save_session(json!({"id":"s-1","title":"old","revision":1}))
+        .is_err());
+    assert_eq!(store.load_session("s-1").unwrap()["title"], "new");
+}
+#[test]
+fn projects_keep_root_on_rename_and_state_survives_restart() {
+    let temp = Temp::new();
+    let store = temp.store();
+    store
+        .save_project(json!({"id":"p-1","title":"Old","rootPath":"/tmp/workspace"}))
+        .unwrap();
+    store
+        .save_project(json!({"id":"p-1","title":"New"}))
+        .unwrap();
+    store
+        .save_session(json!({"id":"s-1","projectId":"p-1","title":"Old"}))
+        .unwrap();
+    store
+        .save_session(json!({"id":"s-1","projectId":"p-1","title":"Renamed"}))
+        .unwrap();
+    store
+        .save_state(
+            json!({"activeSessionId":"s-1","activeProjectId":"p-1","settings":{"theme":"dark"}}),
+        )
+        .unwrap();
+    drop(store);
+    let store = temp.store();
+    assert_eq!(
+        store.get_project_root("p-1").unwrap(),
+        PathBuf::from("/tmp/workspace")
+    );
+    let state = store.bootstrap().unwrap();
+    assert_eq!(state["folders"][0]["title"], "New");
+    assert_eq!(state["sessions"][0]["title"], "Renamed");
+    assert_eq!(state["settings"]["theme"], "dark");
+    store.delete_session("s-1").unwrap();
+    store.delete_project("p-1").unwrap();
+    let state = store.bootstrap().unwrap();
+    assert!(state["activeSessionId"].is_null());
+    assert!(state["activeProjectId"].is_null());
+}
+#[test]
+fn saves_release_obsolete_bodies_without_touching_other_ids() {
+    let temp = Temp::new();
+    let store = temp.store();
+    store
+        .save_session(json!({"id":"a-1","draft":"first"}))
+        .unwrap();
+    store
+        .save_session(json!({"id":"a-1-1","draft":"other"}))
+        .unwrap();
+    store
+        .save_session(json!({"id":"a-1","draft":"second"}))
+        .unwrap();
+    assert_eq!(fs::read_dir(temp.0.join("sessions")).unwrap().count(), 2);
+    store.delete_session("a-1").unwrap();
+    assert_eq!(store.load_session("a-1-1").unwrap()["draft"], "other");
+}
+#[test]
+fn partial_state_saves_merge_selections_and_settings() {
+    let temp = Temp::new();
+    let store = temp.store();
+    store.save_session(json!({"id":"s-1"})).unwrap();
+    store
+        .save_project(json!({"id":"p-1","title":"Project"}))
+        .unwrap();
+    store
+        .save_state(json!({"activeSessionId":"s-1", "settings":{"theme":"dark"}}))
+        .unwrap();
+    store
+        .save_state(json!({"activeProjectId":"p-1", "settings":{"folderModes":{"p-1":"tree"},"frameRate":120}}))
+        .unwrap();
+    let state = store.bootstrap().unwrap();
+    assert_eq!(state["activeSessionId"], "s-1");
+    assert_eq!(state["activeProjectId"], "p-1");
+    assert_eq!(state["settings"]["theme"], "dark");
+    assert_eq!(state["settings"]["folderModes"]["p-1"], "tree");
+    let ui=store.ui_settings().unwrap();assert_eq!(ui["frameRate"],120);assert!(ui.get("folderModes").is_none());
+    store.save_state(json!({"activeSessionId":null})).unwrap();
+    let state = store.bootstrap().unwrap();
+    assert!(state["activeSessionId"].is_null());
+    assert_eq!(state["activeProjectId"], "p-1");
+}
+#[test]
+fn revision_compare_and_swap_rejects_concurrent_stale_base_even_with_revision_jump() {
+    let temp = Temp::new();
+    let first = temp.store();
+    let second = temp.store();
+    first
+        .save_session(
+            json!({"id":"shared","draft":"first window","expectedRevision":0,"revision":1}),
+        )
+        .unwrap();
+    assert!(second
+        .save_session(
+            json!({"id":"shared","draft":"stale other window","expectedRevision":0,"revision":100})
+        )
+        .is_err());
+    assert_eq!(
+        first.load_session("shared").unwrap()["draft"],
+        "first window"
+    );
+    second
+        .save_session(json!({"id":"shared","draft":"fresh base","expectedRevision":1,"revision":2}))
+        .unwrap();
+    assert_eq!(first.load_session("shared").unwrap()["revision"], 2);
+    assert!(first
+        .load_session("shared")
+        .unwrap()
+        .get("expectedRevision")
+        .is_none());
+    assert_eq!(first.bootstrap().unwrap()["sessions"][0]["revision"], 2);
+}
+#[test]
+fn revision_compare_and_swap_validates_expected_and_next_revisions() {
+    let temp = Temp::new();
+    let store = temp.store();
+    for expected in [
+        json!(-1),
+        json!("0"),
+        json!(null),
+        json!(1.5),
+        json!(9223372036854775807i64),
+    ] {
+        assert!(store
+            .save_session(json!({"id":"new","expectedRevision":expected,"revision":1}))
+            .is_err());
+    }
+    for invalid in [
+        json!({"id":"new","expectedRevision":1,"revision":2}),
+        json!({"id":"new","expectedRevision":0}),
+        json!({"id":"new","expectedRevision":0,"revision":2}),
+    ] {
+        assert!(store.save_session(invalid).is_err());
+    }
+    store
+        .save_session(json!({"id":"legacy","draft":"old"}))
+        .unwrap();
+    store
+        .save_session(json!({"id":"legacy","draft":"migrated","expectedRevision":0,"revision":1}))
+        .unwrap();
+    assert_eq!(store.load_session("legacy").unwrap()["draft"], "migrated");
+}
+#[test]
+fn oversized_serialized_session_is_rejected_before_creating_a_body() {
+    let temp = Temp::new();
+    let store = temp.store();
+    let oversized = json!({"id":"huge","draft":"a".repeat(96*1024*1024)});
+    assert!(store.save_session(oversized).is_err());
+    assert_eq!(fs::read_dir(temp.0.join("sessions")).unwrap().count(), 0);
+    assert_eq!(store.bootstrap().unwrap()["sessions"], json!([]));
+}
+
+#[test]
+fn newer_schema_is_never_downgraded_or_modified() {
+    let temp = Temp::new();
+    let connection = Connection::open(temp.0.join("index.sqlite")).unwrap();
+    connection.execute_batch("PRAGMA user_version=2;").unwrap();
+    drop(connection);
+    assert!(Store::open(temp.0.clone()).is_err());
+    let connection = Connection::open(temp.0.join("index.sqlite")).unwrap();
+    assert_eq!(
+        connection
+            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn local_storage_is_private_to_the_current_user() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = Temp::new();
+    let store = temp.store();
+    assert_eq!(
+        fs::metadata(&temp.0).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(temp.0.join("index.sqlite"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    store
+        .save_session(json!({"id":"private-session","draft":"secret"}))
+        .unwrap();
+    for file in fs::read_dir(temp.0.join("sessions")).unwrap() {
+        assert_eq!(
+            file.unwrap().metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}

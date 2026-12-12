@@ -1,0 +1,88 @@
+// === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Các component icon công cụ độc lập ===
+import { TerminalIcon } from './TerminalIcon';
+import { BookmarkIcon } from './BookmarkIcon';
+import { OpenWindowIcon } from './OpenWindowIcon';
+import { FolderMinusIcon } from './FolderMinusIcon';
+import { RestoreIcon } from './RestoreIcon';
+import { ArchiveIcon } from './ArchiveIcon';
+import { WindowIcon } from './WindowIcon';
+import { CopyIcon } from './CopyIcon';
+import { BranchIcon } from './BranchIcon';
+import { NewChatIcon } from './NewChatIcon';
+import { SearchIcon } from './SearchIcon';
+import { PinIcon } from './PinIcon';
+import { FolderIcon } from './FolderIcon';
+import { FolderOpenIcon } from './FolderOpenIcon';
+import { FolderPlusIcon } from './FolderPlusIcon';
+import { ChevronIcon } from './ChevronIcon';
+import { HistoryIcon } from './HistoryIcon';
+import { MoreIcon } from './MoreIcon';
+import { EditIcon } from './EditIcon';
+import { CloseIcon } from './CloseIcon';
+import { SortIcon } from './SortIcon';
+import { FileIcon } from './FileIcon';
+import { CodeFileIcon } from './CodeFileIcon';
+import { LanguageIcon } from './LanguageIcon';
+import { CheckIcon } from './CheckIcon';
+import { TrashIcon } from './TrashIcon';
+import { ShieldIcon } from './ShieldIcon';
+import { SendIcon } from './SendIcon';
+import { SparklesIcon } from './SparklesIcon';
+import { WarningIcon } from './WarningIcon';
+import { PanelRightIcon } from './PanelRightIcon';
+import { PlusIcon } from './PlusIcon';
+
+import { MinimizeWindowIcon } from './MinimizeWindowIcon';
+
+import { MaximizeWindowIcon } from './MaximizeWindowIcon';
+
+import { RestoreWindowIcon } from './RestoreWindowIcon';
+
+import { RefreshIcon } from './RefreshIcon';
+
+import { ArrowIcon } from './ArrowIcon';
+import { StarIcon } from './StarIcon';
+import { SaveIcon } from './SaveIcon';
+
+// === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: ID ổn định để giao diện tra đúng component ===
+export const TOOL_ICONS = {
+  'terminal': { id: 'terminal', component: TerminalIcon },
+  'bookmark': { id: 'bookmark', component: BookmarkIcon },
+  'open-window': { id: 'open-window', component: OpenWindowIcon },
+  'arrow': { id: 'arrow', component: ArrowIcon },
+  'star': { id: 'star', component: StarIcon },
+  'save': { id: 'save', component: SaveIcon },
+  'refresh': { id: 'refresh', component: RefreshIcon },
+  'window-restore': { id: 'window-restore', component: RestoreWindowIcon },
+  'window-maximize': { id: 'window-maximize', component: MaximizeWindowIcon },
+  'window-minimize': { id: 'window-minimize', component: MinimizeWindowIcon },
+  'folder-minus': { id: 'folder-minus', component: FolderMinusIcon },
+  'restore': { id: 'restore', component: RestoreIcon },
+  'archive': { id: 'archive', component: ArchiveIcon },
+  'window': { id: 'window', component: WindowIcon },
+  'copy': { id: 'copy', component: CopyIcon },
+  'branch': { id: 'branch', component: BranchIcon },
+  'panel-right': { id: 'panel-right', component: PanelRightIcon },
+  'new-chat': { id: 'new-chat', component: NewChatIcon },
+  'search': { id: 'search', component: SearchIcon },
+  'pin': { id: 'pin', component: PinIcon },
+  'folder': { id: 'folder', component: FolderIcon },
+  'folder-open': { id: 'folder-open', component: FolderOpenIcon },
+  'folder-plus': { id: 'folder-plus', component: FolderPlusIcon },
+  'chevron': { id: 'chevron', component: ChevronIcon },
+  'history': { id: 'history', component: HistoryIcon },
+  'more': { id: 'more', component: MoreIcon },
+  'edit': { id: 'edit', component: EditIcon },
+  'close': { id: 'close', component: CloseIcon },
+  'sort': { id: 'sort', component: SortIcon },
+  'file': { id: 'file', component: FileIcon },
+  'file-code': { id: 'file-code', component: CodeFileIcon },
+  'language': { id: 'language', component: LanguageIcon },
+  'check': { id: 'check', component: CheckIcon },
+  'trash': { id: 'trash', component: TrashIcon },
+  'shield': { id: 'shield', component: ShieldIcon },
+  'send': { id: 'send', component: SendIcon },
+  'sparkles': { id: 'sparkles', component: SparklesIcon },
+  'warning': { id: 'warning', component: WarningIcon },
+  'plus': { id: 'plus', component: PlusIcon },
+} as const;

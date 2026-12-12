@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="244" height="200" viewBox="-3 -4 244 200" role="img" aria-labelledby="apex-title">
+  <title id="apex-title">APEX — biểu tượng A</title>
+  <defs>
+    <linearGradient id="apex-blue" x1="0" y1="48" x2="0" y2="192" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3689e9"/>
+      <stop offset=".48" stop-color="#216bc8"/>
+      <stop offset="1" stop-color="#03469e"/>
+    </linearGradient>
+    <linearGradient id="apex-red" x1="107" y1="0" x2="79" y2="154" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ff1309"/>
+      <stop offset=".52" stop-color="#eb0900"/>
+      <stop offset="1" stop-color="#a40c00"/>
+    </linearGradient>
+    <linearGradient id="apex-red-fold" x1="107" y1="44" x2="143" y2="91" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9f1306"/>
+      <stop offset="1" stop-color="#d51b09"/>
+    </linearGradient>
+    <linearGradient id="apex-blue-leg" x1="153" y1="119" x2="217" y2="189" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1551b8"/>
+      <stop offset="1" stop-color="#3b91eb"/>
+    </linearGradient>
+    <linearGradient id="apex-sweep" x1="14" y1="181" x2="213" y2="57" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#bf00a2"/>
+      <stop offset=".45" stop-color="#d51bc0"/>
+      <stop offset="1" stop-color="#ef53df"/>
+    </linearGradient>
+    <linearGradient id="apex-sweep-blue" x1="55" y1="187" x2="221" y2="55" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4c45c7"/>
+      <stop offset=".65" stop-color="#2d8ee7"/>
+      <stop offset="1" stop-color="#77b3f0"/>
+    </linearGradient>
+    <linearGradient id="apex-x-back" x1="481" y1="48" x2="602" y2="190" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f60920"/>
+      <stop offset=".48" stop-color="#bf007a"/>
+      <stop offset="1" stop-color="#d200c6"/>
+    </linearGradient>
+    <linearGradient id="apex-x-front" x1="595" y1="47" x2="502" y2="190" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ed3ddd"/>
+      <stop offset=".45" stop-color="#eb00d5"/>
+      <stop offset="1" stop-color="#c800ad"/>
+    </linearGradient>
+    <linearGradient id="apex-x-fold" x1="603" y1="52" x2="530" y2="170" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#950b87"/>
+      <stop offset="1" stop-color="#bd008e"/>
+    </linearGradient>
+  </defs>
+  <!-- Emblem: red star, folded arch and two blue legs. -->
+  <path fill="url(#apex-red)" d="M0 65 71 67 104 11C109 3 115 0 123 0 132 0 139 5 144 15L174 71 141 86 123 52 92 108 22 154 51 104Z"/>
+  <path fill="#b51c0b" d="M0 65 79 88 97 102 51 104Z"/>
+  <path fill="url(#apex-red-fold)" d="M79 88 107 44C111 38 116 36 122 36 131 36 136 41 140 49L157 79 141 86 123 52 92 108 22 154 69 108Z"/>
+  <path fill="url(#apex-blue-leg)" d="M154 129 188 105 231 191H184Z"/>
+  <path fill="#1552ba" d="M154 129 166 120 201 191H184Z"/>
+  <!-- Two smooth ribbons; the cut between ribbons stays transparent. -->
+  <path fill="url(#apex-sweep-blue)" d="M24 191C56 150 99 132 145 110 186 90 217 65 237 32 224 70 197 99 159 122 114 149 82 151 59 191Z"/>
+  <path fill="url(#apex-sweep)" d="M0 191C32 149 62 127 100 110 156 86 205 71 237 32 218 68 184 94 139 117 91 141 61 160 34 191Z"/>
+</svg>

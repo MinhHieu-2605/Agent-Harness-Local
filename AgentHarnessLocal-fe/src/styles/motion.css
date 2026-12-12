@@ -1,0 +1,27 @@
+/* === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Chuyển động dùng chung, độc lập với cấu hình FPS === */
+:root[data-motion="reduced"] {--motion-surface-duration:100ms;--motion-layout-duration:0ms;--motion-control-duration:0ms;--motion-surface-distance:0px;--motion-surface-scale:1;--motion-icon-duration:100ms;--motion-tooltip-duration:80ms;}
+:root[data-motion="off"] {--motion-surface-duration:0ms;--motion-layout-duration:0ms;--motion-control-duration:0ms;--motion-icon-duration:0ms;--motion-tooltip-duration:0ms;}
+.app-shell {transition:grid-template-columns var(--motion-layout-duration) var(--motion-surface-easing);}
+.app-shell.is-resizing-panels {transition:none;}
+.chat-panel,.folder-window,.terminal-panel {overflow:hidden;}
+.ui-button,.ui-icon-button,.ui-menu-item,.navigation-link,.file-action,.terminal-toggle {transition:background-color var(--motion-control-duration) var(--motion-surface-easing),color var(--motion-control-duration) var(--motion-surface-easing);}
+.ui-action-menu {z-index:var(--layer-motion-menu);opacity:0;transform:translateY(var(--motion-surface-distance)) scale(var(--motion-surface-scale));transform-origin:top center;transition:opacity var(--motion-surface-duration) var(--motion-surface-easing),transform var(--motion-surface-duration) var(--motion-surface-easing),display var(--motion-surface-duration) allow-discrete,overlay var(--motion-surface-duration) allow-discrete;}
+.ui-action-menu:popover-open {opacity:1;transform:none;}
+.ui-action-menu:not(:popover-open) {pointer-events:none;}
+@starting-style {.ui-action-menu:popover-open {opacity:0;transform:translateY(var(--motion-surface-distance)) scale(var(--motion-surface-scale));}}
+.ui-motion-ghost {pointer-events:none!important;max-width:none;z-index:1;}
+:root:is([data-motion="off"],[data-motion="reduced"]) .chat-welcome-phrase {animation:none;display:none;}
+:root:is([data-motion="off"],[data-motion="reduced"]) .chat-welcome-phrase:first-child {display:block;opacity:1;transform:none;}
+:root[data-motion="off"] :is(.navigation-link .icon,.language-menu-trigger>.icon,.ui-tooltip,.ui-action-menu,.app-shell,.ui-button,.ui-icon-button,.ui-menu-item,.file-action,.terminal-toggle) {animation:none!important;transition:none!important;}
+@media(prefers-reduced-motion:reduce) {.app-shell {transition:none;}.ui-action-menu {transform:none;}}
+
+.terminal-panel.is-maximized[data-motion-open="false"] {flex:none;height:0!important;}
+.ui-dialog[open]::backdrop {animation:ui-backdrop-enter var(--motion-surface-duration) var(--motion-surface-easing) both;}
+.ui-motion-ghost::backdrop {background:var(--color-backdrop);pointer-events:none;animation:ui-backdrop-exit var(--motion-surface-duration) var(--motion-surface-easing) both;}
+@keyframes ui-backdrop-enter {from{opacity:0}to{opacity:1}}
+@keyframes ui-backdrop-exit {from{opacity:1}to{opacity:0}}
+@keyframes ui-motion-fade-in {from{opacity:0}to{opacity:1}}
+:root[data-motion="reduced"] .ui-tooltip:popover-open {animation-name:ui-motion-fade-in;}
+:root[data-motion="reduced"] .language-menu-trigger>.icon {transition:none;}
+
+:root[data-motion="reduced"] .app-shell {transition:none;}

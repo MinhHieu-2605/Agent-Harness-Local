@@ -1,0 +1,52 @@
+// === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: React, router, layout, các màn độc lập và CSS toàn cục ===
+import { installUiMotion } from './effects/uiMotion.effect';
+import { installUiFrameRate } from './effects/uiFrameRate.effect';
+import { isTauri } from '@tauri-apps/api/core';
+import { createTauriDesktop } from './api/tauriDesktop.api';
+import { installTauriLifecycle, flushOtherChatWindow } from './effects/tauriLifecycle.effect';
+import { flushPendingStorage } from './core/services/sessionPersistence.service';
+import { StandaloneTerminalPage } from './pages/terminal/StandaloneTerminalPage';
+import { StandaloneBrowserPage } from './pages/browser/StandaloneBrowserPage';
+import { StandaloneChatPage } from './pages/home/StandaloneChatPage';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { BrowserRouter, HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { NAVIGATION_ITEMS } from './config/navigation.config';
+import { MainLayout } from './layouts/MainLayout';
+import { AppearanceLayout } from './layouts/AppearanceLayout';
+import { HomePage } from './pages/home/HomePage';
+import { LibraryPage } from './pages/library/LibraryPage';
+import { SettingsPage } from './pages/settings/SettingsPage';
+import './styles/global.css';
+
+// === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Điểm gắn ứng dụng vào HTML ===
+installUiFrameRate();installUiMotion();
+const ROOT_ELEMENT = document.getElementById('root');
+if (isTauri()) {
+  window.desktop = createTauriDesktop(async () => { await flushPendingStorage(); await flushOtherChatWindow(); });
+  void installTauriLifecycle(flushPendingStorage).catch((error) => console.error('Native lifecycle setup failed', error));
+}
+const AppRouter = window.desktop ? HashRouter : BrowserRouter;
+const TERMINAL_WINDOW = new URLSearchParams(window.location.search).get('terminal')==='1';
+const BROWSER_WINDOW = new URLSearchParams(window.location.search).get('browser')==='1';
+const CHAT_WINDOW_ID = new URLSearchParams(window.location.search).get('chat');
+
+// === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Bootstrap các route, không để page import lẫn nhau ===
+if (!ROOT_ELEMENT) throw new Error('Application root element was not found.');
+
+createRoot(ROOT_ELEMENT).render(
+  <StrictMode>
+    <AppearanceLayout>
+    {TERMINAL_WINDOW && isTauri() ? <StandaloneTerminalPage /> : BROWSER_WINDOW && isTauri() ? <StandaloneBrowserPage /> : CHAT_WINDOW_ID && isTauri() ? <StandaloneChatPage sessionId={CHAT_WINDOW_ID} /> : <AppRouter>
+      <Routes>
+        <Route element={<MainLayout />}>
+          <Route path={NAVIGATION_ITEMS[0].path} element={<HomePage />} />
+          <Route path={NAVIGATION_ITEMS[1].path} element={<LibraryPage />} />
+          <Route path={NAVIGATION_ITEMS[2].path} element={<SettingsPage />} />
+          <Route path="*" element={<Navigate to={NAVIGATION_ITEMS[0].path} replace />} />
+        </Route>
+      </Routes>
+    </AppRouter>}
+    </AppearanceLayout>
+  </StrictMode>,
+);

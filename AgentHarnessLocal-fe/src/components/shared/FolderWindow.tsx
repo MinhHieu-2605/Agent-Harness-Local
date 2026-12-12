@@ -1,0 +1,54 @@
+// === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Cửa sổ cây nhận dữ liệu và trạng thái từ layout ===
+import { useMotionPresence } from '../../effects/useMotionPresence.effect';
+import { useTranslation } from '../../effects/useTranslation.effect';
+import type { ReactNode } from 'react';
+import type { DirectorySelection, FileTreeDirectory } from '../../config/folder.config';
+import { Icon } from '../ui/Icon';
+import { FileTreeItem } from './FileTreeItem';
+import { FolderPicker } from './FolderPicker';
+
+// === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Không đọc API hoặc state nghiệp vụ trong cửa sổ ===
+interface FolderWindowProps {
+  resizeHandle?: ReactNode;
+  onExpand?: (path: string) => void;
+  loading?: boolean;
+  loadingPaths?: string[];
+  root: FileTreeDirectory | null;
+  projectTitle?: string;
+  selectedPath: string | null;
+  isOpen: boolean;
+  error: string | null;
+  onSelectPath: (path: string) => void;
+  onOpenFolder: (selection: DirectorySelection) => void;
+  onError: (message: string) => void;
+  onClose: () => void;
+}
+
+export function FolderWindow({ onExpand, loading, loadingPaths, resizeHandle, root, projectTitle, selectedPath, isOpen, error, onSelectPath, onOpenFolder, onError, onClose }: FolderWindowProps) {
+  // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
+  const t = useTranslation();
+  const presence=useMotionPresence<HTMLElement>(isOpen,'right');
+  // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Không tạo tên hoặc dữ liệu mẫu ===
+  const title = projectTitle ?? root?.name ?? t("Folder");
+  const isEmpty = root !== null && root.children.length === 0;
+
+  // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Cửa sổ độc lập với danh sách phiên chat và route ===
+  return (
+    <aside ref={presence.ref} id="folder-window" className="folder-window" aria-label={t("Folder window")} hidden={!presence.visible} inert={!isOpen}>
+      {resizeHandle}
+      <header className="folder-window-heading">
+        <h2 data-tooltip={title}><Icon name="folder" /><span>{title}</span></h2>
+        <div className="folder-window-actions">
+          <FolderPicker onSelect={onOpenFolder} onError={onError} iconOnly />
+          <button className="ui-icon-button" type="button" onClick={onClose} aria-label={t("Close folder window")} data-tooltip={t("Close folder window")}><Icon name="close" /></button>
+        </div>
+      </header>
+      {loading && <p className="folder-window-empty" role="status">{t("Loading folder…")}</p>}
+      {error && <p className="folder-window-error" role="alert">{error}</p>}
+      <div className="file-tree-scroll">
+        {root && <ul className="file-tree-root" aria-label={t("File tree")}><FileTreeItem key={root.path} node={root} isRoot selectedPath={selectedPath} onSelect={onSelectPath} onExpand={onExpand} loadingPaths={loadingPaths} /></ul>}
+        {isEmpty && <p className="folder-window-empty">{t("Empty folder")}</p>}
+      </div>
+    </aside>
+  );
+}

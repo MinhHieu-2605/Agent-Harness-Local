@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import {before,after,test} from 'node:test';import {createServer} from 'vite';let server;
+before(async()=>{server=await createServer({server:{middlewareMode:true}})});after(async()=>server?.close());
+test('Theme resolves exact local-time boundaries and overnight schedules',async()=>{
+ const {resolveTheme}=await server.ssrLoadModule('/src/core/utils/appearance.util.ts');
+ const p={theme:'scheduled',dayStart:'07:00',nightStart:'19:00',language:'en'};
+ const at=(h,m=0)=>new Date(2026,11,12,h,m);
+ assert.equal(resolveTheme(p,false,at(6,59)),'dark');assert.equal(resolveTheme(p,false,at(7)),'light');assert.equal(resolveTheme(p,false,at(19)),'dark');
+ assert.equal(resolveTheme({...p,dayStart:'19:00',nightStart:'07:00'},false,at(23)),'light');
+ assert.equal(resolveTheme({...p,theme:'system'},true,at(12)),'dark');assert.equal(resolveTheme({...p,theme:'light'},true,at(23)),'light');
+});
+test('Preferences validate supported choices and reject equal schedule boundaries',async()=>{
+ const {normalizeAppearance,isValidSchedule}=await server.ssrLoadModule('/src/core/utils/appearance.util.ts');
+ assert.equal(normalizeAppearance({theme:'fake',language:'fr',dayStart:'25:00'}).theme,'dark');
+ assert.equal(normalizeAppearance({language:'vi'}).language,'vi');assert.equal(normalizeAppearance({language:'fr'}).language,'en');
+ assert.equal(isValidSchedule('07:00','07:00'),false);assert.equal(isValidSchedule('07:00','19:00'),true);
+});
+test('Translation falls back to English and preserves unknown user content',async()=>{
+ const {translate}=await server.ssrLoadModule('/src/core/utils/translate.util.ts');
+ assert.equal(translate('Appearance','vi'),'Giao diện');assert.equal(translate('Appearance','en'),'Appearance');assert.equal(translate('My project / src/App.tsx','vi'),'My project / src/App.tsx');
+});
+test('Native preferences save only changed keys and a stale remote read cannot undo a newer local choice',async()=>{
+ const oldWindow=globalThis.window,oldStorage=globalThis.localStorage;
+ let onRemote,resolveRemote,reads=0;const writes=[];
+ globalThis.localStorage={setItem(){},getItem(){return null}};
+ globalThis.window={addEventListener(){},removeEventListener(){},desktop:{
+  storageBootstrap:()=>++reads===1 ? Promise.resolve({settings:{theme:'dark',language:'en'}}) : new Promise(resolve=>{resolveRemote=resolve}),
+  onPreferencesChanged:callback=>{onRemote=callback;return()=>{}},saveState:async state=>{writes.push(state)},
+ }};
+ let stop;
+ try {
+  const store=await server.ssrLoadModule('/src/core/stores/appearance.store.ts');
+  const {flushPendingStorage}=await server.ssrLoadModule('/src/core/services/sessionPersistence.service.ts');
+  stop=store.startAppearance();await new Promise(resolve=>setTimeout(resolve,0));
+  store.updateAppearance({theme:'light'});await flushPendingStorage();assert.deepEqual(writes[0],{settings:{theme:'light'}});
+  onRemote();store.updateAppearance({theme:'scheduled'});await flushPendingStorage();
+  resolveRemote({settings:{theme:'dark',language:'vi'}});await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(store.getAppearance().preferences.theme,'scheduled');
+  assert.equal(store.getAppearance().preferences.language,'vi');
+ }finally{stop?.();globalThis.window=oldWindow;globalThis.localStorage=oldStorage;}
+});
+test('Language menu uses app popover styling and marks the selected language',async()=>{
+ const {createElement}=await import('react');const {renderToStaticMarkup}=await import('react-dom/server');
+ const {LanguageMenu}=await server.ssrLoadModule('/src/components/shared/LanguageMenu.tsx');
+ const html=renderToStaticMarkup(createElement(LanguageMenu,{id:'language',value:'vi',onChange:()=>{}}));
+ assert.doesNotMatch(html,/<select/);assert.match(html,/popover="auto"/);assert.match(html,/role="menuitemradio"[^>]*aria-checked="true"[^>]*data-language="vi"/);
+ assert.match(html,/English/);assert.match(html,/Tiếng Việt/);assert.match(html,/icon--check/);
+});

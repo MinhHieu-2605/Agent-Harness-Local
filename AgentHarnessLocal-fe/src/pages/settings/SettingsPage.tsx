@@ -1,0 +1,17 @@
+// === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: URL giữ mục đang chọn để hỗ trợ Back/Forward ===
+import { useSearchParams } from 'react-router-dom';
+import { getSettingsSection } from '../../core/utils/settings.util';
+import { useAppearance } from '../../core/hooks/useAppearance.hook';
+import { AppearanceSettings } from '../../components/shared/AppearanceSettings';
+import { useTranslation } from '../../effects/useTranslation.effect';
+
+export function SettingsPage() {
+  // === [TẦNG 3 - BỐI CẢNH HỆ THỐNG & STORE]: Đọc danh mục từ điều hướng Settings ===
+  const [params] = useSearchParams();
+  const {preferences,ready,error,updateAppearance}=useAppearance();
+  const t=useTranslation();
+  // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Chuẩn hóa mục không tồn tại ===
+  const section = getSettingsSection(params.get('section'));
+  // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Vùng nội dung độc lập với phiên chat ===
+  return <section className="settings-content" aria-labelledby="settings-section-title"><h1 id="settings-section-title">{t(section.label)}</h1>{section.id==='appearance' && <AppearanceSettings key={`${ready}-${preferences.dayStart}-${preferences.nightStart}`} preferences={preferences} ready={ready} error={error} onChange={updateAppearance} />}</section>;
+}

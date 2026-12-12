@@ -1,0 +1,275 @@
+// === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: SQLite giữ chỉ mục, tệp JSON giữ nội dung phiên ===
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Mutex, MutexGuard},
+};
+mod sessions;
+#[cfg(test)]
+mod tests;
+
+// === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Kho dữ liệu riêng của ứng dụng ===
+/// Maximum serialized session JSON, including duplicated attachment data. A 24 MiB
+/// attachment represented twice as base64 needs about 64 MiB plus its envelope.
+pub const MAX_SESSION_BODY_BYTES: usize = 96 * 1024 * 1024;
+
+pub struct Store {
+    directory: PathBuf,
+    connection: Mutex<Connection>,
+}
+fn error(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+fn valid_id(id: &str) -> Result<(), String> {
+    if id.is_empty()
+        || id.len() > 128
+        || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    {
+        return Err("Invalid record ID".into());
+    }
+    Ok(())
+}
+fn record_id(value: &Value) -> Result<&str, String> {
+    let id = value
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("Record ID required")?;
+    valid_id(id)?;
+    Ok(id)
+}
+fn metadata(value: &Value) -> Value {
+    let mut result = Map::new();
+    for key in [
+        "id",
+        "title",
+        "titleMode",
+        "folderId",
+        "projectId",
+        "pinned",
+        "archived",
+        "approvalMode",
+        "modelId",
+        "createdAt",
+        "updatedAt",
+        "revision",
+    ] {
+        if let Some(field) = value.get(key) {
+            result.insert(key.into(), field.clone());
+        }
+    }
+    Value::Object(result)
+}
+
+// === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Mở kho và đọc trạng thái khởi động gọn nhẹ ===
+impl Store {
+    // Tạo hoặc mở chỉ mục bền vững, giữ tương thích qua các lần cập nhật ứng dụng.
+    pub fn open(directory: PathBuf) -> Result<Self, String> {
+        fs::create_dir_all(directory.join("sessions")).map_err(error)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).map_err(error)?;
+            fs::set_permissions(
+                directory.join("sessions"),
+                fs::Permissions::from_mode(0o700),
+            )
+            .map_err(error)?;
+        }
+        let connection = Connection::open(directory.join("index.sqlite")).map_err(error)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(
+                directory.join("index.sqlite"),
+                fs::Permissions::from_mode(0o600),
+            )
+            .map_err(error)?;
+        }
+        connection
+            .busy_timeout(std::time::Duration::from_secs(10))
+            .map_err(error)?;
+        let schema: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(error)?;
+        if schema > 1 {
+            return Err(
+                "This data was created by a newer app version. Update the app before opening it."
+                    .into(),
+            );
+        }
+        connection.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;
+            CREATE TABLE IF NOT EXISTS sessions (
+                id TEXT PRIMARY KEY, metadata TEXT NOT NULL, body_file TEXT,
+                generation INTEGER NOT NULL DEFAULT 0, revision INTEGER,
+                deleted INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS app_state (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
+            ").map_err(error)?;
+        if schema == 0 {
+            connection
+                .pragma_update(None, "user_version", 1)
+                .map_err(error)?;
+        }
+        Ok(Self {
+            directory,
+            connection: Mutex::new(connection),
+        })
+    }
+    fn lock(&self) -> Result<MutexGuard<'_, Connection>, String> {
+        self.connection
+            .lock()
+            .map_err(|_| "Storage lock poisoned".into())
+    }
+    pub fn ui_settings(&self) -> Result<Value,String> {
+        let connection=self.lock()?;
+        let data: Option<String>=connection.query_row("SELECT data FROM app_state WHERE id=1",[],|row|row.get(0)).optional().map_err(error)?;
+        let value: Value=data.map(|text|serde_json::from_str(&text)).transpose().map_err(error)?.unwrap_or_else(||json!({}));
+        let mut settings=serde_json::Map::new();
+        for key in ["theme","language","dayStart","nightStart","frameRate","motion","browserBookmarks"] {if let Some(item)=value.get("settings").and_then(|settings|settings.get(key)){settings.insert(key.into(),item.clone());}}
+        Ok(Value::Object(settings))
+    }
+    // Chỉ đọc metadata từ SQLite; không mở bất kỳ nội dung phiên nào khi khởi động.
+    pub fn bootstrap(&self) -> Result<Value, String> {
+        let connection = self.lock()?;
+        let sessions = read_json_rows(
+            &connection,
+            "SELECT metadata FROM sessions WHERE deleted=0 ORDER BY rowid DESC",
+        )?;
+        let folders = read_json_rows(&connection, "SELECT data FROM projects ORDER BY rowid")?;
+        let state: Option<String> = connection
+            .query_row("SELECT data FROM app_state WHERE id=1", [], |r| r.get(0))
+            .optional()
+            .map_err(error)?;
+        let state: Value = state
+            .map(|s| serde_json::from_str(&s))
+            .transpose()
+            .map_err(error)?
+            .unwrap_or_else(|| json!({}));
+        let active_session = active_id(&state, "activeSessionId", &sessions);
+        let active_project = active_id(&state, "activeProjectId", &folders);
+        Ok(
+            json!({"folders": folders, "sessions": sessions, "activeSessionId": active_session,
+            "activeProjectId": active_project, "settings": state.get("settings").cloned().unwrap_or_else(|| json!({}))}),
+        )
+    }
+    // Lưu dự án đã được lớp command kiểm tra quyền truy cập thư mục.
+    pub fn save_project(&self, project: Value) -> Result<(), String> {
+        let id = record_id(&project)?;
+        if !project.get("title").is_some_and(Value::is_string) {
+            return Err("Project title required".into());
+        }
+        let mut connection = self.lock()?;
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(error)?;
+        let old: Option<String> = transaction
+            .query_row("SELECT data FROM projects WHERE id=?1", [id], |r| r.get(0))
+            .optional()
+            .map_err(error)?;
+        let mut data = json!({"id": id, "title": project["title"]});
+        if let Some(root) = project.get("rootPath") {
+            let root = root
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or("Invalid project root")?;
+            if !PathBuf::from(root).is_absolute() {
+                return Err("Project root must be absolute".into());
+            }
+            data["rootPath"] = json!(root);
+        } else if let Some(old) = old {
+            let old: Value = serde_json::from_str(&old).map_err(error)?;
+            if let Some(root) = old.get("rootPath") {
+                data["rootPath"] = root.clone();
+            }
+        }
+        transaction.execute("INSERT INTO projects(id,data) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data", params![id, data.to_string()]).map_err(error)?;
+        transaction.commit().map_err(error)
+    }
+    // Xóa liên kết dự án mà không đụng tới tệp nguồn của người dùng.
+    pub fn delete_project(&self, id: &str) -> Result<(), String> {
+        valid_id(id)?;
+        self.lock()?
+            .execute("DELETE FROM projects WHERE id=?1", [id])
+            .map_err(error)?;
+        Ok(())
+    }
+    // Lưu các tùy chọn và lựa chọn hiện tại, không nhận dữ liệu phiên từ trạng thái tổng.
+    pub fn save_state(&self, state: Value) -> Result<(), String> {
+        if !state.is_object() {
+            return Err("State must be an object".into());
+        }
+        let mut connection = self.lock()?;
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(error)?;
+        let previous: Option<String> = transaction
+            .query_row("SELECT data FROM app_state WHERE id=1", [], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(error)?;
+        let previous: Value = previous
+            .map(|text| serde_json::from_str(&text))
+            .transpose()
+            .map_err(error)?
+            .unwrap_or_else(|| json!({}));
+        let mut data = previous.as_object().cloned().ok_or("Invalid saved state")?;
+        for key in ["activeSessionId", "activeProjectId"] {
+            if let Some(value) = state.get(key) {
+                if !value.is_null() {
+                    valid_id(value.as_str().ok_or("Invalid active ID")?)?;
+                }
+                data.insert(key.into(), value.clone());
+            }
+        }
+        if let Some(settings) = state.get("settings") {
+            if !settings.is_object() {
+                return Err("Settings must be an object".into());
+            }
+            let mut merged = data
+                .get("settings")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            merged.extend(
+                settings
+                    .as_object()
+                    .ok_or("Settings must be an object")?
+                    .clone(),
+            );
+            data.insert("settings".into(), Value::Object(merged));
+        }
+        transaction.execute("INSERT INTO app_state(id,data) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data", [Value::Object(data).to_string()]).map_err(error)?;
+        transaction.commit().map_err(error)
+    }
+    // Chỉ trả thư mục gốc đã lưu cho dự án đã biết.
+    pub fn get_project_root(&self, id: &str) -> Result<PathBuf, String> {
+        valid_id(id)?;
+        let data: String = self
+            .lock()?
+            .query_row("SELECT data FROM projects WHERE id=?1", [id], |r| r.get(0))
+            .map_err(error)?;
+        let data: Value = serde_json::from_str(&data).map_err(error)?;
+        data.get("rootPath")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .ok_or("Project has no saved root".into())
+    }
+}
+fn read_json_rows(connection: &Connection, sql: &str) -> Result<Vec<Value>, String> {
+    let mut statement = connection.prepare(sql).map_err(error)?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(error)?;
+    rows.map(|row| serde_json::from_str(&row.map_err(error)?).map_err(error))
+        .collect()
+}
+fn active_id(state: &Value, key: &str, records: &[Value]) -> Value {
+    state
+        .get(key)
+        .filter(|id| id.is_string() && records.iter().any(|record| record.get("id") == Some(*id)))
+        .cloned()
+        .unwrap_or(Value::Null)
+}

@@ -1,0 +1,9 @@
+/* === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Chuẩn hóa nền tảng HTML và tiêu điểm bàn phím === */
+*, *::before, *::after { box-sizing: border-box; }
+body, h1, h2, p { margin: 0; }
+body { min-width: 320px; font-family: var(--font-ui); background: var(--color-bg); color: var(--color-text); -webkit-font-smoothing: antialiased; }
+button, input, textarea { font: inherit; }
+a { color: inherit; text-decoration: none; }
+svg { display: block; flex-shrink: 0; }
+:focus-visible { outline: var(--size-focus) solid var(--color-focus); outline-offset: var(--size-focus-offset); }
+::selection { color: var(--color-selection-text); background: var(--color-selection-bg); }

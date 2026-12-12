@@ -1,0 +1,81 @@
+/* Quy chuẩn chung: icon 16px, cách chữ 12px, lề ngang 12px; mọi menu dùng ActionMenu.tsx. */
+.ui-button-content, .ui-button, .ui-menu-item { display: inline-flex; align-items: center; gap: var(--space-control-icon); }
+.ui-button-content .icon, .ui-button .icon, .ui-menu-item .icon, .ui-icon-button .icon { width: var(--size-icon-small); height: var(--size-icon-small); flex-shrink: 0; }
+.ui-icon-button { display: inline-grid; place-items: center; width: var(--size-chat-icon-button); height: var(--size-chat-icon-button); padding: 0; border: 0; border-radius: var(--radius-small); color: var(--color-secondary); background: transparent; cursor: pointer; flex-shrink: 0; }
+.ui-icon-button:hover, .ui-menu-item:hover { color: var(--color-text); background: var(--color-hover); }
+.ui-action-menu { width: var(--size-chat-menu); max-width: calc(100vw - var(--space-4)); padding: var(--space-menu-inset); border: var(--size-border) solid var(--color-border); border-radius: var(--radius-medium); color: var(--color-text); background: var(--color-sidebar); box-shadow: var(--shadow-menu); font: var(--font-body) var(--font-ui); }
+@supports (position-anchor: --action-menu) { .ui-action-menu { position: fixed; position-area: block-end span-inline-start; position-try-fallbacks: flip-block, flip-inline; inset: auto; margin: var(--space-2) 0; } }
+.ui-menu-item { width: 100%; min-height: var(--size-menu-item); padding: var(--space-2) var(--space-control-inline); border: 0; border-radius: var(--radius-small); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ui-button { justify-content: center; min-height: var(--size-control); padding: var(--space-2) var(--space-control-inline); border: var(--size-border) solid var(--color-border); border-radius: var(--radius-medium); color: var(--color-text); background: transparent; font: inherit; cursor: pointer; }
+.ui-button:hover { background: var(--color-hover); }
+.ui-button-primary { color: var(--color-button-primary-text); background: var(--color-button-primary-bg); border-color: var(--color-button-primary-bg); }
+.ui-button-primary:hover { background: var(--color-button-primary-hover); border-color: var(--color-button-primary-hover); }
+
+/* Dialog dùng top layer, giữa màn hình và giữ focus. Không tạo hộp ngoài bọc thêm hộp nhập. */
+.ui-dialog { width: min(var(--size-dialog), calc(100vw - var(--space-dialog) * 2)); max-height: calc(100dvh - var(--space-dialog) * 2); margin: auto; padding: var(--space-dialog); border: var(--size-border) solid var(--color-border); border-radius: var(--radius-dialog); color: var(--color-text); background: var(--color-surface-raised); box-shadow: var(--shadow-menu); font: var(--font-body) var(--font-ui); overflow-y: auto; }
+.ui-dialog::backdrop { background: var(--color-backdrop); }
+.ui-dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-control-icon); }
+.ui-dialog-heading h2 { margin: 0; font-size: var(--font-panel-heading); font-weight: 500; line-height: 1.5; }
+.ui-dialog-body { padding-block: var(--space-dialog); }
+.ui-field { display: grid; gap: var(--space-2); line-height: 1.5; }
+.ui-input { width: 100%; min-width: 0; height: var(--size-input); padding: 0 var(--space-control-inline); border: var(--size-border) solid var(--color-border); border-radius: var(--radius-medium); background: var(--color-sidebar); color: var(--color-text); font: inherit; }
+/* Select dùng chung: bỏ mũi tên phụ thuộc hệ điều hành, icon 16px cách mép phải đúng token 12px. */
+.ui-select { position: relative; display: block; width: 100%; min-width: 0; }
+.ui-select > select { appearance: none; -webkit-appearance: none; padding-inline-end: calc(var(--space-control-inline) + var(--size-icon-small) + var(--space-control-icon)); cursor: pointer; }
+.ui-select > .ui-select-chevron { position: absolute; inset-inline-end: var(--space-control-inline); top: 50%; width: var(--size-icon-small); height: var(--size-icon-small); color: var(--color-secondary); transform: translateY(-50%) rotate(90deg); pointer-events: none; }
+/* Chỉ đổi màu một viền khi focus, không chồng outline/box-shadow như ô nhập cũ. */
+.ui-input:focus-visible { outline: none; border-color: var(--color-focus); box-shadow: none; }
+.ui-field.is-invalid { color: var(--color-danger); }
+.ui-field.is-invalid .ui-input { border-color: var(--color-danger); }
+.ui-field-error { margin: var(--space-2) 0 0; color: var(--color-danger); font-size: var(--font-caption); line-height: 1.5; }
+.ui-dialog-footer { display: flex; justify-content: flex-end; gap: var(--space-control-icon); }
+
+/* Form dự án dùng chung cho mở Folder và tạo dự án từ sidebar. */
+.project-dialog-fields { display: grid; gap: var(--space-dialog); }
+.project-folder-control { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-control-icon); }
+.project-folder-name { display: inline-flex; align-items: center; gap: var(--space-control-icon); flex: 1; min-width: 0; color: var(--color-text); }
+.project-folder-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-folder-name .icon { width: var(--size-icon-small); height: var(--size-icon-small); }
+.project-folder-control .ui-button { flex-shrink: 0; }
+
+/* Hành động xóa: icon kế thừa currentColor, giữ màu đỏ cả khi hover/focus. */
+.ui-menu-item.is-danger, .ui-menu-item.is-danger:hover { color: var(--color-danger); }
+.ui-button-danger, .ui-button-danger:hover { color: var(--color-danger); border-color: var(--color-danger); }
+.ui-dialog-description { display: grid; gap: var(--space-2); line-height: 1.5; overflow-wrap: anywhere; }
+
+/* Trigger có chữ dùng chung cho menu chế độ của composer. */
+.ui-menu-trigger { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; min-height: var(--size-chat-row); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-small); color: var(--color-text); background: transparent; font: inherit; cursor: pointer; }
+.ui-menu-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-menu-trigger .icon { width: var(--size-icon-small); height: var(--size-icon-small); }
+.ui-menu-trigger:hover { background: var(--color-hover); }
+.ui-menu-item.is-selected { background: var(--color-active-bg); }
+
+/* Toàn quyền giữ cảnh báo đỏ ở cả trigger, trạng thái hover/focus và hàng menu. */
+.ui-menu-trigger.is-danger, .ui-menu-trigger.is-danger:hover { color: var(--color-danger); }
+
+.ui-menu-group hr { margin: var(--space-2) var(--space-menu-inset); border: 0; border-top: var(--size-border) solid var(--color-border); }
+.ui-menu-group-label { margin: var(--space-2) var(--space-control-inline); color: var(--color-secondary); font-size: var(--font-caption); overflow-wrap: anywhere; }
+.ui-submenu > summary { list-style: none; }
+.ui-submenu > summary::-webkit-details-marker { display: none; }
+.ui-submenu-chevron { margin-inline-start: auto; }
+.ui-submenu[open] > summary .ui-submenu-chevron { transform: rotate(90deg); }
+.ui-submenu-items { padding-inline-start: var(--space-control-inline); max-height: var(--size-search-results); overflow-y: auto; }
+.ui-menu-item > span { min-width: 0; overflow-wrap: anywhere; }
+
+.ui-menu-item:disabled { opacity: .5; cursor: default; }
+.ui-menu-item:disabled:hover { background: transparent; }
+
+.ui-action-menu { max-height: calc(100dvh - var(--space-dialog)); overflow-y: auto; }
+
+/* Menu phiên theo thiết kế tham chiếu: hàng gọn, phím tắt sát phải và nền than. */
+.ui-menu-shortcut { margin-inline-start: auto; color: var(--color-secondary); font: var(--font-caption) var(--font-ui); flex-shrink: 0; }
+.chat-actions-menu { width: var(--size-chat-actions-menu); padding: var(--space-2); border-radius: var(--radius-chat-actions-menu); background: var(--color-surface-raised); }
+.chat-actions-menu .ui-menu-item { min-height: var(--size-chat-row); padding-block: var(--space-menu-row-block); }
+.chat-actions-menu .ui-menu-item > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-actions-menu .ui-menu-item:hover, .chat-actions-menu .ui-menu-item:focus-visible { background: var(--color-active-bg); }
+.chat-actions-menu .ui-menu-item:disabled:hover { background: transparent; }
+.chat-actions-menu .ui-submenu[open] > summary .ui-submenu-chevron { transform: none; }
+@supports (position-anchor: --submenu) {
+  .chat-actions-menu { overflow: visible; }
+  .chat-actions-menu .ui-submenu-items { position: fixed; position-area: inline-end span-block-end; position-try-fallbacks: flip-inline, flip-block; inset: auto; width: var(--size-chat-actions-menu); margin: 0 var(--space-2); padding: var(--space-2); max-height: min(var(--size-search-results), calc(100dvh - var(--space-dialog))); border: var(--size-border) solid var(--color-border); border-radius: var(--radius-chat-actions-menu); background: var(--color-hover); box-shadow: var(--shadow-menu); }
+}

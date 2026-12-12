@@ -1,0 +1,23 @@
+# Dependencies and generated output
+node_modules/
+dist/
+release/
+target/
+**/gen/schemas/
+
+# Machine-local configuration and credentials
+.env
+.env.*
+!.env.example
+!.env.sample
+*.local
+*.pem
+*.key
+
+# Runtime data and logs
+*.log
+*.sqlite
+*.sqlite3
+*.db
+.DS_Store
+Thumbs.db

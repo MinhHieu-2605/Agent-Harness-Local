@@ -1,0 +1,19 @@
+/* Ba icon điều hướng chuyển viền/đặc; các công cụ luôn giữ viền. */
+.navigation-link { --icon-fill: 0; }
+.navigation-link:is(.is-active, :hover, :focus-visible, :active) { --icon-fill: 1; }
+
+.navigation-link .icon,
+.icon:is(.icon--panel, .icon--sort, .icon--search) {
+  color: var(--color-navigation-icon);
+  stroke-width: var(--icon-navigation-stroke-width);
+}
+
+.navigation-link .icon {
+  fill: currentColor;
+  fill-opacity: var(--icon-fill);
+  transition: fill-opacity var(--motion-icon-duration) var(--motion-icon-easing);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .navigation-link .icon { transition: none; }
+}

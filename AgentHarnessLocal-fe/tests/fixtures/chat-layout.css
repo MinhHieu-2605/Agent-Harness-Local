@@ -1,0 +1,5 @@
+.fixture-controls { display: flex; align-items: center; height: 42px; padding: 0 16px; font: 14px var(--font-ui); }
+.fixture-shell { height: calc(100dvh - 42px); max-width: 100%; margin-inline: auto; }
+.fixture-shell--narrow { width: 360px; }
+.fixture-shell--medium { width: 420px; }
+.fixture-shell--wide { width: 720px; }

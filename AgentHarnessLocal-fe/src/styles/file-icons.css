@@ -1,0 +1,36 @@
+/* Icon loại tệp giữ màu nhận diện; icon công cụ vẫn dùng theme chung. */
+.icon.file-type-icon { fill: currentColor; stroke: none; flex-shrink: 0; }
+.icon--file-react { color: var(--color-file-react); }
+.icon--file-typescript { color: var(--color-file-typescript); }
+.icon--file-javascript { color: var(--color-file-javascript); }
+.icon--file-python { color: var(--color-file-python); }
+.icon--file-go { color: var(--color-file-go); }
+.icon--file-rust { color: var(--color-file-rust); }
+.icon--file-html { color: var(--color-file-html); }
+.icon--file-css { color: var(--color-file-css); }
+.icon--file-sass { color: var(--color-file-sass); }
+.icon--file-vue { color: var(--color-file-vue); }
+.icon--file-svelte { color: var(--color-file-svelte); }
+.icon--file-json { color: var(--color-file-json); }
+.icon--file-markdown { color: var(--color-file-markdown); }
+.icon--file-docker { color: var(--color-file-docker); }
+.icon--file-git { color: var(--color-file-git); }
+.icon--file-npm { color: var(--color-file-npm); }
+.icon--file-shell { color: var(--color-file-shell); }
+.icon--file-c { color: var(--color-file-c); }
+.icon--file-cpp { color: var(--color-file-cpp); }
+.icon--file-dotnet { color: var(--color-file-dotnet); }
+.icon--file-java { color: var(--color-file-java); }
+.icon--file-php { color: var(--color-file-php); }
+.icon--file-ruby { color: var(--color-file-ruby); }
+.icon--file-swift { color: var(--color-file-swift); }
+.icon--file-kotlin { color: var(--color-file-kotlin); }
+.icon--file-dart { color: var(--color-file-dart); }
+.icon--file-lua { color: var(--color-file-lua); }
+.icon--file-powershell { color: var(--color-file-powershell); }
+.icon--file-database { color: var(--color-file-database); }
+.icon--file-image { color: var(--color-file-image); }
+.icon--file-archive { color: var(--color-file-archive); }
+.icon--file-log { color: var(--color-file-log); }
+.icon--file-key { color: var(--color-file-key); }
+.icon--file-config { color: var(--color-file-config); }

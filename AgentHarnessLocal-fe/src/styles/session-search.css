@@ -1,0 +1,10 @@
+/* === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Dialog tìm kiếm dùng lại nền, viền và controls chung === */
+.session-search-dialog { width: min(var(--size-search-dialog), calc(100vw - var(--space-dialog) * 2)); }
+.session-search-form { padding-block: var(--space-dialog) var(--space-3); }
+.session-search-results { max-height: min(var(--size-search-results), 40dvh); overflow-y: auto; }
+.session-search-result { display: flex; width: 100%; min-height: var(--size-input); padding: var(--space-2) var(--space-control-inline); border: 0; border-radius: var(--radius-medium); background: transparent; color: var(--color-text); font: inherit; text-align: left; cursor: pointer; }
+.session-search-result span { min-width: 0; overflow-wrap: anywhere; }
+.session-search-result .icon { flex-shrink: 0; color: var(--color-secondary); }
+.session-search-result.is-active { background: var(--color-active-bg); }
+.session-search-result:hover { background: var(--color-hover); }
+.session-search-empty { padding: var(--space-dialog) var(--space-2); color: var(--color-secondary); text-align: center; }

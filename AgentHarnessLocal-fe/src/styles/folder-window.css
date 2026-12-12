@@ -1,0 +1,29 @@
+/* Cửa sổ thư mục tách khỏi panel phiên; dùng cùng token khoảng cách và icon. */
+.folder-window { grid-column: 4; grid-row: 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: var(--size-border) solid var(--color-border); background: var(--color-sidebar); font: var(--font-body) var(--font-ui); }
+.folder-window-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: var(--size-topbar); padding: var(--space-2) var(--space-control-inline); border-bottom: var(--size-border) solid var(--color-border); }
+.folder-window-heading h2 { display: flex; align-items: center; gap: var(--space-control-icon); min-width: 0; font-size: var(--font-panel-heading); font-weight: 500; }
+.folder-window-heading h2 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-window .icon { width: var(--size-icon-small); height: var(--size-icon-small); }
+.folder-window-actions { display: flex; flex-shrink: 0; gap: var(--space-2); }
+.file-tree-scroll { flex: 1; min-height: 0; overflow: auto; padding: var(--space-2); scrollbar-width: thin; scrollbar-color: var(--color-border) transparent; }
+.file-tree-root, .file-tree-children { margin: 0; padding: 0; list-style: none; }
+.file-tree-children { padding-left: var(--space-control-inline); }
+.file-tree-directory > summary, .file-tree-file { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-width: max-content; min-height: var(--size-chat-row); padding: 0 var(--space-control-inline); border: 0; border-radius: var(--radius-small); background: transparent; color: var(--color-text); font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
+.file-tree-directory > summary { list-style: none; }
+.file-tree-directory > summary::-webkit-details-marker { display: none; }
+.file-tree-file { padding-left: calc(var(--space-control-inline) + var(--size-icon-small) + var(--space-2)); }
+.file-tree-directory > summary:hover, .file-tree-file:hover { background: var(--color-hover); }
+.file-tree-file.is-active { background: var(--color-active-bg); color: var(--color-active-text); }
+.file-tree-directory[open] > summary > .file-tree-chevron { transform: rotate(90deg); }
+.file-tree-directory[open] > summary > .file-tree-folder-closed,
+.file-tree-directory:not([open]) > summary > .file-tree-folder-open { display: none; }
+.folder-window-empty, .file-tree-unreadable { color: var(--color-secondary); font-size: var(--font-caption); }
+.folder-window-error { margin: 0; padding: var(--space-control-inline); line-height: 1.5; color: var(--color-secondary); }
+.file-tree-unreadable { color: var(--color-secondary); font-size: var(--font-caption); }
+.folder-window-error { color: var(--color-danger); }
+.file-action:disabled, .folder-window .ui-icon-button:disabled { opacity: .5; cursor: wait; }
+/* Màn hẹp ưu tiên cửa sổ vừa mở; đóng cửa sổ trả lại panel phiên theo trạng thái cũ. */
+@media (max-width: 720px) {
+  .app-shell.has-folder-window { --chat-panel-width: 0px; }
+  .has-folder-window > .chat-panel { display: none; }
+}

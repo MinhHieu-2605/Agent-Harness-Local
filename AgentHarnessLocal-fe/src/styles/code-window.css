@@ -1,0 +1,51 @@
+/* Khung giữa chuyển Chat/Code, dữ liệu và DOM giữ khi tab bị ẩn. */
+.workspace-view-tabs { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: var(--space-3); min-width: 0; -webkit-app-region: no-drag; }
+.workspace-view-tabs [aria-selected="true"] { background: var(--color-active-bg); color: var(--color-active-text); }
+.workspace-route-view, .workspace-code-view { height: 100%; min-height: 0; min-width: 0; }
+.code-window { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; font: var(--font-body) var(--font-ui); }
+.code-window-heading { display: flex; align-items: center; gap: var(--space-control-icon); flex-shrink: 0; min-height: var(--size-topbar); padding: var(--space-2) var(--space-control-inline); background: transparent; }
+.code-file-tabs { display: flex; flex-shrink: 0; min-width: 0; overflow-x: auto; border-bottom: var(--size-border) solid var(--color-border); scrollbar-width: thin; }
+.code-file-tab { display: flex; align-items: center; flex-shrink: 0; max-width: var(--size-code-tab-max); min-height: var(--size-code-tab); padding-inline-end: var(--space-2); border-right: var(--size-border) solid var(--color-border); color: var(--color-secondary); }
+.code-file-tab.is-active { background: var(--color-active-bg); color: var(--color-text); }
+.code-file-tab-name { display: flex; align-items: center; gap: var(--space-control-icon); min-width: 0; min-height: var(--size-code-tab); padding: 0 var(--space-control-inline); border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.code-file-tab-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-file-tab-name .icon { flex-shrink: 0; width: var(--size-icon-small); height: var(--size-icon-small); }
+.code-document { display: grid; grid-template-columns: max-content minmax(max-content, 1fr); align-items: start; flex: 1; min-height: 0; overflow: auto; background: var(--color-bg); scrollbar-width: thin; }
+.code-line-numbers, .code-source { margin: 0; padding: var(--space-control-inline); font: var(--font-code-size)/var(--line-height-code) var(--font-code); tab-size: 2; white-space: pre; }
+.code-line-numbers { position: sticky; left: 0; z-index: 1; text-align: right; color: var(--color-secondary); background: var(--color-sidebar); border-right: var(--size-border) solid var(--color-border); user-select: none; }
+.code-source { color: var(--color-text); min-height: 100%; }
+.code-source code { font: inherit; }
+.code-view-message { flex: 1; padding: var(--space-dialog); color: var(--color-secondary); line-height: 1.5; }
+.code-view-message[role="alert"] { color: var(--color-danger); }
+/* Chưa mở file: icon phía trên và hướng dẫn bên dưới, canh giữa vùng Code. */
+.code-empty-state { display: flex; flex: 1; min-height: 0; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4); padding: var(--space-dialog); text-align: center; }
+.code-empty-state > .icon { width: var(--size-empty-state-icon); height: var(--size-empty-state-icon); color: var(--color-accent-text); stroke-width: var(--icon-navigation-stroke-width); }
+.code-empty-state > p { max-width: var(--size-tooltip-max); color: var(--color-secondary); line-height: 1.5; text-wrap: balance; }
+.code-source .hljs-keyword, .code-source .hljs-literal, .code-source .hljs-selector-tag { color: var(--color-code-keyword); }
+.code-source .hljs-string, .code-source .hljs-regexp { color: var(--color-code-string); }
+.code-source .hljs-number { color: var(--color-code-number); }
+.code-source .hljs-comment, .code-source .hljs-quote { color: var(--color-code-comment); }
+.code-source .hljs-title, .code-source .hljs-section { color: var(--color-code-title); }
+.code-source .hljs-type, .code-source .hljs-built_in { color: var(--color-code-type); }
+.code-source .hljs-attr, .code-source .hljs-attribute, .code-source .hljs-name, .code-source .hljs-variable { color: var(--color-code-attribute); }
+
+.code-mode-switch { display: flex; gap: var(--space-2); margin-inline-end: auto; }
+.code-mode-switch [aria-pressed="true"] { background: var(--color-active-bg); color: var(--color-text); }
+.code-file-tab.is-dirty .code-file-tab-name span::after { content: ' •'; }
+.code-edit-document { display: grid; grid-template-columns: max-content minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; background: var(--color-bg); }
+.code-edit-document .code-line-numbers { position: static; height: 100%; overflow: hidden; }
+.code-edit-document textarea { width: 100%; height: 100%; min-width: 0; margin: 0; padding: var(--space-control-inline); border: 0; outline: 0; resize: none; background: transparent; color: var(--color-text); font: var(--font-code-size)/var(--line-height-code) var(--font-code); tab-size: 2; white-space: pre; overflow: auto; scrollbar-width: thin; }
+.code-save-error { margin: 0; padding: var(--space-control-inline); color: var(--color-danger); }
+
+/* Edit dùng cùng token/cú pháp với View, textarea chỉ nhận nhập và vẽ caret. */
+.code-edit-surface { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.code-edit-highlight { position: absolute; inset: 0; overflow: hidden; pointer-events: none; user-select: none; }
+.code-edit-highlight code { display: block; transform: translate(var(--code-scroll-x, 0px), var(--code-scroll-y, 0px)); }
+.code-edit-surface textarea { position: relative; display: block; color: transparent; caret-color: var(--color-text); -webkit-text-fill-color: transparent; }
+.code-edit-surface textarea::selection { background: color-mix(in srgb, var(--color-selection-bg) 55%, transparent); color: transparent; }
+@media (forced-colors: active) { .code-edit-highlight { display: none; } .code-edit-surface textarea { color: CanvasText; -webkit-text-fill-color: CanvasText; caret-color: CanvasText; } }
+
+/* Ảnh dùng cùng cửa sổ/tab; checkerboard phân biệt alpha và icon trắng. */
+.image-preview { display: grid; place-items: center; flex: 1; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; cursor: grab; user-select: none; padding: var(--space-dialog); background-color: var(--color-bg); background-image: conic-gradient(var(--color-image-checker) 25%, transparent 0 50%, var(--color-image-checker) 0 75%, transparent 0); background-size: var(--size-image-checker) var(--size-image-checker); }
+.image-preview.is-panning { cursor: grabbing; }
+.image-preview img { transform: translate(var(--image-x, 0px), var(--image-y, 0px)) scale(var(--image-scale, 1)); transform-origin: center; display: block; max-width: 100%; max-height: 100%; object-fit: contain; }

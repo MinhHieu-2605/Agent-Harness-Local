@@ -1,0 +1,211 @@
+// === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: State giao diện, router và thành phần điều hướng ===
+import { useMotionPresence,useMotionChange } from '../effects/useMotionPresence.effect';
+import { useTranslation } from '../effects/useTranslation.effect';
+import { lazy, Suspense, useState } from 'react';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import type { ChatPageContext } from '../config/chat.config';
+import type { CodeFileSource, DirectorySelection } from '../config/folder.config';
+import { NAVIGATION_ITEMS } from '../config/navigation.config';
+import type { SettingsSectionId } from '../config/settings.config';
+import { getSettingsSection } from '../core/utils/settings.util';
+import { SettingsSidebar } from '../components/shared/SettingsSidebar';
+import { useBrowserPreview } from '../core/hooks/useBrowserPreview.hook';
+import { useTerminal } from '../core/hooks/useTerminal.hook';
+import { TerminalPanel } from '../components/shared/TerminalPanel';
+import { BrowserWindow } from '../components/shared/BrowserWindow';
+import { useFileViewer } from '../core/hooks/useFileViewer.hook';
+import { WorkspaceViewTabs } from '../components/shared/WorkspaceViewTabs';
+import { useProjectWorkspace } from '../core/hooks/useProjectWorkspace.hook';
+import { useUnsavedCodeGuard } from '../effects/useUnsavedCodeGuard.effect';
+import { useResizablePanels } from '../effects/useResizablePanels.effect';
+import { PanelResizeHandle } from '../components/ui/PanelResizeHandle';
+import { useDesktopWindowControls } from '../effects/useDesktopWindowControls.effect';
+import { WindowControls } from '../components/shared/WindowControls';
+import { FolderPanelToggle } from '../components/shared/FolderPanelToggle';
+import { useDetachedChatWindow } from '../effects/useDetachedChatWindow.effect';
+import { ChatActions } from '../components/shared/ChatActions';
+import { DetachedChatWindow } from '../components/shared/DetachedChatWindow';
+import { ChatSidebar } from '../components/shared/ChatSidebar';
+import { FileActions } from '../components/shared/FileActions';
+import { FolderWindow } from '../components/shared/FolderWindow';
+import { MainNavigation } from '../components/shared/MainNavigation';
+import { ProjectDialog } from '../components/shared/ProjectDialog';
+import { TooltipLayer } from '../components/ui/TooltipLayer';
+import { Icon } from '../components/ui/Icon';
+
+// === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: ID vùng panel cho thuộc tính aria-controls ===
+interface ProjectRequest { directory: DirectorySelection | null; }
+const CodeWindow = lazy(() => import('../components/shared/CodeWindow').then((module) => ({ default: module.CodeWindow })));
+const PANEL_IDS = { home: 'chat-sidebar', screen: 'screen-sidebar' } as const;
+
+export function MainLayout() {
+  // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
+  const t = useTranslation();
+  // === [TẦNG 3 - BỐI CẢNH HỆ THỐNG & STORE]: Đọc màn đang chọn từ URL ===
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+
+  // Hook giữ phiên/thư mục trong layout; đóng panel không tháo state của useChatSessions.
+  const projects = useProjectWorkspace();
+  const { chat, workspace } = projects;
+  const fileViewer = useFileViewer(workspace.activeProjectId);
+  const terminal=useTerminal(workspace.activeProjectId);
+  const terminalFull=terminal.open&&terminal.maximized&&!terminal.state.detached;
+  const browser=useBrowserPreview(pathname==='/' && fileViewer.view==='browser'&&!terminalFull,false,handleShowBrowser);
+
+  // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Mỗi màn giữ trạng thái panel độc lập ===
+  const detachedChat = useDetachedChatWindow();
+  const windowControls = useDesktopWindowControls('main');
+  const [panelOpenByPath, setPanelOpenByPath] = useState<Record<string, boolean>>({});
+  const [browserMounted,setBrowserMounted]=useState(false);
+  const [isFolderOpen, setIsFolderOpen] = useState(false);
+  const [folderError, setFolderError] = useState<string | null>(null);
+  const [projectRequest, setProjectRequest] = useState<ProjectRequest | null>(null);
+
+  // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Phiên chat thuộc Trang chủ; Settings có danh mục riêng ===
+  const isHomePage = pathname === NAVIGATION_ITEMS[0].path;
+  const isSettingsPage = pathname === '/settings';
+  const settingsSection = getSettingsSection(new URLSearchParams(search).get('section'));
+  const isCodeView = isHomePage && fileViewer.view === 'code';
+  const isBrowserView=isHomePage && fileViewer.view==='browser';
+  const currentPage = NAVIGATION_ITEMS.find((item) => item.path === pathname) ?? NAVIGATION_ITEMS[0];
+  const isPanelOpen = panelOpenByPath[pathname] ?? (isHomePage || isSettingsPage);
+  const panelId = isHomePage ? PANEL_IDS.home : PANEL_IDS.screen;
+  const panelLabel = isHomePage ? 'chat list' : `${currentPage.label} panel`;
+  const toggleLabel = `${isPanelOpen ? 'Close' : 'Open'} ${panelLabel}`;
+  const panelPresence=useMotionPresence<HTMLElement>(isPanelOpen,'left');
+  const pageMotion=useMotionChange(`${pathname}${search}:${fileViewer.view}:${fileViewer.view==='code'?fileViewer.activeId:chat.activeSessionId}`);
+  const hasFolder = workspace.root !== null;
+  const chatContext: ChatPageContext = chat.sessionContext(chat.activeSessionId, workspace.activeProjectId);
+  const activeProject = chat.folders.find((project) => project.id === workspace.activeProjectId);
+
+  // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Kéo panel chỉ cập nhật chiều rộng DOM ===
+  useUnsavedCodeGuard(fileViewer.hasUnsavedChanges);
+  const resize = useResizablePanels({ chatOpen: isPanelOpen, folderOpen: isFolderOpen, onCloseChat: handleClosePanel, onCloseFolder: handleCloseFolder });
+
+  // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Đóng mở bằng cùng một nút ===
+  function handleSettingsSection(id: SettingsSectionId) { navigate(`/settings?section=${id}`); }
+  function handleOpenFile(source: CodeFileSource) { if (!source.projectId) workspace.selectPath(null); fileViewer.openFile(source); navigate('/'); }
+  function handleBrowserFiles(files: File[]) { if (!files.length) return; workspace.selectPath(null); fileViewer.openBrowserFiles(files); navigate('/'); }
+  function handleSelectFile(path: string) {
+    workspace.selectPath(path);
+    const source = workspace.getFileSource(path);
+    if (source) handleOpenFile(source);
+  }
+  function handleSelectCodeFile(id: string) {
+    const location = fileViewer.getFileLocation(id);
+    if (location?.projectId && workspace.openProject(location.projectId)) workspace.selectPath(location.path);
+    else workspace.selectPath(null);
+    fileViewer.selectFile(id);
+  }
+  function handleCloseCodeFile(id: string) {
+    const index = fileViewer.files.findIndex((file) => file.id === id);
+    if (index < 0) return;
+    const nextId = fileViewer.activeId === id ? fileViewer.files[index + 1]?.id ?? fileViewer.files[index - 1]?.id : fileViewer.activeId;
+    fileViewer.closeFile(id);
+    if (nextId) handleSelectCodeFile(nextId); else workspace.selectPath(null);
+  }
+  function handleShowBrowser() {setBrowserMounted(true);fileViewer.showBrowser();navigate('/');}
+  function handleShowChat() { fileViewer.showChat(); navigate('/'); }
+  function handleShowCode() { if (fileViewer.activeId) handleSelectCodeFile(fileViewer.activeId); else fileViewer.showCode(); navigate('/'); }
+  function handleSelectChat(id: string) { chat.selectSession(id); handleShowChat(); }
+  function handleCreateChat(folderId: string | null = null) { chat.createSession(folderId); handleShowChat(); }
+
+  function handleOpenFolder(selection: DirectorySelection) {
+    setProjectRequest({ directory: selection });
+  }
+
+  function handleCreateProject() {
+    setProjectRequest({ directory: null });
+  }
+
+  function handleConfirmProject(title: string, directory: DirectorySelection) {
+    if (!projects.createProject(title, directory)) return;
+    setProjectRequest(null);
+    setFolderError(null);
+    setIsFolderOpen(true);
+  }
+
+  function handleCloseProjectDialog() {
+    setProjectRequest(null);
+  }
+
+  function handleOpenProjectFolder(projectId: string) {
+    if (!workspace.openProject(projectId)) return;
+    setFolderError(null);
+    setIsFolderOpen(true);
+  }
+
+  function handleFolderError(message: string) {
+    setFolderError(message);
+    setIsFolderOpen(true);
+  }
+
+  function handleShowFolder() {
+    setIsFolderOpen(true);
+  }
+
+  function handleToggleFolder() {
+    setIsFolderOpen((open) => !open);
+  }
+
+  function handleCloseFolder() {
+    setIsFolderOpen(false);
+  }
+
+  function handleClosePanel() {
+    setPanelOpenByPath((current) => ({ ...current, [pathname]: false }));
+  }
+
+  function handleTogglePanel() {
+    setPanelOpenByPath((current) => ({ ...current, [pathname]: !isPanelOpen }));
+  }
+
+  // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Thanh ngang chứa FileActions; thanh dọc dùng MainNavigation, nội dung theo Outlet ===
+  return (
+    <div ref={resize.shellRef} className={`app-shell${isPanelOpen ? '' : ' is-panel-closed'}${isFolderOpen ? ' has-folder-window' : ''}`}>
+      <header className="topbar" aria-label={t("Top navigation")}>
+        <div className="topbar-toggle-slot">
+          <button className="navigation-toggle" type="button" onClick={handleTogglePanel} aria-label={t(toggleLabel)} data-tooltip={t(toggleLabel)} aria-expanded={isPanelOpen} aria-controls={panelId}>
+            <Icon name="panel" />
+          </button>
+        </div>
+        <FileActions onOpenFile={handleOpenFile} onBrowserFiles={handleBrowserFiles} onOpenFolder={handleOpenFolder} onFolderError={handleFolderError} hasFolder={hasFolder} isFolderOpen={isFolderOpen} onShowFolder={handleShowFolder} />
+        <WorkspaceViewTabs activeView={isHomePage ? fileViewer.view : null} onChat={handleShowChat} onCode={handleShowCode} onBrowser={handleShowBrowser} />
+        <button className="terminal-toggle" type="button" onClick={terminal.toggle} aria-expanded={terminal.open&&!terminal.state.detached} aria-controls="terminal-panel" data-tooltip={t("Terminal")}><Icon name="terminal" /><span>{t("Terminal")}</span></button>
+        <div className="topbar-actions">{windowControls.available && <WindowControls {...windowControls} />}</div>
+      </header>
+      <aside className="sidebar" aria-label={t("Navigation")}>
+        <MainNavigation items={NAVIGATION_ITEMS} currentPath={pathname} />
+      </aside>
+      <aside ref={panelPresence.ref} id={panelId} className="chat-panel" aria-label={panelLabel} hidden={!panelPresence.visible} inert={!isPanelOpen}>
+        <PanelResizeHandle handleRef={resize.chatHandleRef} side="chat" controls={panelId} />
+        {isHomePage && <ChatSidebar {...chat} selectSession={handleSelectChat} createSession={handleCreateChat} onCreateProject={handleCreateProject} onOpenProjectFolder={handleOpenProjectFolder} />}
+        {isSettingsPage && <SettingsSidebar activeId={settingsSection.id} onSelect={handleSettingsSection} />}
+      </aside>
+      {detachedChat.error && <p className="chat-action-notice" role="alert">{detachedChat.error}</p>}
+      {detachedChat.target && <DetachedChatWindow target={detachedChat.target} context={chat.sessionContext(detachedChat.target.sessionId)} />}
+      {windowControls.error && <p className="chat-action-notice" role="alert">{windowControls.error}</p>}
+      <TooltipLayer />
+      {fileViewer.storageError && <p className="chat-action-notice" role="alert">{fileViewer.storageError}</p>}
+      {projects.storageError && <p className="chat-action-notice" role="alert">{projects.storageError}</p>}
+      {chat.storageError && <p className="chat-action-notice" role="alert">{chat.storageError}{chat.conflictSessionIds.length > 0 && <button className="ui-button" type="button" onClick={() => chat.saveAsNewSession()}>{t("Save as new chat")}</button>}</p>}
+      <main className="main-content">
+        <div ref={pageMotion} className="workspace-main" hidden={terminalFull}>
+        <div id="workspace-chat-view" className="workspace-route-view" hidden={isCodeView||isBrowserView}>
+        {!isHomePage && <header className="screen-heading-toolbar"><FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} /></header>}
+        <Outlet context={{ ...chatContext, headingActions: <>
+          {chatContext.session && <ChatActions key={chatContext.session.id} session={chatContext.session} folders={chat.folders} onRename={chat.renameSession} onPin={chat.togglePin} onBranch={chat.branchSession} onArchive={chat.archiveSession} onDelete={chat.deleteSession} onMove={chat.moveSession} onOpenWindow={detachedChat.openWindow} />}
+          <FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} />
+        </> }} />
+        </div>
+        <div id="workspace-code-view" className="workspace-code-view" hidden={!isCodeView}>{(fileViewer.files.length > 0 || isCodeView) && <Suspense fallback={<p className="code-view-message">{t("Loading Code…")}</p>}><CodeWindow files={fileViewer.files} activeId={fileViewer.activeId} onSelect={handleSelectCodeFile} onClose={handleCloseCodeFile} onReload={fileViewer.reloadFile} onEdit={fileViewer.editFile} mode={fileViewer.mode} onMode={fileViewer.setFolderMode} onSave={fileViewer.saveFile} headingActions={<FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} />} /></Suspense>}</div>
+        <div id="workspace-browser-view" className="workspace-browser-view" hidden={!isBrowserView}>{browserMounted && <BrowserWindow active={isBrowserView&&!terminalFull} browser={browser} headingActions={<FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} />} />}</div>
+        </div>
+        <TerminalPanel controller={terminal} />
+      </main>
+      {projectRequest && <ProjectDialog initialDirectory={projectRequest.directory} onConfirm={handleConfirmProject} onClose={handleCloseProjectDialog} />}
+      <FolderWindow resizeHandle={<PanelResizeHandle handleRef={resize.folderHandleRef} side="folder" controls="folder-window" />} projectTitle={activeProject?.title} root={workspace.root} selectedPath={workspace.selectedPath} isOpen={isFolderOpen} error={folderError ?? workspace.error} onExpand={workspace.loadBranch} loading={workspace.loading} loadingPaths={workspace.loadingPaths} onSelectPath={handleSelectFile} onOpenFolder={handleOpenFolder} onError={handleFolderError} onClose={handleCloseFolder} />
+    </div>
+  );
+}

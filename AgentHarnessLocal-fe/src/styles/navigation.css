@@ -1,0 +1,26 @@
+/* Thanh ngang toàn chiều rộng của MainLayout; nút đóng/mở luôn nằm trong ô đầu tiên. */
+.topbar { grid-column: 1 / -1; grid-row: 1; display: flex; align-items: center; min-width: 0; padding-right: var(--space-3); border-bottom: var(--size-border) solid var(--color-border); background: var(--color-navigation-bg); }
+.navigation-toggle { flex: 0 0 auto; margin-inline: var(--space-navigation); }
+.topbar-toggle-slot { display: flex; align-items: center; flex: 0 0 var(--size-sidebar); }
+.file-actions { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.file-action { height: var(--size-control); padding: 0 var(--space-3); color: var(--color-text); background: transparent; border: 0; border-radius: var(--radius-medium); font-size: var(--font-body); font-weight: 400; cursor: pointer; }
+
+/* Thanh dọc dưới header; cuộn riêng để không làm trôi hai thanh khi nội dung dài. */
+.sidebar { grid-column: 1; grid-row: 2; min-height: 0; overflow-y: auto; background: var(--color-navigation-bg); border-right: var(--size-border) solid var(--color-border); }
+.main-navigation { padding: var(--space-navigation); }
+.navigation-items { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); }
+.navigation-toggle, .navigation-link { display: grid; place-items: center; width: var(--size-control); height: var(--size-control); padding: 0; border: 0; border-radius: var(--radius-medium); color: var(--color-secondary); background: transparent; cursor: pointer; }
+.navigation-toggle:hover, .navigation-link:hover, .file-action:hover { color: var(--color-text); background: var(--color-hover); }
+.navigation-link.is-active { color: var(--color-active-text); background: var(--color-active-bg); }
+
+.topbar-actions { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; }
+
+/* Linux desktop không dùng thanh tiêu đề OS; vùng trống trên toolbar dùng kéo cửa sổ. */
+.topbar { -webkit-app-region: drag; }
+.topbar-toggle-slot, .file-actions, .topbar-actions { -webkit-app-region: no-drag; }
+
+/* Bộ nút Linux nằm đúng góc phải toolbar, không bắt thao tác kéo cửa sổ. */
+.window-controls { display: flex; align-items: center; flex-shrink: 0; -webkit-app-region: no-drag; }
+.window-controls .window-control { width: var(--size-control); height: var(--size-control); color: var(--color-navigation-icon); }
+.window-control--close:hover { color: var(--color-button-primary-text); background: var(--color-danger-solid); }
+.screen-heading-toolbar { position: sticky; top: 0; z-index: 1; display: flex; justify-content: flex-end; align-items: center; min-height: var(--size-topbar); padding-inline: var(--space-control-inline); background: transparent; }

@@ -1,0 +1,3 @@
+# scripts/tauri.mjs puts Cargo output in the user's cache directory.
+[build]
+jobs = 2

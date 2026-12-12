@@ -1,0 +1,6 @@
+/* Tooltip chung: màu, khoảng cách và chuyển động đều lấy từ token. */
+.ui-tooltip { position: fixed; inset: auto; left: var(--tooltip-x); top: var(--tooltip-y); margin: 0; max-width: min(var(--size-tooltip-max), calc(100vw - 2 * var(--space-control-inline))); padding: var(--space-tooltip-block) var(--space-control-inline); border: 0; border-radius: var(--radius-tooltip); background: var(--color-tooltip-bg); color: var(--color-tooltip-text); font: var(--font-body)/1.5 var(--font-ui); overflow-wrap: anywhere; pointer-events: none; user-select: none; box-shadow: var(--shadow-tooltip); }
+.ui-tooltip:popover-open { animation: tooltip-appear var(--motion-tooltip-duration) ease-out; }
+.ui-tooltip::backdrop { pointer-events: none; }
+@keyframes tooltip-appear { from { opacity: 0; transform: translateY(var(--space-menu-row-block)); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .ui-tooltip:popover-open { animation: none; } }

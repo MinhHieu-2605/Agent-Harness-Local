@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';import {before,after,test} from 'node:test';import {createServer} from 'vite';let server;
+before(async()=>{server=await createServer({server:{middlewareMode:true,ws:false,hmr:false}});});after(async()=>server?.close());
+test('paint events are coalesced, final paint flushes and disposal cancels queued DOM work',async()=>{
+ const oldRequest=globalThis.requestAnimationFrame,oldCancel=globalThis.cancelAnimationFrame;let seq=0,value=0;const jobs=new Map(),seen=[];globalThis.requestAnimationFrame=fn=>{jobs.set(++seq,fn);return seq;};globalThis.cancelAnimationFrame=id=>jobs.delete(id);
+ try{const {createUiPaint}=await server.ssrLoadModule('/src/effects/uiPaint.effect.ts'),painting=createUiPaint(()=>seen.push(value));value=1;painting.request();value=2;painting.request();assert.equal(jobs.size,1);painting.flush();assert.deepEqual(seen,[2]);assert.equal(jobs.size,0);value=3;painting.request();painting.cancel();assert.equal(jobs.size,0);assert.deepEqual(seen,[2]);}finally{globalThis.requestAnimationFrame=oldRequest;globalThis.cancelAnimationFrame=oldCancel;}
+});
+test('CSS fallback preserves animation time and releases observers/listeners without an idle loop',async()=>{
+ const saved=Object.fromEntries(['document','MutationObserver','CSSAnimation','performance'].map(key=>[key,globalThis[key]]));const jobs=new Map(),listeners=new Set();let sequence=0,now=0,disconnected=false;
+ class CssAnimation {currentTime=0;playState='running';playbackRate=1;effect={getComputedTiming:()=>({endTime:1000})};pause(){this.playState='paused';}play(){this.playState='running';}finish(){this.currentTime=1000;this.playState='finished';}}
+ const animation=new CssAnimation();
+ globalThis.CSSAnimation=CssAnimation;globalThis.performance={now:()=>now};globalThis.document={documentElement:{},getAnimations:()=>animation.playState==='finished'?[]:[animation],addEventListener:name=>listeners.add(name),removeEventListener:name=>listeners.delete(name)};globalThis.MutationObserver=class{observe(){}disconnect(){disconnected=true;}};
+ try{const {controlUiAnimations}=await server.ssrLoadModule('/src/effects/uiAnimations.effect.ts');const driver=controlUiAnimations(fn=>{jobs.set(++sequence,fn);return sequence;},id=>jobs.delete(id),30);assert.equal(animation.playState,'paused');for(const time of [0,33,66,500,1000]){now=time;const callbacks=[...jobs.values()];jobs.clear();callbacks.forEach(fn=>fn(time));if(time<1000)assert.equal(animation.currentTime,time);}assert.equal(animation.playState,'finished');assert.equal(jobs.size,0);driver.dispose();assert.ok(disconnected);assert.equal(listeners.size,0);}finally{Object.assign(globalThis,saved);}
+});

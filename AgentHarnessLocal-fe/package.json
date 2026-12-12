@@ -1,0 +1,75 @@
+{
+  "name": "agent-harness-local-fe",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "node --test tests/*.test.mjs",
+    "desktop:dev": "node scripts/tauri.mjs dev",
+    "desktop:build": "node scripts/tauri.mjs build",
+    "desktop:check": "npm run build && node scripts/native-check.mjs",
+    "desktop:electron:dev": "npm run build && electron .",
+    "desktop:electron:build": "npm run build && electron-builder --linux AppImage",
+    "desktop:clean": "node scripts/clean-native.mjs",
+    "desktop:clean:preview": "node scripts/clean-native.mjs --dry-run",
+    "desktop:smoke": "node scripts/check-native-smoke.mjs",
+    "desktop:build:appimage": "node scripts/tauri.mjs build --bundles appimage"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-dialog": "2.9.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "highlight.js": "11.11.2",
+    "lowlight": "3.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-icons": "5.7.0",
+    "react-router-dom": "^7.18.7"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  },
+  "description": "Local coding agent workspace desktop app",
+  "author": "Agent Harness Local",
+  "main": "desktop/main.cjs",
+  "build": {
+    "appId": "local.agentharness.desktop",
+    "productName": "Apex Local",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "desktop/**/*",
+      "package.json",
+      "licenses/**/*",
+      "!node_modules/react-icons{,/**/*}",
+      "!node_modules/lowlight{,/**/*}",
+      "!node_modules/highlight.js{,/**/*}",
+      "src-tauri/icons/icon.png"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Development",
+      "executableName": "agent-harness-local",
+      "syncDesktopName": true,
+      "icon": "src-tauri/icons/icon.png"
+    },
+    "artifactName": "Agent-Harness-Local-${version}-${arch}.${ext}"
+  },
+  "desktopName": "agent-harness-local.desktop"
+}
