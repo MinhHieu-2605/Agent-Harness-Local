@@ -24,6 +24,8 @@ npm run desktop:clean
 
 Build mặc định tạo gói deb cho Ubuntu/Debian; `desktop:build:appimage` tạo AppImage khi máy có đầy đủ thư viện phát triển GTK/WebKit. Gói nằm dưới `$CARGO_TARGET_DIR/release/bundle/`. Launcher mặc định đặt Cargo artifacts tại `~/.cache/agent-harness-local/rust-target`, ngoài ổ repo; có thể ghi đè bằng `CARGO_TARGET_DIR`. Dev tắt debug symbols/incremental, chỉ dùng2 jobs; `desktop:clean` chỉ dọn profiledev, không động đến dữ liệu.
 
+Trước khi thay executable của shortcut Desktop, chạy executable mới với `--verify-embedded-ui`. Lệnh kiểm tra `index.html` và các tài nguyên được trang tham chiếu ngay trong binary, không mở cửa sổ. Chỉ thay bản cài khi lệnh trả về thành công. Thoát hẳn rồi mở lại app để chạy bản mới.
+
 Lưu trữ tại Tauri `app_data_dir` (Linux thường là `~/.local/share/local.agentharness.desktop/`):
 
 ```text
@@ -95,7 +97,7 @@ Nút **+** cạnh chế độ quyền mở **Upload files** / **Upload folder**.
 
 ## Thanh công cụ và menu phiên
 
-Thanh File/Folder có icon panel phải ở mép phải (12px) để đóng/mở cây hiện tại. Nút ba chấm của phiên đang chọn có Rename, Pin/Unpin, Branch from chat, Copy (Plain text/Markdown), Open in new window, Delete chat và nhóm Move to project/Remove from project. Các thao tác ghi vào cùng nguồn phiên; Delete hỏi xác nhận. Copy lấy lịch sử đã gửi và tên đính kèm, không lấy bản nháp hoặc nội dung file.
+Trên thanh chính, **Tệp** và **Thư mục** mở bộ chọn tương ứng và đính kèm vào bản nháp Trò chuyện. Chọn xong, app hiện bản nháp để kiểm tra. Tin nhắn chỉ gửi khi bấm **Gửi**. Để mở hoặc đóng cây thư mục bên phải, dùng icon panel phải ở tiêu đề màn đang mở. Nút ba chấm của phiên đang chọn có Rename, Pin/Unpin, Branch from chat, Copy (Plain text/Markdown), Open in new window, Delete chat và nhóm Move to project/Remove from project. Các thao tác ghi vào cùng nguồn phiên; Delete hỏi xác nhận. Copy lấy lịch sử đã gửi và tên đính kèm, không lấy bản nháp hoặc nội dung file.
 
 Luồng Archive/Restore giữ dữ liệu trong core nhưng Archive và nhóm Archived đang tạm ẩn; chưa thêm phần quản lý trong Settings. Branch tạo phiên độc lập với lịch sử/bản nháp/quyền và tệp hiện tại. Open in new window mở composer tương tác dùng chung dữ liệu với phiên gốc; đổi phiên tại cửa sổ chính không đổi phiên trong cửa sổ tách. Hiện mỗi cửa sổ app chính giữ một cửa sổ chat tách; mở phiên khác thay cửa sổ tách hiện tại. Đóng app chính đóng cả cửa sổ tách. Cả hai cửa sổ dùng cùng dữ liệu phiên lưu trên máy.
 
@@ -127,7 +129,7 @@ Tên phiên tự rút gọn dòng đầu của nội dung đang nhập thành t�
 
 ## Khung Code ở giữa
 
-Trên thanh File/Folder có hai tab **Chat / Code**. Bấm File để chọn file thật, hoặc bấm file trong cây thư mục; app chuyển sang Code ở giữa. Mỗi file có tab riêng để chuyển, đóng và giữ vị trí cuộn. Đóng tab cuối quay về Chat; bản nháp/phiên không bị tháo khi đổi chế độ. Có số dòng, tô cú pháp và Reload file để đọc lại thay đổi bên ngoài. Chọn tab file thuộc dự án khác mở đúng cây và highlight file đó.
+Trên thanh chính có các mục **Trò chuyện**, **Mã nguồn** và **Trình duyệt**. Để mở tệp cục bộ trong **Mã nguồn**, bấm tệp trong cây thư mục bên phải. Mỗi file có tab riêng để chuyển, đóng và giữ vị trí cuộn. Đóng tab cuối quay về Chat; bản nháp/phiên không bị tháo khi đổi chế độ. Có số dòng, tô cú pháp và Reload file để đọc lại thay đổi bên ngoài. Chọn tab file thuộc dự án khác mở đúng cây và highlight file đó.
 
 Toolbar Code có **View / Edit**, Save và Refresh; không còn nhãn Read only hay footer đường dẫn/mã hóa. View/Edit dùng chung cho cả cây dự án, áp dụng cả file mở thêm và giữ khi đóng hết tab; mỗi dự án giữ chế độ riêng trong lần chạy app. Mỗi file giữ bản nháp riêng; View cũng hiển thị bản sửa. **Ctrl+S** lưu, Tab/Shift+Tab căn lề; đóng/tải lại file hoặc đóng app khi chưa lưu có xác nhận. Save trong app Linux dùng capability của file/thư mục đã chọn, kiểm tra phiên bản trước khi thay file nguyên tử; nếu phát hiện thay đổi bên ngoài thì giữ nháp và báo lỗi. Giữ BOM/mã hóa, kiểu xuống dòng, quyền thực thi, ACL và xattr (GNU coreutils `/usr/bin/cp`); từ chối hard link để tránh tách liên kết. Kiểm tra phiên bản là optimistic, không khóa các trình sửa file bên ngoài. Bản web chỉ sửa nháp; không ghi đè file thật. Preview hỗ trợ UTF-8 và UTF-16 có BOM, tối đa1MiB và20.000 dòng; binary hoặc file vượt giới hạn hiển thị lỗi. File lớn hơn100.000 ký tự vẫn đọc nhưng bỏ tô cú pháp để tránh chậm. Grammar chỉ nạp khi cần Code bằng chunk riêng; không dùng nội dung file làm HTML hoặc script.
 
@@ -262,4 +264,12 @@ Khi xóa trước bản cập nhật, bản sao đã bị loại hoặc app đã
 
 ## SSH
 
-Mục SSH cho phép lưu cấu hình kết nối và mở terminal cho máy từ xa. Sau khi kết nối thành công, người dùng có thể duyệt cây thư mục và mở tệp từ xa trong cửa sổ Code. Terminal SSH do người dùng điều khiển. Công cụ của agent chạy lệnh trong box offline của dự án local.
+**SSH** là một màn riêng trong Apex Local. Bấm **+** ở đầu danh sách **Máy chủ SSH** để thêm tên hiển thị, IP hoặc hostname và tên đăng nhập. Cổng mặc định là **22**. Đổi cổng trong **Tùy chọn kết nối**. Hồ sơ máy chủ được lưu qua lần mở lại app. Phiên lệnh cần kết nối lại và mật khẩu không được lưu. Khi OpenSSH hỏi mật khẩu, app hiện hộp thoại cho đúng tab đang chọn.
+
+Mỗi máy chủ có thể mở nhiều tab **Dòng lệnh 1, Dòng lệnh 2…** bằng nút **+** trên dải tab. Các tab có tiến trình và lịch sử riêng. Tab mới có thể yêu cầu xác thực lại. **Ngắt kết nối** kết thúc các phiên lệnh của máy và giữ hồ sơ. **Xóa kết nối** hỏi xác nhận trước khi xóa hồ sơ và kết thúc các phiên còn chạy. Màu dùng chung: dừng/ngắt màu vàng, xóa màu đỏ, đã kết nối màu xanh. Terminal ẩn thanh cuộn dọc và vẫn cuộn được bằng chuột hoặc bàn di chuột.
+
+Bấm **icon panel phải** trên thanh của màn SSH để mở cây thư mục home. App tải từng nhánh qua SFTP trên một phiên SSH đã xác thực của máy đang chọn. Bấm tệp trong cây để mở tab tệp ở hàng riêng ngay dưới dải Terminal. Chuyển lại tab Terminal để tiếp tục phiên lệnh. Hai nút **Tệp / Thư mục** trên thanh chính vẫn dùng để đính kèm vào bản nháp Trò chuyện.
+
+Tab tệp hỗ trợ **Xem / Sửa**, **Lưu**, **Ctrl+S** và **Tải lại**, dùng chung trình soạn thảo với màn Mã nguồn. Hỗ trợ tệp thông thường dạng văn bản UTF-8 tối đa 1 MiB và 20.000 dòng. Rust kiểm tra nội dung gốc trước khi lưu và kiểm tra lại ngay trước khi thay tệp. Nếu phát hiện xung đột hoặc mất kết nối, app báo lỗi và giữ bản nháp trong tab. Máy chủ cần hỗ trợ `posix-rename@openssh.com` để thay tệp nguyên tử.
+
+Terminal và trình sửa tệp SSH do người dùng điều khiển. Công cụ của agent chạy trong box offline của dự án cục bộ.
