@@ -8,7 +8,21 @@ Xây hệ thống coding agent chuyên phát triển web FE/BE: nhận yêu cầ
 
 Claude Code và Codex là tham chiếu về trải nghiệm coding agent. Bảng này là đề xuất kỹ thuật cho AgentHarnessLocal, không phải tài liệu kiến trúc nội bộ của hai sản phẩm hoặc chứng nhận có năng lực tương đương. Chất lượng cuối cùng phụ thuộc cả model, ngữ cảnh, runtime, công cụ và môi trường chạy.
 
-Hiện trạng cập nhật 11/12/2026: đã có app Electron đóng gói AppImage Linux, điều hướng, quản lý phiên/dự án trong bộ nhớ, menu, dialog, bộ icon TSX và cửa sổ cây thư mục lấy dữ liệu filesystem qua bộ chọn native. Backend và thư viện chưa có mã nguồn; chưa có vòng lặp agent, công cụ thực thi, sandbox hoặc bộ đánh giá chạy được. Các mục năng lực coding agent bên dưới vẫn **chưa có bằng chứng triển khai**; không chấm điểm năng lực thực thi từ giao diện frontend.
+## Hiện trạng Apex Local ngày 13/12/2026
+
+Bản desktop chính chạy trên Linux với Tauri, Rust và React. Mốc mã nguồn được đối chiếu là `2fd43dd`. Bảng hiện trạng ghi những gì đã có trong mã và kiểm thử của dự án. Điểm số vẫn cần kết quả chạy bộ task FE/BE với model và cấu hình cụ thể.
+
+| Phạm vi | Đã triển khai | Bằng chứng và giới hạn |
+|---|---|---|
+| Chat và model (A01, A03) | Kết nối máy local, LAN hoặc dịch vụ đã cấu hình. Adapter cho OpenAI-compatible, Ollama và Anthropic. Chat nhận nội dung theo luồng, có Thinking, Dừng và Thử lại. | [Kiểm thử giao thức](../AgentHarnessLocal-fe/src-tauri/src/services/models/agent_protocol_tests.rs) dùng dữ liệu kiểm thử. Khả năng gọi công cụ còn tùy model. |
+| Vòng lặp và quyền (A02, A04–A06, A10, A15–A16) | Model gọi công cụ, nhận kết quả hoặc quyết định từ chối để đi tiếp. Rust kiểm tra phạm vi dự án và áp dụng ba chế độ quyền. Chat hiển thị diff, lệnh, kết quả và quyết định duyệt. | [Kiểm thử agent](../AgentHarnessLocal-fe/src-tauri/src/services/agent/tests.rs) bao phủ duyệt, từ chối, hủy và ba chế độ quyền. Ghi tệp hiện dùng nội dung mới đầy đủ. |
+| Box chạy lệnh (A07–A09) | Mỗi lần chạy tạo một box Bubblewrap offline với bản sao riêng của dự án. App thu đầu ra và mã thoát rồi dọn box. Các bước kế tiếp trong chat có thể xem lại kết quả. | [Kiểm thử công cụ](../AgentHarnessLocal-fe/src-tauri/src/services/agent_tools/tests.rs) kiểm tra bản sao và dọn dẹp. Box dùng chung kernel Linux. Tệp tạo trong một lần chạy chỉ tồn tại trong box của lần đó. |
+| Phiên chat và lịch sử (A14, A17) | Metadata ở SQLite, nội dung phiên ở JSON theo thế hệ. Lưu tin nhắn, Thinking, thẻ thao tác và kết quả Run gần đây. Có thanh mốc câu hỏi và nút xuống cuối. | [Kiểm thử lưu trữ](../AgentHarnessLocal-fe/src-tauri/src/storage/tests.rs) và [kiểm thử giao diện chat](../AgentHarnessLocal-fe/tests/chat-activities.test.mjs). App đọc lại phần đã lưu sau khởi động. Việc tiếp tục chạy công cụ từ checkpoint vẫn là mục tiêu. |
+| Hoàn tác xóa tệp (một phần A20) | Hoàn tác nằm trên viền dưới bên phải từng thẻ xóa. Rust lưu bản sao của tối đa 32 lần xóa gần nhất trong bộ nhớ tiến trình. Khôi phục yêu cầu đúng phiên và dự án, với đường dẫn còn trống. | [Kiểm thử hoàn tác](../AgentHarnessLocal-fe/src-tauri/src/services/agent_tools/tests.rs) kiểm tra nội dung, quyền tệp và việc giữ nguyên tệp đã được tạo lại. Đóng app sẽ làm mất bản sao hoàn tác, còn lịch sử thao tác vẫn được lưu. |
+| Workspace desktop | Cây Folder theo dự án, tự cập nhật khi tệp đổi trên ổ đĩa. Có cửa sổ Code, Browser, Terminal và kết nối SSH do người dùng điều khiển. | [Hướng dẫn desktop](../AgentHarnessLocal-fe/README.md). Quyền sử dụng Terminal và SSH của người dùng độc lập với quyền chạy công cụ của model. |
+
+Các hạng mục còn cần đo hoặc xây tiếp gồm nạp skill và mã tham chiếu, bộ nhớ dài hạn giữa các phiên, tóm tắt context, tiếp tục thao tác từ checkpoint và bộ benchmark FE/BE. Các mốc M1–M4 dưới đây vẫn là tiêu chí nghiệm thu.
+
 
 Ưu tiên:
 

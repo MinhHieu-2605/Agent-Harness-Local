@@ -1,6 +1,6 @@
 # Apex Local — Linux desktop workspace
 
-Ứng dụng desktop Linux Tauri + Rust với giao diện React + TypeScript: quản lý phiên/dự án, đọc/sửa mã nguồn, trình duyệt, Terminal PTY và chat API thật. Settings → Models lưu kết nối cùng máy/LAN/cloud; chat gửi lịch sử đến model đã chọn qua Rust và lưu phản hồi theo phiên. Chưa có vòng lặp agent hoặc thực thi công cụ từ model.
+Ứng dụng desktop Linux Tauri + Rust với giao diện React + TypeScript: quản lý phiên/dự án, đọc/sửa mã nguồn, trình duyệt, Terminal PTY và chat API thật. Settings → Models lưu kết nối cùng máy/LAN/cloud; chat gửi lịch sử đến model đã chọn qua Rust và lưu phản hồi theo phiên. Model hỗ trợ tool calling có thể gọi công cụ dự án qua vòng lặp agent do Rust quản lý. Xem [bảng hiện trạng và tiêu chí đánh giá](../AgentHarnessLocal-docs/coding-agent-evaluation.md).
 
 ## Chạy app desktop Linux (Tauri/Rust)
 
@@ -31,7 +31,7 @@ index.sqlite                   # Metadata, dự án/root path, selection/setting
 sessions/<id>-<generation>.json # Nội dung riêng từng phiên, thế hệ cũ được dọn
 ```
 
-Khởi động chỉ đọc metadata và hydrate phiên đang chọn, các phiên khác đọc khi chọn. Rust mở lại root dự án đã lưu; cây chỉ đọc top-level, mở nhánh mới đọc nhánh đó. File code gốc không bị sao chép vào database. Attachments được lưu nội dung trong phiên với giới hạn24MiB. Mỗi phiên hiện đọc trọn body; phân trang tin nhắn là phần mở rộng sau khi có AI.
+Khởi động chỉ đọc metadata và hydrate phiên đang chọn, các phiên khác đọc khi chọn. Rust mở lại root dự án đã lưu; cây chỉ đọc top-level, mở nhánh mới đọc nhánh đó. File code gốc không bị sao chép vào database. Attachments được lưu nội dung trong phiên với giới hạn24MiB. App đọc toàn bộ nội dung khi mở một phiên. Phân trang tin nhắn là phần mở rộng.
 
 Bản nháp/session được debounce và flush trước khi đóng; SQLite transactions, JSON ghi nguyên tử, tombstone chống hồi sinh sau xóa, revision CAS chống ghi đè giữa hai cửa sổ. Nếu xung đột, `Save as new chat` giữ bản riêng. Cập nhật cùng application identifier giữ dữ liệu; dữ liệu không nằm trong binary hoặc Cargo cache. Xóa AppImage đơn thuần không xóa dữ liệu người dùng; muốn dọn hoàn toàn cần xóa riêng app_data_dir, không xóa folder code.
 
@@ -53,7 +53,7 @@ Mở địa chỉ Vite in ra trong terminal. Kiểm tra TypeScript và tạo b�
 - `src/config/navigation.config.ts`: cấu hình ba mục điều hướng.
 - `src/components/shared/`: thanh điều hướng nhận props.
 - `src/components/shared/ChatSidebar.tsx`, `ChatSessionRow.tsx`: danh sách phiên, thư mục và menu thao tác nhận props.
-- `src/core/hooks/useChatSessions.hook.ts`: tạo phiên/thư mục, đổi tên, ghim và chuyển thư mục trong bộ nhớ FE; chưa lưu sau F5.
+- `src/core/hooks/useChatSessions.hook.ts`: điều phối tạo phiên/dự án, đổi tên, ghim và chuyển dự án qua lớp lưu trữ native.
 - `src/components/ui/`: Icon, menu, dialog chỉnh thông tin và select dùng chung.
 - `src/assets/icons/MainnavigationBar/`: bốn component icon TSX, registry ID `index.ts` và thông số trong README; `src/assets/icons/Tools/` chứa 29 component icon công cụ; `src/assets/icons/index.ts` tập hợp toàn bộ ID.
 - `src/layouts/MainLayout.tsx`: bố cục dùng chung và Outlet.
@@ -79,7 +79,7 @@ Menu phiên chat có **Xóa cuộc trò chuyện**, icon và chữ màu đỏ. A
 
 ## Khung chat và mô hình
 
-Trang chủ có header phiên, vùng tin nhắn cuộn riêng và composer ở dưới. Bản nháp và chế độ phê duyệt lưu riêng theo từng phiên trong lần chạy app. Ba lựa chọn: Yêu cầu phê duyệt, Phê duyệt giúp tôi, Toàn quyền truy cập; mặc định Yêu cầu phê duyệt. Cả ba chế độ hỗ trợ gọi công cụ. Toàn quyền truy cập tự tạo thư mục, tạo/sửa/xóa tệp trong dự án và chạy lệnh trong box. Các mode không tự cấp quyền OS ngoài phạm vi Rust cho phép.
+Trang chủ có header phiên, vùng tin nhắn cuộn riêng và composer ở dưới. Bản nháp và chế độ phê duyệt lưu riêng theo từng phiên trên máy. Ba lựa chọn: Yêu cầu phê duyệt, Phê duyệt giúp tôi, Toàn quyền truy cập; mặc định Yêu cầu phê duyệt. Cả ba chế độ hỗ trợ gọi công cụ. Toàn quyền truy cập tự tạo thư mục, tạo/sửa/xóa tệp trong dự án và chạy lệnh trong box. Các mode không tự cấp quyền OS ngoài phạm vi Rust cho phép.
 
 Danh sách model lấy từ Settings → Models. Chưa cấu hình model hợp lệ thì nút gửi bị khóa, vẫn nhập bản nháp được. Khi gửi, Rust gọi đúng Model ID đã lưu và trả phản hồi thật; Thư viện/Cài đặt không hiển thị composer.
 
@@ -89,15 +89,15 @@ Kiểm tra layout bằng trang `http://127.0.0.1:4173/tests/fixtures/chat-layout
 
 ## Ngôn ngữ và tệp đính kèm
 
-Giao diện hiện dùng tiếng Anh, gồm nhãn, tooltip, menu, hộp thoại và thông báo lỗi. `src/config/ui.config.ts` giữ locale `en`; chưa thêm chuyển ngôn ngữ trong Settings. Tên dự án, phiên và file do người dùng đặt được giữ nguyên.
+Settings → Appearance cho phép chọn English hoặc Tiếng Việt. Nhãn, tooltip, menu, hộp thoại và thông báo lỗi dùng ngôn ngữ đã chọn. Tên dự án, phiên và tệp do người dùng đặt được giữ nguyên.
 
-Nút **+** cạnh chế độ quyền mở **Upload files** / **Upload folder**. Tệp thật được giữ cục bộ theo phiên; thư mục giữ đường dẫn tương đối và số tệp. Có thể gỡ từng mục khỏi bản nháp. Chọn thư mục rỗng không tạo đính kèm vì bộ chọn này trả về danh sách tệp. Chưa có model nên chưa gửi dữ liệu ra ngoài. Nút chế độ quyền mở menu khi bấm, không còn chevron dư.
+Nút **+** cạnh chế độ quyền mở **Upload files** / **Upload folder**. Tệp thật được giữ cục bộ theo phiên; thư mục giữ đường dẫn tương đối và số tệp. Có thể gỡ từng mục khỏi bản nháp. Chọn thư mục rỗng không tạo đính kèm vì bộ chọn này trả về danh sách tệp. Khi gửi chat, Rust đưa tệp văn bản UTF-8 được chọn vào yêu cầu tới endpoint của model. Nút chế độ quyền mở menu khi bấm, không còn chevron dư.
 
 ## Thanh công cụ và menu phiên
 
 Thanh File/Folder có icon panel phải ở mép phải (12px) để đóng/mở cây hiện tại. Nút ba chấm của phiên đang chọn có Rename, Pin/Unpin, Branch from chat, Copy (Plain text/Markdown), Open in new window, Delete chat và nhóm Move to project/Remove from project. Các thao tác ghi vào cùng nguồn phiên; Delete hỏi xác nhận. Copy lấy lịch sử đã gửi và tên đính kèm, không lấy bản nháp hoặc nội dung file.
 
-Luồng Archive/Restore giữ dữ liệu trong core nhưng Archive và nhóm Archived đang tạm ẩn; chưa thêm phần quản lý trong Settings. Branch tạo phiên độc lập với lịch sử/bản nháp/quyền và tệp hiện tại. Open in new window mở composer tương tác dùng chung dữ liệu với phiên gốc; đổi phiên tại cửa sổ chính không đổi phiên trong cửa sổ tách. Hiện mỗi cửa sổ app chính giữ một cửa sổ chat tách; mở phiên khác thay cửa sổ tách hiện tại. Đóng app chính đóng cả cửa sổ tách. Dữ liệu vẫn chỉ lưu trong bộ nhớ của lần chạy app.
+Luồng Archive/Restore giữ dữ liệu trong core nhưng Archive và nhóm Archived đang tạm ẩn; chưa thêm phần quản lý trong Settings. Branch tạo phiên độc lập với lịch sử/bản nháp/quyền và tệp hiện tại. Open in new window mở composer tương tác dùng chung dữ liệu với phiên gốc; đổi phiên tại cửa sổ chính không đổi phiên trong cửa sổ tách. Hiện mỗi cửa sổ app chính giữ một cửa sổ chat tách; mở phiên khác thay cửa sổ tách hiện tại. Đóng app chính đóng cả cửa sổ tách. Cả hai cửa sổ dùng cùng dữ liệu phiên lưu trên máy.
 
 ## Kéo giãn panel
 
@@ -171,7 +171,7 @@ Settings → Appearance → Motion có Full / Reduced / Off, độc lập với 
 ## Models và kết nối API
 Settings → Models quản lý kết nối và model trong hai bảng riêng. Form kết nối nhận Base URL cùng máy/LAN/VPN/cloud, chuẩn OpenAI-compatible/Ollama/Anthropic và thông tin xác thực tùy chọn; API key có nút mắt, mặc định được che khi mở form. Form model nhận đúng Model ID, tên hiển thị và khả năng Thinking. Xóa kết nối cần xác nhận và xóa cả các model phụ thuộc.
 
-Cấu hình được lưu tại dữ liệu ứng dụng trên máy bằng Rust, không nằm trong mã nguồn. Chat chính/chat riêng đồng bộ danh sách model; model mặc định được gắn khi tạo chat, lựa chọn và Thinking lưu theo phiên. Mô hình không hỗ trợ sẽ khóa Thinking. Lưu cấu hình tham gia rào chắn đóng cửa sổ. Test connection kiểm tra endpoint metadata; Test model gửi một prompt kiểm tra ngắn đến đúng Model ID. Đã nối chat API; chưa có vòng lặp agent.
+Cấu hình được lưu tại dữ liệu ứng dụng trên máy bằng Rust, không nằm trong mã nguồn. Chat chính/chat riêng đồng bộ danh sách model; model mặc định được gắn khi tạo chat, lựa chọn và Thinking lưu theo phiên. Mô hình không hỗ trợ sẽ khóa Thinking. Lưu cấu hình tham gia rào chắn đóng cửa sổ. Test connection kiểm tra endpoint metadata; Test model gửi một prompt kiểm tra ngắn đến đúng Model ID. Vòng lặp agent dùng các adapter hỗ trợ gọi công cụ.
 
 Bộ chọn model ở chat có nút **+ Add model**, dẫn tới Settings → Models; chat native tách riêng đưa cửa sổ chính về đúng mục này. Tên kết nối/nhà cung cấp, API format, tên model và Model ID đều nhập tay. Hosting, Authentication và chọn kết nối dùng menu của app. Add model luôn mở form kể cả chưa có kết nối; thêm kết nối trong cửa sổ con sẽ quay lại model với bản nháp được giữ nguyên.
 
@@ -185,7 +185,7 @@ Mở app, lưu cấu hình hoặc chọn model không tự gọi server. Test co
 Kiểm thử tự động dùng server HTTP giả lập trên loopback, không sử dụng API key cá nhân hay gọi nhà cung cấp thật. Hợp đồng giao thức tham chiếu [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create), [Ollama Chat](https://docs.ollama.com/api/chat), [Anthropic Messages](https://platform.claude.com/docs/en/api/messages).
 
 ## Chat API thật
-Send gửi lịch sử văn bản và các tệp code UTF-8 được đính kèm rõ ràng. Bản nháp được lưu trước khi đặt lease; tin người dùng được lưu trước khi gọi model. Phản hồi hoàn chỉnh hiện khi server trả xong, giữ tên/ID model và phần thinking mà API thực sự cung cấp. Có Waiting, Stop và Retry; Retry không nhân đôi tin người dùng. Tệp nhị phân/ảnh chưa được gửi theo dạng vision, có lỗi rõ ràng thay vì âm thầm bỏ tệp.
+Send gửi lịch sử văn bản và các tệp code UTF-8 được đính kèm rõ ràng. Bản nháp được lưu trước khi đặt lease; tin người dùng được lưu trước khi gọi model. Phản hồi cập nhật theo luồng từ server và lưu tên, ID model cùng Thinking do API cung cấp. Có Waiting, Stop và Retry; Retry không nhân đôi tin người dùng. Tệp nhị phân/ảnh chưa được gửi theo dạng vision, có lỗi rõ ràng thay vì âm thầm bỏ tệp.
 
 Rust đặt lease riêng từng session để chat chính/chat tách không gửi trùng. Key được đọc từ cấu hình local ở Rust; các request chat của FE chỉ chứa ID. Stop hủy HTTP bằng oneshot/select; đóng/reload cửa sổ hoặc xóa phiên cũng hủy request. Lease chỉ được giải phóng sau khi FE lưu phản hồi. Không retry lỗi mạng tự động. Chế độ ask yêu cầu duyệt trước khi ghi, xóa hoặc chạy. Chế độ assisted tự ghi trong dự án và chạy trong box offline, đồng thời yêu cầu duyệt mỗi lần xóa tệp. Chế độ full thực hiện các thao tác này trong phạm vi dự án mà không hỏi từng lần. Chat hiển thị diff và kết quả cho cả ba chế độ. Lỗi/giới hạn không tự xóa lịch sử, không cắt bớt context âm thầm. Giới hạn mặc định:200 tin,512KiB context,4096 output token,2 lượt chat đồng thời. Chat không giới hạn tổng thời gian sinh phản hồi; lease giữ đến khi hoàn tất/lưu xong, Dừng hoặc đóng/xóa phiên, không tự hết hạn theo đồng hồ.
 
@@ -211,6 +211,10 @@ Kết quả chạy thật hiển thị ngay dưới code, có Stop, trạng thá
 
 Chân tin nhắn người dùng hiện khi hover gần/focus trên máy dùng chuột; màn hình cảm ứng luôn có thao tác. Giữ khoảng trống footer để không nhảy bố cục.
 
+Thanh mốc bên trái cho xem trước từng tin nhắn người dùng khi rê chuột. Bấm mốc để nhảy tới tin nhắn đó. Nút xuống cuối xuất hiện khi đã cuộn lên xa, dùng ba chấm trong giai đoạn Thinking và mũi tên ở các trạng thái còn lại. Về cuối chat thì nút tự ẩn.
+
+Cây Folder cập nhật theo thay đổi từ agent qua sự kiện native. Khi panel đang mở, các nhánh đã tải cũng được kiểm tra mỗi 500 ms để nhận thay đổi từ Terminal hoặc công cụ ngoài app.
+
 ## Quyền agent
 
 Nguồn quyết định là `src-tauri/src/services/permissions/`, cấu hình giới hạn nằm trong `src-tauri/src/config.rs`. Mode và phạm vi dự án được Rust đọc từ phiên/Store, không lấy từ tham số của model.
@@ -218,7 +222,7 @@ Nguồn quyết định là `src-tauri/src/services/permissions/`, cấu hình g
 | Hành động trong phạm vi dự án | Ask for approval | Approve for me | Full access |
 |---|---|---|---|
 | Đọc, liệt kê, tìm kiếm | Cho phép | Cho phép | Cho phép |
-| Ghi tệp | Cần duyệt | Cho phép | Cho phép |
+| Tạo thư mục, tạo và sửa tệp | Cần duyệt | Cho phép | Cho phép |
 | Xóa | Cần duyệt | Cần duyệt | Cho phép |
 | Chạy trong box offline riêng | Cần duyệt | Cho phép | Cho phép |
 | Ra ngoài dự án, shell host, mạng | Chặn | Chặn | Chặn |
@@ -230,7 +234,7 @@ Native `permission_check` chỉ tạo preflight/vé, `permission_respond` chỉ 
 `PermissionGate::consume` cấp Permit native không clone/serialize cho executor. Agent kiểm tra digest với payload thật, descriptor/no-follow, baseline và root trước khi áp dụng; box agent dùng bản sao đã lọc vùng bảo vệ qua `OfflineFilteredBox`, khác snapshot Run thủ công. Terminal, editor và Run người dùng bấm vẫn độc lập. Không có tự nâng quyền bằng prompt hoặc dữ liệu model.
 
 
-## Agent: Yêu cầu phê duyệt
+## Vòng lặp agent và duyệt thao tác
 
 Chọn chế độ quyền trong chat và một model hỗ trợ gọi công cụ. OpenAI-compatible, Ollama và Anthropic có adapter riêng; model không có tool calling chỉ trả lời văn bản hoặc báo lỗi API, không chạy code từ Markdown. AI nhận system instruction về quyền hiện tại, vùng dự án, box offline và cách xử lý từ chối; Rust vẫn kiểm soát độc lập.
 
@@ -248,3 +252,14 @@ Trong box Linux, lệnh `python` được ánh xạ riêng sang Python 3 khi run
 Khung kết quả Run thủ công và agent dùng chung `.ui-result-branch` trong `shared-controls.css`, lề duy nhất `--space-result-indent` (theo lề control 12px). Nội dung ngắn tự co, nội dung dài giới hạn theo `--size-content-preview` và cuộn; Terminal chính không thay đổi. Inline xterm đo buffer gồm dòng wrap và kích thước cell thực, không giữ khung cố định 200px; mã thoát nằm ở footer, không chèn thông báo giả vào stdout.
 
 Run thủ công đã hoàn tất/Stop lưu transcript UTF-8 được bỏ ANSI/OSC, mã thoát và nguồn dự án vào `session.codeRuns` (8 kết quả gần nhất). Completion callback gắn phiên gốc, ghép snapshot mới nhất, không khôi phục phiên đã xóa; thoát tự nhiên vẫn đọc hết đuôi output trước khi đóng PTY. Lượt gửi chat kế tiếp tự bổ sung 4 kết quả gần nhất như dữ liệu không tin cậy, có cờ cắt ngắn theo giới hạn byte của config Rust; không tạo quyền duyệt và không tự khởi động request AI. Kết quả trước khi có tính năng này không được tái tạo từ màn hình; chạy lại để ghi vào context. Lưu context giữ dữ liệu trong phiên, không giữ box hoặc ghi tệp box về dự án gốc.
+
+
+## Hoàn tác xóa tệp
+
+Bấm **Hoàn tác** ở viền dưới bên phải thẻ xóa tệp. Rust giữ tối đa 32 bản sao xóa gần nhất trong bộ nhớ tiến trình, gắn với phiên, dự án và đường dẫn gốc. Khôi phục ghi lại nội dung và quyền truy cập cơ bản khi đường dẫn còn trống. Nếu một tệp mới đã xuất hiện ở đó, app giữ nguyên tệp mới và báo lỗi.
+
+Khi xóa trước bản cập nhật, bản sao đã bị loại hoặc app đã đóng, Hoàn tác hiện mờ kèm chú thích. Lịch sử chat vẫn giữ thẻ xóa và diff để xem lại.
+
+## SSH
+
+Mục SSH cho phép lưu cấu hình kết nối và mở terminal cho máy từ xa. Sau khi kết nối thành công, người dùng có thể duyệt cây thư mục và mở tệp từ xa trong cửa sổ Code. Terminal SSH do người dùng điều khiển. Công cụ của agent chạy lệnh trong box offline của dự án local.
