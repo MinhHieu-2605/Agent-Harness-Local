@@ -25,6 +25,23 @@ pub async fn send_stream(
     endpoint: &ChatEndpoint,
     messages: &[ChatTurn],
     thinking: bool,
+    emit: impl FnMut(StreamChunk) + Send,
+) -> Result<ChatReply, ProbeError> {
+    send_request(endpoint, messages, thinking, None, emit).await
+}
+
+pub(super) async fn summarize(endpoint: &ChatEndpoint, prompt: &str) -> Result<String, ProbeError> {
+    let messages = [ChatTurn { role: "user".into(), content: prompt.into(), code_mode: false }];
+    send_request(endpoint, &messages, false, Some(crate::config::CHAT_COMPACT_OUTPUT_TOKENS), |_| {})
+        .await
+        .map(|reply| reply.content)
+}
+
+async fn send_request(
+    endpoint: &ChatEndpoint,
+    messages: &[ChatTurn],
+    thinking: bool,
+    summary_tokens: Option<u32>,
     mut emit: impl FnMut(StreamChunk) + Send,
 ) -> Result<ChatReply, ProbeError> {
     let (protocol, base) = validation::connection(&endpoint.connection)?;
@@ -44,6 +61,16 @@ pub async fn send_stream(
         .map_err(http::network_error)?;
     let url = http::endpoint(&base, protocol, true);
     let mut body = chat_adapters::body(protocol, endpoint, messages, thinking);
+    if let Some(tokens) = summary_tokens {
+        if protocol == Protocol::Ollama {
+            body["options"]["num_predict"] = tokens.into();
+        } else {
+            body["max_tokens"] = tokens.into();
+        }
+        if protocol == Protocol::Anthropic {
+            body.as_object_mut().unwrap().remove("thinking");
+        }
+    }
     let mut result = post(&client, endpoint, protocol, url.clone(), &body, &mut emit).await;
     if protocol == Protocol::OpenAi
         && result
@@ -122,6 +149,7 @@ async fn post(
     if let Some(decoder) = decoder {
         let (content, thinking) = decoder.finish(emit)?;
         Ok(ChatReply {
+            project_analysis: None,
             activities:vec![],
             thinking_ms: None,
             content,

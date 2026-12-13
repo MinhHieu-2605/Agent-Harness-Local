@@ -121,7 +121,7 @@ pub(super) async fn storage_save_state(
     state: Value,
 ) -> Result<(), String> {
     allowed(&window)?;
-    let appearance_changed = state.get("settings").is_some_and(|settings| {
+    let preferences_changed = state.get("settings").is_some_and(|settings| {
         [
             "theme",
             "language",
@@ -129,7 +129,12 @@ pub(super) async fn storage_save_state(
             "nightStart",
             "frameRate",
             "motion",
+            "uiFont",
+            "uiFontSize",
             "modelCatalog",
+            "defaultApprovalMode",
+            "diffAddColor",
+            "diffRemoveColor",
         ]
         .iter()
         .any(|key| settings.get(*key).is_some())
@@ -139,7 +144,7 @@ pub(super) async fn storage_save_state(
         Ok(Value::Null)
     })
     .await?;
-    if appearance_changed {
+    if preferences_changed {
         let _ = app.emit("preferences-changed", json!({"origin":window.label()}));
     }
     Ok(())

@@ -1,11 +1,12 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Biểu mẫu chỉ nhận dữ liệu và chuyển thay đổi qua props ===
 import { useId, useState } from 'react';
-import { THEME_OPTIONS } from '../../config/appearance.config';
+import { THEME_OPTIONS, UI_FONT_OPTIONS, UI_FONT_SIZE_OPTIONS } from '../../config/appearance.config';
 import type { AppearancePreferences } from '../../config/appearance.config';
 import { isValidSchedule } from '../../core/utils/appearance.util';
 import { useTranslation } from '../../effects/useTranslation.effect';
 import { MotionSettings } from './MotionSettings';
 import { FrameRateSettings } from './FrameRateSettings';
+import { OptionMenu } from '../ui/OptionMenu';
 import { LanguageMenu } from './LanguageMenu';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Giá trị đã chuẩn hóa và callback do trang điều phối ===
@@ -24,6 +25,14 @@ export function AppearanceSettings({preferences,ready,error,onChange}: Appearanc
   }
   function saveSchedule() { if(valid && (schedule.dayStart!==preferences.dayStart || schedule.nightStart!==preferences.nightStart))onChange(schedule); }
   function changeLanguage(value: string) { if(value==='en'||value==='vi')onChange({language:value}); }
+  function changeUiFont(value: string) {
+    const font = UI_FONT_OPTIONS.find(option => option.value === value);
+    if (font) onChange({ uiFont: font.value });
+  }
+  function changeUiFontSize(value: string) {
+    const size = UI_FONT_SIZE_OPTIONS.find(option => String(option) === value);
+    if (size) onChange({ uiFontSize: size });
+  }
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Các lựa chọn có nhãn và hỗ trợ bàn phím gốc ===
   return <div className="appearance-settings">
     {!ready && <p role="status">{t('Loading preferences…')}</p>}
@@ -40,9 +49,28 @@ export function AppearanceSettings({preferences,ready,error,onChange}: Appearanc
       </div>}
     </fieldset>
     <div className="appearance-language"><label htmlFor={`${id}-language`}>{t('Language')}</label><LanguageMenu id={`${id}-language`} value={preferences.language} onChange={changeLanguage} disabled={!ready} /></div>
+    <fieldset className="appearance-fieldset appearance-typography" disabled={!ready}>
+      <legend>{t('Typography')}</legend>
+      <div className="ui-field">
+        <label htmlFor={`${id}-font`}>{t('Font family')}</label>
+        <OptionMenu id={`${id}-font`} label={t('Font family')} value={preferences.uiFont} disabled={!ready}
+          options={UI_FONT_OPTIONS.map(option => {
+            const label = t(option.label);
+            return { value: option.value, label, preview: <span data-font-preview={option.value}>{label}</span> };
+          })}
+          onChange={changeUiFont} />
+      </div>
+      <div className="ui-field">
+        <label htmlFor={`${id}-font-size`}>{t('Font size')}</label>
+        <OptionMenu id={`${id}-font-size`} label={t('Font size')} value={String(preferences.uiFontSize)} disabled={!ready}
+          options={UI_FONT_SIZE_OPTIONS.map(size => ({
+            value: String(size), label: `${size} px`, preview: <span style={{ fontSize: size }}>{size} px</span>,
+          }))}
+          onChange={changeUiFontSize} />
+      </div>
+    </fieldset>
     <FrameRateSettings value={preferences.frameRate} disabled={!ready} onChange={frameRate=>onChange({frameRate})} />
     <MotionSettings value={preferences.motion} disabled={!ready} onChange={motion=>onChange({motion})} />
-    <p className="appearance-description">{t('Changes are saved automatically.')}</p>
     {error && <p className="ui-field-error" role="alert">{t(error)}</p>}
   </div>;
 }

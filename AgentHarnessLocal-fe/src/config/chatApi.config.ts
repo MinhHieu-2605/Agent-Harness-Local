@@ -1,9 +1,20 @@
+import type { ProjectAnalysis } from './projectAnalysis.config';
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Chat và hoạt động công cụ do Rust quản lý ===
 export interface ChatBegin {sessionId:string;requestId:string;modelId:string;thinking:boolean;}
 export interface ChatJob {sessionId:string;requestId:string;owner:string;}
-export interface AgentActivity {id:string;toolCallId:string;sessionId:string;requestId:string;status:string;preview:{name:string;path?:string;diff?:string;command?:string;shell?:string;workingDirectory?:string;};output:string;error?:string;exitCode?:number;}
-export interface ChatReply {activities?:AgentActivity[];content:string;thinking?:string;thinkingMs?:number;modelId:string;modelName:string;}
-export interface ChatPartial extends ChatReply {sessionId:string;requestId:string;sequence:number;thinking:string;parentMessageId?:string;}
+export interface CodeModeStep {
+  sequence: number;
+  tool: 'list_files' | 'search_files' | 'read_file' | 'write_file' | 'replace_text';
+  status: 'succeeded' | 'error' | 'staged';
+  path?: string;
+  query?: string;
+  startLine?: number;
+  endLine?: number;
+  count?: number;
+}
+export interface AgentActivity {id:string;toolCallId:string;sessionId:string;requestId:string;status:string;preview:{name:string;path?:string;sourcePath?:string;diff?:string;command?:string;shell?:string;workingDirectory?:string;query?:string;steps?:CodeModeStep[];};output:string;error?:string;exitCode?:number;}
+export interface ChatReply {activities?:AgentActivity[];projectAnalysis?:ProjectAnalysis;content:string;thinking?:string;thinkingMs?:number;modelId:string;modelName:string;}
+export interface ChatPartial extends ChatReply {sessionId:string;requestId:string;sequence:number;thinking:string;thinkingActive?:boolean;parentMessageId?:string;}
 export interface ChatApiBridge {recoverableDeletions?:(sessionId:string)=>Promise<string[]>;undoDeletion?:(sessionId:string,activityId:string)=>Promise<void>;respondApproval?:(sessionId:string,requestId:string,activityId:string,allow:boolean)=>Promise<void>;begin:(request:ChatBegin)=>Promise<void>;generate:(sessionId:string,requestId:string,regenerateMessageId?:string)=>Promise<ChatReply>;cancel:(sessionId:string,requestId:string)=>Promise<ChatPartial|null|undefined>;release:(sessionId:string,requestId:string)=>Promise<void>;onDelta:(callback:(partial:ChatPartial)=>void)=>()=>void;state:()=>Promise<ChatJob[]>;onChanged:(callback:(jobs:ChatJob[])=>void)=>()=>void;}
 export const CHAT_ATTACHMENT_BYTES=512*1024;
 export const CHAT_API_ERRORS:Readonly<Record<string,string>>={
@@ -11,8 +22,10 @@ export const CHAT_API_ERRORS:Readonly<Record<string,string>>={
  native_only:'Open the desktop app to chat with a model.',busy:'This chat is already waiting for a model response.',cancelled:'Response stopped. You can retry the last message.',
  configuration:'Configure a valid model and API connection in Settings → Models.',session:'Could not load this chat. Reopen it and try again.',
  unsupported_format:'Unsupported API format. Use openai, openai-compatible, ollama or anthropic.',
+ project_analysis_unverified:'Project analysis needs verified manifest and configuration files. Check the read results and try again.',
+ thinking_only:'The model stopped after thinking without answering or calling a tool.',
  invalid_response:'The model returned no text response.',invalid_history:'This conversation cannot be sent. Start a new chat or check the last message.',
- attachments:'This file is not supported for API chat. Use UTF-8 text or code files.',context_limit:'This conversation is too large. Start a new chat or remove attachments.',
+ attachments:'This file is not supported for API chat. Use UTF-8 text or code files.',context_compaction:'Could not compact chat context. Retry the message.',context_limit:'This conversation is too large. Start a new chat or remove attachments.',
  authentication:'Authentication failed. Check the API key or token.',not_found:'The API endpoint or model was not found. Check Settings → Models.',
  rate_limit:'The server rejected the request due to a rate or quota limit.',timeout:'Could not connect to the model server in time. Check the network or API settings.',
  network:'Could not reach the model server. Check the network and API settings.',redirect:'The server redirected the request. Enter the final API base URL.',
@@ -28,3 +41,5 @@ export const CHAT_API_ERRORS:Readonly<Record<string,string>>={
  capacity:'Too many chats are waiting for a model. Wait or stop another response.'
 };
 export const CHAT_API_FALLBACK_ERROR='Could not get a model response. Your message has been kept.';
+
+export const CHAT_STREAM_IDLE_MS = 20_000;

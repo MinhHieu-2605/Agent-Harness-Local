@@ -151,17 +151,7 @@ impl StreamDecoder {
                                 .find(|c| c.get("index").and_then(Value::as_u64).unwrap_or(0) == 0)
                         })
                 {
-                    delta.content = choice
-                        .pointer("/delta/content")
-                        .or_else(|| choice.pointer("/delta/refusal"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .into();
-                    delta.thinking = choice
-                        .pointer("/delta/reasoning_content")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .into();
+                    delta = super::chat_adapters::openai_stream_text(&choice["delta"]);
                     if choice
                         .get("finish_reason")
                         .and_then(Value::as_str)

@@ -1,5 +1,6 @@
 pub(crate) mod terminal_run;
 mod clipboard;
+pub(crate) mod code_window;
 pub(crate) mod permissions;
 mod agent;
 pub mod browser;
@@ -24,7 +25,7 @@ fn allowed(window: &Webview) -> Result<(), String> {
     }
 }
 fn allowed_ui(window: &Webview) -> Result<(),String> {
-    if matches!(window.label(),"main"|"chat"|"browser-window"|"terminal-window") && window.window().label()==window.label() {Ok(())}else{Err("This window cannot access application UI.".into())}
+    if matches!(window.label(),"main"|"chat"|"browser-window"|"terminal-window"|"code-window") && window.window().label()==window.label() {Ok(())}else{Err("This window cannot access application UI.".into())}
 }
 async fn blocking<F>(app: AppHandle, action: F) -> Result<Value, String>
 where
@@ -64,6 +65,12 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
             workspace::file_write,
             terminal::terminal_clipboard_read,
             terminal::terminal_clipboard_write,
+            code_window::code_window_is_open,
+            code_window::code_window_open,
+            code_window::code_window_publish,
+            code_window::code_window_snapshot,
+            code_window::code_window_action,
+            code_window::code_window_dock,
             terminal::terminal_state,
             terminal::ssh_list_folder,
             terminal::ssh_read_file,
@@ -118,6 +125,12 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
             workspace::file_write,
             terminal::terminal_clipboard_read,
             terminal::terminal_clipboard_write,
+            code_window::code_window_is_open,
+            code_window::code_window_open,
+            code_window::code_window_publish,
+            code_window::code_window_snapshot,
+            code_window::code_window_action,
+            code_window::code_window_dock,
             terminal::terminal_state,
             terminal::ssh_list_folder,
             terminal::ssh_read_file,

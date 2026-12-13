@@ -3,7 +3,7 @@ use crate::{
     config::{AGENT_ACTIVITY_BYTES, AGENT_DELETE_UNDO_LIMIT, AGENT_TOOL_OUTPUT_BYTES},
     services::{
         agent_tools::DeletedFile,
-        agent_types::AgentActivity,
+        agent_types::{AgentActivity, CodeModeStep},
         permissions::{AgentPolicyKey, PermissionGate},
     },
     storage::Store,
@@ -314,6 +314,14 @@ impl AgentJob {
                 item.exit_code = exit;
             }
         }
+    }
+    pub(super) fn record_code_step(&self, id: &str, step: CodeModeStep) -> bool {
+        let Ok(mut items) = self.activities.lock() else { return false; };
+        let Some(item) = items.iter_mut().find(|item| item.id == id && item.preview.name == "code_mode") else { return false; };
+        let steps = &mut item.preview.steps;
+        let Err(index) = steps.binary_search_by_key(&step.sequence, |existing| existing.sequence) else { return false; };
+        steps.insert(index, step);
+        true
     }
     pub fn wait_for_approval(
         &self,

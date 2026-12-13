@@ -69,12 +69,16 @@ pub fn run() {
             tauri::async_runtime::spawn_blocking(services::code_sandbox::cleanup_stale);
             app.manage(browser);
             app.manage(commands::terminal::TerminalRuntime::default());
+            app.manage(commands::code_window::CodeWindowState::default());
             app.manage(commands::terminal_run::CodeRuns::default());
             app.manage(services::models::chat_runtime::ChatRuntime::default());
             Ok(())
         })
         .on_window_event(|window, event| {
             if matches!(window.label(),"main"|"chat")&&matches!(event,tauri::WindowEvent::Destroyed){commands::permissions::owner_closed(window.app_handle(),window.label());commands::chat::owner_closed(window.app_handle(),window.label());commands::terminal_run::owner_closed(window.app_handle(),window.label());}
+            if window.label() == "code-window" && matches!(event, tauri::WindowEvent::Destroyed) {
+                commands::code_window::closed(window.app_handle());
+            }
             if window.label()=="terminal-window"&&matches!(event,tauri::WindowEvent::Destroyed){commands::terminal::host_closed(window.app_handle());}
             if window.label()=="browser-window" && matches!(event,tauri::WindowEvent::Destroyed){commands::browser::host_closed(window.app_handle());}
             if window.label() == "chat" && matches!(event, tauri::WindowEvent::Destroyed) {
@@ -87,7 +91,7 @@ pub fn run() {
             // Áp dụng cho cả cửa sổ chính và cửa sổ chat, không thay đổi bộ gõ của hệ thống.
             #[cfg(target_os = "linux")]
             if payload.event() == tauri::webview::PageLoadEvent::Started {
-                let trusted_ui=matches!(webview.label(),"main"|"chat"|"browser-window"|"terminal-window");
+                let trusted_ui=matches!(webview.label(),"main"|"chat"|"browser-window"|"terminal-window"|"code-window");
                 let _ = webview.with_webview(move|view| {
                     if trusted_ui{services::ui_rendering::configure(&view.inner(),60);}
                     use webkit2gtk::{InputMethodContextExt, WebViewExt};
@@ -97,7 +101,12 @@ pub fn run() {
                 });
             }
             #[cfg(feature = "native-smoke")]
-            if webview.label()=="main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
+            if matches!(webview.label(), "main" | "code-window")
+                && payload.event() == tauri::webview::PageLoadEvent::Finished
+                && std::env::var_os("AGENT_HARNESS_SMOKE_CODE").is_some()
+            {
+                let _ = webview.eval(include_str!("../../tests/code-window-smoke.js"));
+            } else if webview.label()=="main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
                 if std::env::var_os("AGENT_HARNESS_SMOKE_MODELS").is_some(){let _=webview.eval(include_str!("../../tests/models-smoke.js"));}
                 else if std::env::var_os("AGENT_HARNESS_SMOKE_MOTION").is_some(){let _=webview.eval(include_str!("../../tests/motion-smoke.js"));}
                 else if std::env::var_os("AGENT_HARNESS_SMOKE_FPS").is_some(){let _=webview.eval(include_str!("../../tests/frame-rate-smoke.js"));}

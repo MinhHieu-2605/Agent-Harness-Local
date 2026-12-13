@@ -26,12 +26,14 @@ test('cửa sổ render đúng tên thật, dòng đang chọn, cây nhiều c�
   assert.doesNotMatch(html, /<use\b/);
 });
 
-test('thư mục rỗng có thông báo; đóng chỉ ẩn cửa sổ, vẫn giữ cây', () => {
+test('thư mục rỗng chỉ hiện tên; đóng chỉ ẩn cửa sổ, vẫn giữ cây', () => {
   const root = { kind: 'directory', name: 'Empty Repo', path: 'Empty Repo', children: [] };
-  const html = renderToStaticMarkup(createElement(FolderWindow, { ...props, root, isOpen: false }));
-  assert.match(html, /Empty folder/);
-  assert.match(html, /hidden=""/);
-  assert.match(html, /Empty Repo/);
+  const open = renderToStaticMarkup(createElement(FolderWindow, { ...props, root }));
+  assert.match(open, /<summary[^>]*>.*<span>Empty Repo<\/span><\/summary>/);
+  assert.doesNotMatch(open, /Empty folder/);
+  const closed = renderToStaticMarkup(createElement(FolderWindow, { ...props, root, isOpen: false }));
+  assert.match(closed, /hidden=""/);
+  assert.match(closed, /Empty Repo/);
 });
 
 test('Tệp và Thư mục trên thanh chính dùng bộ chọn đính kèm, không điều khiển cây', () => {

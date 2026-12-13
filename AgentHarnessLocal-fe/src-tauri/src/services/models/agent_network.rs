@@ -14,10 +14,20 @@ use crate::{
 };
 use serde_json::Value;
 use std::time::Duration;
+#[cfg(test)]
 pub async fn send_stream(
     endpoint: &ChatEndpoint,
     messages: &[ModelTurn],
     thinking: bool,
+    emit: impl FnMut(StreamChunk) + Send,
+) -> Result<ModelToolReply, ProbeError> {
+    send_stream_for_mode(endpoint, messages, thinking, false, emit).await
+}
+pub(crate) async fn send_stream_for_mode(
+    endpoint: &ChatEndpoint,
+    messages: &[ModelTurn],
+    thinking: bool,
+    code_mode: bool,
     mut emit: impl FnMut(StreamChunk) + Send,
 ) -> Result<ModelToolReply, ProbeError> {
     let (protocol, base) = validation::connection(&endpoint.connection)?;
@@ -36,8 +46,20 @@ pub async fn send_stream(
         .build()
         .map_err(http::network_error)?;
     let url = http::endpoint(&base, protocol, true);
-    let mut body = agent_adapters::body(protocol, endpoint, messages, thinking)?;
+    let mut body = agent_adapters::body_for_mode(protocol, endpoint, messages, thinking, code_mode)?;
     let mut result = post(&client, endpoint, protocol, url.clone(), &body, &mut emit).await;
+    // A completed thinking-only round contains no executable call to replay.
+    if protocol == Protocol::Ollama
+        && thinking
+        && result
+            .as_ref()
+            .is_err_and(|error| error.code == "thinking_only")
+    {
+        body["think"] = Value::Bool(false);
+        let mut reply = post(&client, endpoint, protocol, url, &body, &mut emit).await?;
+        reply.retried_without_thinking = true;
+        return Ok(reply);
+    }
     if protocol == Protocol::OpenAi && result.as_ref().is_err_and(|e| e.code == "token_parameter") {
         let tokens = body
             .as_object_mut()

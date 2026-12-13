@@ -10,6 +10,7 @@ mod tests;
 
 pub mod chat_types;
 pub mod chat_history;
+pub(crate) mod chat_compaction;
 pub mod chat_runtime;
 pub mod chat_network;
 mod chat_adapters;

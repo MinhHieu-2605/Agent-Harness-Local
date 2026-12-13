@@ -12,9 +12,11 @@ interface FileTreeItemProps {
   isRoot?: boolean;
   onExpand?: (path: string) => void;
   loadingPaths?: string[];
+  expandedPaths?: ReadonlySet<string>;
+  onToggleBranch?: (path: string, open: boolean) => void;
 }
 
-export function FileTreeItem({ node, selectedPath, onSelect, isRoot = false, onExpand, loadingPaths = [] }: FileTreeItemProps) {
+export function FileTreeItem({ node, selectedPath, onSelect, isRoot = false, onExpand, loadingPaths = [], expandedPaths, onToggleBranch }: FileTreeItemProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
   const t = useTranslation();
   // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Trạng thái dòng lấy từ lựa chọn của cửa sổ ===
@@ -23,7 +25,11 @@ export function FileTreeItem({ node, selectedPath, onSelect, isRoot = false, onE
   const isSelected = selectedPath === node.path;
 
   // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Chọn dòng file, không sửa nội dung file ===
-  function handleExpand(event: React.ToggleEvent<HTMLDetailsElement>) { if (event.currentTarget.open && node.kind === 'directory' && node.loaded === false) onExpand?.(node.path); }
+  function handleExpand(event: React.ToggleEvent<HTMLDetailsElement>) {
+    const open = event.currentTarget.open;
+    if (!isRoot) onToggleBranch?.(node.path, open);
+    if (open && node.kind === 'directory' && node.loaded === false) onExpand?.(node.path);
+  }
   function handleSelect() {
     onSelect(node.path);
   }
@@ -34,7 +40,7 @@ export function FileTreeItem({ node, selectedPath, onSelect, isRoot = false, onE
   }
   return (
     <li>
-      <details className="file-tree-directory" open={isRoot} onToggle={handleExpand}>
+      <details className="file-tree-directory" open={isRoot || expandedPaths?.has(node.path)} onToggle={handleExpand}>
         <summary data-tooltip={node.path}>
           <Icon name="chevron" className="file-tree-chevron" />
           <Icon name="folder" className="file-tree-folder-closed" />
@@ -44,7 +50,7 @@ export function FileTreeItem({ node, selectedPath, onSelect, isRoot = false, onE
         </summary>
         <ul className="file-tree-children">
           {loadingPaths.includes(node.path) && <li role="status">{t("Loading…")}</li>}
-          {node.children.map((child) => <FileTreeItem key={child.path} node={child} selectedPath={selectedPath} onSelect={onSelect} onExpand={onExpand} loadingPaths={loadingPaths} />)}
+          {node.children.map((child) => <FileTreeItem key={child.path} node={child} selectedPath={selectedPath} onSelect={onSelect} onExpand={onExpand} loadingPaths={loadingPaths} expandedPaths={expandedPaths} onToggleBranch={onToggleBranch} />)}
         </ul>
       </details>
     </li>

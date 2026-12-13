@@ -157,6 +157,7 @@ impl Store {
                 [id],
             )
             .map_err(error)?;
+        transaction.execute("DELETE FROM chat_summaries WHERE session_id=?1", [id]).map_err(error)?;
         transaction.commit().map_err(error)?;
         self.remove_obsolete_bodies(id, None)
     }

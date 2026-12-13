@@ -1,10 +1,53 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: JSON chat thật, không có tool/tool_choice hoặc system prompt tự thêm ===
 use super::{
     chat_types::{ChatEndpoint, ChatReply, ChatTurn},
+    stream_decoder::StreamChunk,
     types::{ProbeError, Protocol},
 };
 use crate::config::MODEL_CHAT_TOKENS;
 use serde_json::{json, Value};
+
+pub(super) fn is_gemini_flash_lite(endpoint: &ChatEndpoint) -> bool {
+    endpoint.model_id == "gemini-3.1-flash-lite"
+        && reqwest::Url::parse(&endpoint.connection.base_url).is_ok_and(|url| {
+            url.scheme() == "https"
+                && url.host_str() == Some("generativelanguage.googleapis.com")
+                && url.path().trim_end_matches('/') == "/v1beta/openai"
+        })
+}
+
+pub(super) fn apply_openai_thinking(value: &mut Value, endpoint: &ChatEndpoint, thinking: bool) {
+    if !endpoint.supports_thinking {
+        return;
+    }
+    if is_gemini_flash_lite(endpoint) {
+        if thinking {
+            value["extra_body"] = json!({"google":{"thinking_config":{
+                "thinking_level":"medium","include_thoughts":true
+            }}});
+        } else {
+            value["reasoning_effort"] = json!("minimal");
+        }
+    } else {
+        value["reasoning_effort"] = json!(if thinking { "medium" } else { "none" });
+    }
+}
+
+pub(super) fn openai_thought(message: &Value) -> Option<&str> {
+    message.get("reasoning_content").and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+// Gemini đánh dấu delta content là bản tóm tắt. Chữ ký không được đưa vào UI.
+pub(super) fn openai_stream_text(message: &Value) -> StreamChunk {
+    let text = message.get("content").or_else(|| message.get("refusal"))
+        .and_then(Value::as_str).unwrap_or_default();
+    if message.pointer("/extra_content/google/thought").and_then(Value::as_bool) == Some(true) {
+        StreamChunk { content: String::new(), thinking: text.into() }
+    } else {
+        StreamChunk { content: text.into(), thinking: openai_thought(message).unwrap_or_default().into() }
+    }
+}
+
 // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Giữ đúng Model ID và toàn bộ thứ tự hội thoại ===
 pub fn body(
     protocol: Protocol,
@@ -16,9 +59,7 @@ pub fn body(
     match protocol {
         Protocol::OpenAi => {
             value["max_tokens"] = json!(MODEL_CHAT_TOKENS);
-            if endpoint.supports_thinking {
-                value["reasoning_effort"] = json!(if thinking { "medium" } else { "none" });
-            }
+            apply_openai_thinking(&mut value, endpoint, thinking);
         }
         Protocol::Ollama => {
             value["options"] = json!({"num_predict":MODEL_CHAT_TOKENS});
@@ -53,10 +94,7 @@ pub fn reply(
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string(),
-                message
-                    .get("reasoning_content")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
+                openai_thought(message).map(str::to_string),
             )
         }
         Protocol::Ollama => {
@@ -106,6 +144,7 @@ pub fn reply(
         return Err(invalid());
     }
     Ok(ChatReply {
+            project_analysis: None,
             activities:vec![],
         thinking_ms: None,
         content,

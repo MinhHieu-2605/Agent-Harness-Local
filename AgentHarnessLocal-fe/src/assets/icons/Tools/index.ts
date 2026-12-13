@@ -48,8 +48,21 @@ import { ArrowIcon } from './ArrowIcon';
 import { StarIcon } from './StarIcon';
 import { SaveIcon } from './SaveIcon';
 
+import { InfoIcon } from './InfoIcon';
+import { DeviceStorageIcon } from './DeviceStorageIcon';
+import { KeyboardIcon } from './KeyboardIcon';
+import { SunIcon } from './SunIcon';
+import { PaletteIcon } from './PaletteIcon';
+import { ChipIcon } from './ChipIcon';
+
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: ID ổn định để giao diện tra đúng component ===
 export const TOOL_ICONS = {
+  'info': { id: 'info', component: InfoIcon },
+  'device-storage': { id: 'device-storage', component: DeviceStorageIcon },
+  'keyboard': { id: 'keyboard', component: KeyboardIcon },
+  'sun': { id: 'sun', component: SunIcon },
+  'palette': { id: 'palette', component: PaletteIcon },
+  'chip': { id: 'chip', component: ChipIcon },
   'stop': {id:'stop',component:StopIcon},
   'eye': {id:'eye',component:EyeIcon},
   'eye-off': {id:'eye-off',component:EyeOffIcon},

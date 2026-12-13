@@ -1,11 +1,12 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Khung đọc nhận dữ liệu từ core; token chỉ render text/span ===
 import { useTranslation } from '../../effects/useTranslation.effect';
-import { memo, useMemo, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { CodeEditorMode, OpenCodeFile } from '../../config/folder.config';
 import { getFileIcon } from '../../core/utils/getFileIcon.util';
 import { highlightCode } from '../../core/utils/highlightCode.util';
 import { getCodeDraft, hasCodeChanges } from '../../core/utils/fileViewer.util';
+import { citedLine } from '../../core/utils/projectSource.util';
 import { useCodeEditor } from '../../effects/useCodeEditor.effect';
 import { ConfirmDiscardDialog } from '../ui/ConfirmDiscardDialog';
 import { ImagePreview } from './ImagePreview';
@@ -39,23 +40,38 @@ export const CodeDocument = memo(function CodeDocument({ file, active, mode, onE
   const highlightRef = useRef<HTMLElement>(null);
   const gutterRef = useRef<HTMLPreElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
+  const citationRef = useRef<HTMLSpanElement>(null);
   // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: View hiển thị cả bản nháp chưa lưu ===
   const draft = getCodeDraft(file);
   const showImage = Boolean(file.image && (file.image.mime !== 'image/svg+xml' || mode === 'view'));
   const imageSource = useMemo(() => file.image?.mime === 'image/svg+xml' ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new TextDecoder().decode(new TextEncoder().encode(draft)))}` : file.image?.dataUrl ?? '', [draft, file.image]);
   const tokens = useMemo(() => showImage ? [] : highlightCode(draft, file.language), [draft, file.language, showImage]);
   const lineNumbers = useMemo(() => Array.from({ length: draft.split('\n').length }, (_, index) => index + 1).join('\n'), [draft]);
+  const evidenceLine = useMemo(() => file.citation ? citedLine(draft, file.citation) : null, [draft, file.citation]);
   // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Đồng bộ cuộn, Tab và phím lưu có cleanup ===
   useCodeEditor({ editorRef, highlightRef, gutterRef, viewRef, ready: file.status === 'ready' && !showImage, active, mode, onChange: (value) => onEdit?.(file.id, value), onSave: () => onSave?.(file.id) });
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    const highlight = citationRef.current;
+    if (!active || mode !== 'view' || !evidenceLine || !view || !highlight) return;
+    const source = highlight.offsetParent;
+    if (source instanceof HTMLElement) {
+      view.scrollTop = source.offsetTop + highlight.offsetTop - (view.clientHeight - highlight.offsetHeight) / 2;
+    }
+  }, [active, evidenceLine, file.requestId, mode]);
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: React escape code; hai chế độ giữ DOM riêng ===
   if (file.status === 'loading') return <div hidden={!active} className="code-view-message" role="status">{t("Loading file…")}</div>;
   if (file.status === 'error') return <div hidden={!active} className="code-view-message" role="alert">{file.error ? t(file.error) : null}</div>;
   if (showImage) return <>{active && file.saveError && <p className="code-save-error" role="alert">{t(file.saveError)}</p>}<ImagePreview name={file.name} src={imageSource} active={active} /></>;
   return <>
     {active && file.saveError && <p className="code-save-error" role="alert">{t(file.saveError)}</p>}
+    {active && file.citation && !evidenceLine && <p className="code-citation-status" role="status">{t('The cited line has changed. Run project analysis again to verify the source.')}</p>}
     <div ref={viewRef} className="code-document" hidden={!active || mode !== 'view'} role="region" aria-label={`${t('Code')}: ${file.path}`} tabIndex={0}>
       <pre className="code-line-numbers" aria-hidden="true">{lineNumbers}</pre>
-      <pre className="code-source"><code>{tokens.map((token, index) => <CodeTokenNode key={index} token={token} />)}</code></pre>
+      <pre className={`code-source${evidenceLine ? ' code-source--cited' : ''}`}>
+        {evidenceLine && <span ref={citationRef} className="code-citation-highlight" aria-hidden="true" style={{ top: `calc(var(--space-control-inline) + ${evidenceLine - 1} * var(--line-height-code))` }} />}
+        <code>{tokens.map((token, index) => <CodeTokenNode key={index} token={token} />)}</code>
+      </pre>
     </div>
     {!readOnly && <div className="code-edit-document" hidden={!active || mode !== 'edit'}>
       <pre ref={gutterRef} className="code-line-numbers" aria-hidden="true">{lineNumbers}</pre>
@@ -92,12 +108,12 @@ export function CodeWindow({ files, activeId, onSelect, onClose, onReload, onEdi
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Không có metadata lặp ở chân khung ===
   return <section className="code-window" aria-label={t("Code viewer")}>
     <header className="code-window-heading">
-      <CodeModeSwitch mode={mode} onMode={onMode} />
-      {activeFile && <><button className="ui-icon-button" type="button" onClick={() => onSave(activeFile.id)} aria-label={t("Save file")} data-tooltip={activeFile.canSave ? t("Save file (Ctrl+S)") : t("Open this file in the Linux app to save changes.")} disabled={!ready || !activeFile.canSave || !hasCodeChanges(activeFile) || activeFile.saving} aria-busy={activeFile.saving}><Icon name="save" /></button><button className="ui-icon-button" type="button" onClick={() => requestAction(activeFile.id, 'reload')} aria-label={t("Reload file")} data-tooltip={t("Reload file")} disabled={activeFile.status === 'loading' || activeFile.saving}><Icon name="refresh" /></button></>}{headingActions}
+      {activeFile?.citation ? <span className="code-citation-location">{activeFile.path}:{activeFile.citation.line}</span> : <CodeModeSwitch mode={mode} onMode={onMode} />}
+      {activeFile && <>{!activeFile.citation && <button className="ui-icon-button" type="button" onClick={() => onSave(activeFile.id)} aria-label={t("Save file")} data-tooltip={activeFile.canSave ? t("Save file (Ctrl+S)") : t("Open this file in the Linux app to save changes.")} disabled={!ready || !activeFile.canSave || !hasCodeChanges(activeFile) || activeFile.saving} aria-busy={activeFile.saving}><Icon name="save" /></button>}<button className="ui-icon-button" type="button" onClick={() => requestAction(activeFile.id, 'reload')} aria-label={t("Reload file")} data-tooltip={t("Reload file")} disabled={activeFile.status === 'loading' || activeFile.saving}><Icon name="refresh" /></button></>}{headingActions}
     </header>
     {files.length > 0 && <div className="code-file-tabs" role="tablist" aria-label={t("Open code files")}>{files.map((file) => <CodeFileTab key={file.id} file={file} active={activeId === file.id} onSelect={onSelect} onClose={(id) => requestAction(id, 'close')} />)}</div>}
     {!files.length && <div className="code-empty-state" role="status"><Icon name="file-code" /><p>{t("Open a file from File or the folder tree.")}</p></div>}
-    {files.map((file) => <CodeDocument key={file.id} file={file} active={activeId === file.id} mode={mode} onEdit={onEdit} onSave={onSave} />)}
+    {files.map((file) => <CodeDocument key={file.id} file={file} active={activeId === file.id} mode={file.citation ? 'view' : mode} readOnly={!!file.citation} onEdit={onEdit} onSave={onSave} />)}
     {pendingFile && <ConfirmDiscardDialog name={pendingFile.name} onConfirm={discard} onClose={() => setPending(null)} />}
   </section>;
 }

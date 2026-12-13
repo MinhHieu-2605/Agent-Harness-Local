@@ -1,5 +1,7 @@
+import type {ChatChangeSelection} from './agentActivity.config';
 import type {CodeRunHandle,StoredCodeRun} from './codeRun.config';
 import type {AgentActivity,ChatPartial} from './chatApi.config';
+import type {OpenProjectSource, ProjectAnalysis} from './projectAnalysis.config';
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Dữ liệu FE của panel; core/hooks/useChatSessions.hook.ts quản lý thao tác ===
 export interface ChatSession {
   revision?: number;
@@ -11,6 +13,7 @@ export interface ChatSession {
   pinned: boolean;
   archived?: boolean;
   draft: string;
+  codeMode?: boolean;
   approvalMode: ApprovalMode;
   modelId: string | null;
   thinking?: boolean;
@@ -32,9 +35,11 @@ export type ApprovalMode = 'ask' | 'assisted' | 'full';
 
 export interface ChatMessage {
   activities?:AgentActivity[];
+  projectAnalysis?: ProjectAnalysis;
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  codeMode?: boolean;
   createdAt?:number;
   attachments?: ChatAttachment[];
   modelId?:string;
@@ -60,6 +65,8 @@ export interface ChatDeletionUndo {
 
 export interface ChatPageContext {
   undo?: ChatDeletionUndo;
+  onOpenProjectSource?: OpenProjectSource;
+  onReviewChanges?: (selection: ChatChangeSelection) => void;
   onRespondApproval?:(activityId:string,allow:boolean)=>Promise<void>;
   loading?: boolean;
   sending?:boolean;
@@ -70,11 +77,13 @@ export interface ChatPageContext {
   onRunCode?:(code:string,language:string)=>Promise<CodeRunHandle>;
   onCopyCode?:(text:string)=>Promise<void>;
   onCopyMessage?:(messageId:string)=>Promise<void>;
+  defaultApprovalMode?: ApprovalMode;
   defaultModelId?:string|null;
   projectName?: string;
   session: ChatSession | null;
   models: readonly ChatModel[];
   onDraftChange: (value: string) => void;
+  onCodeModeChange: (value: boolean) => void;
   onApprovalChange: (mode: ApprovalMode) => void;
   onModelChange: (modelId: string) => void;
   onThinkingChange: (value: boolean) => void;

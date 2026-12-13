@@ -113,7 +113,7 @@ AppImage chạy trực tiếp bằng Electron, không mở trình duyệt. Cửa
 
 ## Thanh điều khiển cửa sổ
 
-Góc phải thanh File/Folder là bộ nút Minimize / Maximize hoặc Restore / Close. Icon cây thư mục và menu phiên nằm trên cùng hàng tiêu đề New chat, nền trong suốt, đứng yên khi lịch sử chat cuộn. Các màn Library/Settings vẫn có nút cây trên thanh trong suốt riêng.
+Góc phải thanh File/Folder là bộ nút Minimize / Maximize hoặc Restore / Close. Icon cây thư mục và menu phiên nằm trên cùng hàng tiêu đề New chat, nền trong suốt, đứng yên khi lịch sử chat cuộn. Màn Thư viện có nút cây trên thanh riêng. Màn Cài đặt không hiển thị cây thư mục dự án hoặc nút mở cây.
 
 WindowControls nhận props; useDesktopWindowControls.effect đồng bộ trạng thái phóng to với OS và dọn subscribe. Bridge chỉ điều khiển main hoặc chat do app mở; kiểm tra sender, URL và target trước khi thực hiện. Cửa sổ chat tách gọi đúng target chat thông qua bridge của cửa sổ chính. Các fixture window-controls trong tests dùng bridge giả để kiểm tra trình duyệt, không đi vào gói app.
 
@@ -135,6 +135,10 @@ Toolbar Code có **View / Edit**, Save và Refresh; không còn nhãn Read only 
 
 Native IPC chỉ nhận capability của file được chọn hoặc root thư mục đã cấp; chặn traversal, link ra ngoài root, kiểm tra fd Linux, chỉ mở O_RDONLY và luôn đóng descriptor. Web fallback giữ File/FileSystemHandle thật theo thư mục đã chọn. Không có network/upload cho việc xem file, không theo dõi thay đổi tự động.
 
+
+## Tách cửa sổ Mã nguồn
+
+Bấm **Tách cửa sổ Mã nguồn** trên thanh công cụ Mã nguồn để đưa trình xem và sửa sang một cửa sổ Apex Local riêng. Cây thư mục ở cửa sổ chính. Bấm tệp từ cây để mở đúng tab ở cửa sổ rời, hoặc chọn tab ở cửa sổ rời để cập nhật tệp được đánh dấu trong cây. Khi cửa sổ rời đang mở, bấm tệp không chuyển màn Trò chuyện sang Mã nguồn. Nếu cửa sổ rời đã đóng, tệp mở trong khung Mã nguồn của app chính. Cửa sổ chính giữ các tab và bản nháp, đồng thời thực hiện lưu tệp. **Ghép Mã nguồn về ứng dụng** hoặc đóng cửa sổ rời sẽ đưa trình soạn thảo về cửa sổ chính. Tính năng áp dụng cho dự án cục bộ.
 
 ## Tooltip dùng chung
 Tooltip của app thay `title` mặc định bằng `data-tooltip`, có thể dùng `aria-label` cho icon button. `TooltipLayer` được gắn riêng cho cửa sổ chính và chat tách riêng; effect xử lý chuột/focus, Escape, click, cuộn, resize và cleanup. `src/config/tooltip.config.ts` quản lý delay 350ms, gap 8px và lề màn hình 12px; màu, bo góc, font và animation dùng token CSS. Popover top layer tránh bị cắt bởi panel/modal; tôn trọng reduced motion, không chiếm layout.
@@ -170,8 +174,12 @@ Chạy `node scripts/check-frame-rate.mjs` để kiểm tra UI thật, nhịp ca
 ## Chuyển động giao diện
 Settings → Appearance → Motion có Full / Reduced / Off, độc lập với giới hạn FPS và lưu theo máy. Full dùng chuyển động ngắn cho panel, menu, hộp thoại và đổi màn; Reduced giữ fade nhẹ; Off tắt hiệu ứng dùng chung. Ưu tiên giảm chuyển động của hệ điều hành được tôn trọng. Kéo thay đổi kích thước vẫn theo con trỏ, không thêm độ trễ.
 
+## Phông chữ và cỡ chữ giao diện
+
+Trong **Cài đặt → Giao diện → Chữ hiển thị**, chọn phông Inter, phông hệ thống, Noto Sans, Liberation Sans hoặc DejaVu Serif. Cỡ chữ giao diện có các mức 12, 14, 16 và 18 px. Lựa chọn áp dụng ngay, đồng bộ sang các cửa sổ của app và được lưu qua lần khởi động sau. Mã nguồn và Terminal giữ phông monospace riêng.
+
 ## Models và kết nối API
-Settings → Models quản lý kết nối và model trong hai bảng riêng. Form kết nối nhận Base URL cùng máy/LAN/VPN/cloud, chuẩn OpenAI-compatible/Ollama/Anthropic và thông tin xác thực tùy chọn; API key có nút mắt, mặc định được che khi mở form. Form model nhận đúng Model ID, tên hiển thị và khả năng Thinking. Xóa kết nối cần xác nhận và xóa cả các model phụ thuộc.
+**Cài đặt → Mô hình** có hai bảng riêng. Nút **Thêm kết nối** và **Thêm mô hình** nằm ở đầu bảng tương ứng. Form kết nối nhận Base URL cùng máy/LAN/VPN/cloud, chuẩn OpenAI-compatible/Ollama/Anthropic và thông tin xác thực tùy chọn; API key có nút mắt, mặc định được che khi mở form. Form model nhận đúng Model ID, tên hiển thị và khả năng Thinking. Xóa kết nối cần xác nhận và xóa cả các model phụ thuộc.
 
 Cấu hình được lưu tại dữ liệu ứng dụng trên máy bằng Rust, không nằm trong mã nguồn. Chat chính/chat riêng đồng bộ danh sách model; model mặc định được gắn khi tạo chat, lựa chọn và Thinking lưu theo phiên. Mô hình không hỗ trợ sẽ khóa Thinking. Lưu cấu hình tham gia rào chắn đóng cửa sổ. Test connection kiểm tra endpoint metadata; Test model gửi một prompt kiểm tra ngắn đến đúng Model ID. Vòng lặp agent dùng các adapter hỗ trợ gọi công cụ.
 
@@ -219,6 +227,8 @@ Cây Folder cập nhật theo thay đổi từ agent qua sự kiện native. Khi
 
 ## Quyền agent
 
+Settings → Permissions cho phép chọn quyền mặc định cho chat mới và so sánh ba chế độ. Tùy chọn lưu trên máy, áp dụng cho chat tạo mới trong lẫn ngoài dự án. Các chat hiện có giữ quyền riêng đã lưu.
+
 Nguồn quyết định là `src-tauri/src/services/permissions/`, cấu hình giới hạn nằm trong `src-tauri/src/config.rs`. Mode và phạm vi dự án được Rust đọc từ phiên/Store, không lấy từ tham số của model.
 
 | Hành động trong phạm vi dự án | Ask for approval | Approve for me | Full access |
@@ -240,7 +250,13 @@ Native `permission_check` chỉ tạo preflight/vé, `permission_respond` chỉ 
 
 Chọn chế độ quyền trong chat và một model hỗ trợ gọi công cụ. OpenAI-compatible, Ollama và Anthropic có adapter riêng; model không có tool calling chỉ trả lời văn bản hoặc báo lỗi API, không chạy code từ Markdown. AI nhận system instruction về quyền hiện tại, vùng dự án, box offline và cách xử lý từ chối; Rust vẫn kiểm soát độc lập.
 
-Các công cụ gồm `list_files`, `read_file`, `search_files`, `create_directory`, `write_file`, `delete_file` và `run_command`. Công cụ tạo thư mục tạo một thư mục trong thư mục cha đã có. Đọc/tìm kiếm được tự thực hiện trong phạm vi được phép. Tạo/sửa có diff đầy đủ; xóa chỉ file thường có diff xóa; lệnh hiển thị command, shell và `/workspace`. Thẻ chat có ✓ Approve once / ✕ Reject, trạng thái, stdout và exit code thật. Từ chối không thay đổi dữ liệu và được trả lại model; cùng thao tác đã từ chối không hỏi lặp lại trong lượt đó. Nếu file/phạm vi đã thay đổi, vé cũ không được dùng.
+Ở chế độ thường, agent có `list_files`, `read_file`, `search_files`, `create_directory`, `write_file`, `copy_file`, `delete_file` và `run_command`. `copy_file` sao chép một tệp trong dự án bằng đường dẫn nguồn và đích. Đích phải chưa tồn tại và thao tác áp dụng quyền ghi của phiên. Công cụ tạo thư mục tạo một thư mục trong thư mục cha đã có. Đọc/tìm kiếm được tự thực hiện trong phạm vi được phép. Tạo/sửa có diff đầy đủ; xóa chỉ file thường có diff xóa; lệnh hiển thị command, shell và `/workspace`. Thẻ chat có ✓ Approve once / ✕ Reject, trạng thái, stdout và exit code thật. Từ chối không thay đổi dữ liệu và được trả lại model; cùng thao tác đã từ chối không hỏi lặp lại trong lượt đó. Nếu file/phạm vi đã thay đổi, vé cũ không được dùng.
+
+Khi chat gắn với dự án, agent dùng `list_files` để liệt kê một cấp, `search_files` để lấy các dòng khớp từ khóa và `read_file` để mở từng tệp được chọn. Mỗi kết quả đọc hoặc tìm kiếm được giới hạn 8 KiB và có dấu báo khi phải rút ngắn. API model nhận kết quả công cụ theo từng lượt. Đính kèm qua dấu **+** vẫn gửi nội dung các tệp văn bản được chọn làm ngữ cảnh tin nhắn.
+
+Với yêu cầu phân tích công nghệ hoặc cách chạy của dự án, agent gọi `read_file` cho tối đa sáu tệp khai báo và cấu hình phù hợp. Trong dự án npm, Rust đối chiếu dependency khai báo trong `package.json` với phiên bản khóa trong `package-lock.json`. Bảng dẫn chứng lưu đường dẫn và dòng gốc để mở đúng chỗ trong Code. Nếu dòng nguồn đã thay đổi, app báo để người dùng kiểm tra nội dung hiện tại. Lockfile đầy đủ chỉ được xử lý trên thiết bị. Kết quả tách cấu hình quan sát được khỏi những phần chưa kiểm chứng như backend đang chạy hay triển khai thực tế. Tên công cụ trên thẻ chat luôn hiển thị bằng tiếng Anh.
+
+Nếu Ollama kết thúc một lượt chỉ có Thinking, chưa gửi văn bản hoặc lệnh gọi công cụ, app thử lại bước đó một lần với Thinking tắt và giữ chế độ này đến hết lượt hiện tại. Lệnh gọi công cụ chưa hoàn chỉnh do hết ngân sách sinh vẫn bị từ chối.
 
 Mỗi command được duyệt chạy trong box mới, offline, không ghi về dự án gốc; box xóa khi xong hoặc Stop. Muốn lưu thay đổi vào dự án phải qua `write_file` và duyệt diff riêng. Executor recheck baseline ngay trước rename/unlink; đây không phải filesystem transaction CAS chống mọi thay đổi đồng thời từ tiến trình ngoài. Tệp mới dùng NOREPLACE để không ghi đè file vừa xuất hiện.
 
@@ -256,6 +272,26 @@ Khung kết quả Run thủ công và agent dùng chung `.ui-result-branch` tron
 Run thủ công đã hoàn tất/Stop lưu transcript UTF-8 được bỏ ANSI/OSC, mã thoát và nguồn dự án vào `session.codeRuns` (8 kết quả gần nhất). Completion callback gắn phiên gốc, ghép snapshot mới nhất, không khôi phục phiên đã xóa; thoát tự nhiên vẫn đọc hết đuôi output trước khi đóng PTY. Lượt gửi chat kế tiếp tự bổ sung 4 kết quả gần nhất như dữ liệu không tin cậy, có cờ cắt ngắn theo giới hạn byte của config Rust; không tạo quyền duyệt và không tự khởi động request AI. Kết quả trước khi có tính năng này không được tái tạo từ màn hình; chạy lại để ghi vào context. Lưu context giữ dữ liệu trong phiên, không giữ box hoặc ghi tệp box về dự án gốc.
 
 
+## Code Mode
+
+Bật **Code Mode** trong ô chat của một phiên có dự án. Model có thể gọi `code_mode` với đoạn Python dùng `list_files`, `search_files` và `read_file` trên bản sao dự án chỉ đọc trong box Bubblewrap. Các bước đọc độc lập có thể chạy song song qua `parallel`. Script lọc hoặc tổng hợp trước khi in kết quả. Apex trả phần đầu ra có giới hạn cho model và hiển thị dấu vết các thao tác đọc trong chat. Box hoạt động ngoại tuyến. Kết nối API model do Apex quản lý bên ngoài box.
+
+Trong cùng phiên, agent gọi trực tiếp các công cụ `create_directory` và `write_file` để thay đổi dự án. Rust xử lý tuần tự. Khi thư mục cha còn thiếu, agent chờ thao tác tạo thư mục thành công rồi mới ghi tệp bên trong. Với **Yêu cầu phê duyệt**, Apex chờ duyệt từng thao tác và hiển thị diff của lượt ghi. Khi tệp được ghi thành công, cây Folder cập nhật nhánh liên quan.
+
+Kiểm thử luồng với Qwen3 8B trên một dự án tạm đã xác nhận các bước tạo `frontend`, duyệt diff khi ghi `frontend/index.html`, kiểm tra nội dung trên đĩa và cập nhật cây Folder trong cửa sổ desktop.
+
+## Thu gọn ngữ cảnh phiên
+
+Khi lịch sử trong phiên vượt ngưỡng dung lượng hoặc số tin nhắn, Apex có thể gọi model của phiên để tóm tắt các lượt cũ. Ngưỡng được cấu hình trong [config.rs](src-tauri/src/config.rs). Bản tóm tắt lưu trên máy và được gửi cùng phần chat gần đây ở các lượt sau. Lịch sử đầy đủ vẫn có thể xem lại trong chat.
+
+## Xem các thay đổi
+
+Thẻ thao tác trong chat vẫn mở được diff từng tệp. Nút **Xem các thay đổi** mở panel bên phải, hiển thị các tệp đã thay đổi trong lượt đã chọn, số dòng thêm/xóa và diff trước/sau cạnh nhau.
+
+## Màu thay đổi mã
+
+Settings → Personalization cho phép chọn màu riêng cho dòng thêm và dòng xóa bằng bộ chọn màu hoặc mã HEX. Bản xem trước dùng cùng khung diff với chat. Màu tùy chỉnh áp dụng cho nền dòng, dấu +/− và bộ đếm. Khôi phục mặc định dùng lại màu của giao diện hiện tại.
+
 ## Hoàn tác xóa tệp
 
 Bấm **Hoàn tác** ở viền dưới bên phải thẻ xóa tệp. Rust giữ tối đa 32 bản sao xóa gần nhất trong bộ nhớ tiến trình, gắn với phiên, dự án và đường dẫn gốc. Khôi phục ghi lại nội dung và quyền truy cập cơ bản khi đường dẫn còn trống. Nếu một tệp mới đã xuất hiện ở đó, app giữ nguyên tệp mới và báo lỗi.
@@ -268,7 +304,7 @@ Khi xóa trước bản cập nhật, bản sao đã bị loại hoặc app đã
 
 Mỗi máy chủ có thể mở nhiều tab **Dòng lệnh 1, Dòng lệnh 2…** bằng nút **+** trên dải tab. Các tab có tiến trình và lịch sử riêng. Tab mới có thể yêu cầu xác thực lại. **Ngắt kết nối** kết thúc các phiên lệnh của máy và giữ hồ sơ. **Xóa kết nối** hỏi xác nhận trước khi xóa hồ sơ và kết thúc các phiên còn chạy. Màu dùng chung: dừng/ngắt màu vàng, xóa màu đỏ, đã kết nối màu xanh. Terminal ẩn thanh cuộn dọc và vẫn cuộn được bằng chuột hoặc bàn di chuột.
 
-Bấm **icon panel phải** trên thanh của màn SSH để mở cây thư mục home. App tải từng nhánh qua SFTP trên một phiên SSH đã xác thực của máy đang chọn. Bấm tệp trong cây để mở tab tệp ở hàng riêng ngay dưới dải Terminal. Chuyển lại tab Terminal để tiếp tục phiên lệnh. Hai nút **Tệp / Thư mục** trên thanh chính vẫn dùng để đính kèm vào bản nháp Trò chuyện.
+Bấm **icon panel phải** trên thanh của màn SSH để mở cây thư mục home. App tải từng nhánh qua SFTP trên một phiên SSH đã xác thực của máy đang chọn. Khi đổi qua lại giữa các máy đang kết nối, app giữ cây đã tải và các nhánh đang mở theo từng phiên. Dùng **Làm mới** để đọc lại cây từ máy chủ. Bấm tệp trong cây để mở tab tệp ở hàng riêng ngay dưới dải Terminal. Chuyển lại tab Terminal để tiếp tục phiên lệnh. Hai nút **Tệp / Thư mục** trên thanh chính vẫn dùng để đính kèm vào bản nháp Trò chuyện.
 
 Tab tệp hỗ trợ **Xem / Sửa**, **Lưu**, **Ctrl+S** và **Tải lại**, dùng chung trình soạn thảo với màn Mã nguồn. Hỗ trợ tệp thông thường dạng văn bản UTF-8 tối đa 1 MiB và 20.000 dòng. Rust kiểm tra nội dung gốc trước khi lưu và kiểm tra lại ngay trước khi thay tệp. Nếu phát hiện xung đột hoặc mất kết nối, app báo lỗi và giữ bản nháp trong tab. Máy chủ cần hỗ trợ `posix-rename@openssh.com` để thay tệp nguyên tử.
 

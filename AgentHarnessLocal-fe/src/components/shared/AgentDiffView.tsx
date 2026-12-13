@@ -4,7 +4,7 @@ import {highlightAgentDiff} from '../../core/utils/agentDiffHighlight.util';
 import {CodeTokenNode} from './CodeTokenNode';
 import type {AgentDiff} from '../../config/agentActivity.config';
 import {useTranslation} from '../../effects/useTranslation.effect';
-interface Props {source:string;parsed:AgentDiff|null;filename?:string;}
+interface Props {source:string;parsed:Pick<AgentDiff,'rows'>|null;filename?:string;}
 export function AgentDiffView({source,parsed,filename=''}:Props){
  const t=useTranslation();
  const rows=useMemo(()=>parsed?.rows.filter(row=>row.kind!=='note')??[],[parsed]);

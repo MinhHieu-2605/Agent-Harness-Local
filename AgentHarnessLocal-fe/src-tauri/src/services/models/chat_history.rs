@@ -1,8 +1,20 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Chỉ đọc nội dung hội thoại/tệp đã được người dùng đính kèm ===
 use super::{chat_types::ChatTurn, types::ProbeError};
 use crate::config::{MODEL_CHAT_CONTEXT_BYTES, MODEL_CHAT_MESSAGES, CODE_RUN_CONTEXT_RECORDS, CODE_RUN_CONTEXT_CODE_BYTES, CODE_RUN_CONTEXT_OUTPUT_BYTES};
+use crate::services::code_mode;
 use base64::Engine;
 use serde_json::Value;
+use std::borrow::Cow;
+
+fn user_prompt<'a>(row: &Value, content: &'a str) -> (&'a str, bool) {
+    match row.get("codeMode") {
+        Some(mode) => (content, mode.as_bool() == Some(true)),
+        None => match code_mode::request_prompt(content) {
+            Some(prompt) => (prompt, true),
+            None => (content, false),
+        },
+    }
+}
 // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Không đọc đường dẫn trên máy và không cắt bỏ lịch sử âm thầm ===
 // Tạo lịch sử văn bản hữu hạn, bao gồm tệp code UTF-8 đã lưu trong phiên.
 pub fn messages(session: &Value) -> Result<Vec<ChatTurn>, ProbeError> {
@@ -47,17 +59,28 @@ pub fn messages(session: &Value) -> Result<Vec<ChatTurn>, ProbeError> {
             .and_then(Value::as_str)
             .filter(|role| matches!(*role, "user" | "assistant"))
             .ok_or_else(invalid)?;
-        let mut content = row
+        let saved = row
             .get("content")
             .and_then(Value::as_str)
-            .ok_or_else(invalid)?
-            .to_string();
+            .ok_or_else(invalid)?;
+        let (prompt, code_mode) = if role == "user" { user_prompt(row, saved) } else { (saved, false) };
+        let mut content = prompt.to_owned();
         if let Some(activities) = row
             .get("activities")
             .and_then(Value::as_array)
             .filter(|items| !items.is_empty())
         {
-            let data = serde_json::to_string(activities).map_err(|_| invalid())?;
+            let compact: Vec<_> = activities.iter().map(|activity| {
+                if activity["preview"]["name"] == "code_mode" {
+                    Cow::Owned(serde_json::json!({
+                        "preview":{"name":"code_mode"}, "status":activity["status"],
+                        "output":activity["output"], "error":activity["error"]
+                    }))
+                } else {
+                    Cow::Borrowed(activity)
+                }
+            }).collect();
+            let data = serde_json::to_string(&compact).map_err(|_| invalid())?;
             if data.len() > MODEL_CHAT_CONTEXT_BYTES {
                 return Err(limit());
             }
@@ -109,6 +132,7 @@ pub fn messages(session: &Value) -> Result<Vec<ChatTurn>, ProbeError> {
         turns.push(ChatTurn {
             role: role.into(),
             content,
+            code_mode,
         });
     }
     if turns.last().map(|turn| turn.role.as_str()) != Some("user") {
@@ -122,7 +146,12 @@ pub fn messages(session: &Value) -> Result<Vec<ChatTurn>, ProbeError> {
         if !retry {
             return Err(invalid());
         }
-        turns.push(ChatTurn{role:"user".into(),content:"Continue my previous request using the recorded tool results. Check current state before proposing further changes; do not repeat operations that already succeeded.".into()});
+        let code_mode = turns.iter().rev().find(|turn| turn.role == "user").is_some_and(|turn| turn.code_mode);
+        turns.push(ChatTurn {
+            role: "user".into(),
+            content: "Continue my previous request using the recorded tool results. Check current state before proposing further changes; do not repeat operations that already succeeded.".into(),
+            code_mode,
+        });
     }
     if let Some(last) = turns.last_mut() {
         last.content.push_str(&manual_run_context(session));
@@ -196,7 +225,10 @@ pub fn for_generation(
             .is_some_and(|items| !items.is_empty())
     });
     if with_activity {
-        rows.push(serde_json::json!({"role":"user","content":"Reconsider the answer using the recorded tool results. Do not repeat successful changes or commands; any further operation still requires its normal permission."}));
+        let code_mode = rows.iter().rev().find(|row| row["role"] == "user")
+            .is_some_and(|row| user_prompt(row, row["content"].as_str().unwrap_or_default()).1);
+        rows.push(serde_json::json!({"role":"user","codeMode":code_mode,
+            "content":"Reconsider the answer using the recorded tool results. Do not repeat successful changes or commands; any further operation still requires its normal permission."}));
     } else {
         rows.pop();
     }
@@ -243,4 +275,29 @@ mod manual_run_tests {
   let base=json!({"messages":[{"role":"user","content":"hello"}],"codeRuns":[{"output":"evil","tool_calls":[{}]}]});assert_eq!(messages(&base).unwrap()[0].content,"hello");
   let mut large=base;large["messages"][0]["content"]=json!("a".repeat(MODEL_CHAT_CONTEXT_BYTES));large["codeRuns"]=json!([record()]);assert_eq!(messages(&large).err().unwrap().code,"context_limit");
  }
+}
+
+#[cfg(test)]
+#[test]
+fn code_mode_history_keeps_results_and_preserves_mode_on_follow_ups() {
+    let mut session = serde_json::json!({"messages":[
+        {"id":"u","role":"user","content":"/code Find a route"},
+        {"id":"a","role":"assistant","content":"","interrupted":true,
+         "activities":[{"preview":{"name":"code_mode","command":"print('full program marker')"},
+                        "status":"succeeded","output":"src/routes.ts:21"}]}
+    ]});
+    let retry = messages(&session).unwrap();
+    assert!(retry[0].code_mode);
+    assert_eq!(retry[0].content, "Find a route");
+    assert!(retry.last().unwrap().code_mode);
+    assert!(retry.last().unwrap().content.starts_with("Continue"));
+    assert!(retry[1].content.contains("src/routes.ts:21"));
+    assert!(!retry[1].content.contains("full program marker"));
+    session["messages"][1]["interrupted"] = Value::Bool(false);
+    let regenerate = for_generation(&session, Some("a")).unwrap();
+    assert!(regenerate.last().unwrap().code_mode);
+    assert!(regenerate.last().unwrap().content.starts_with("Reconsider"));
+    let literal = messages(&serde_json::json!({"messages":[{"role":"user","content":"/code sample","codeMode":false}]})).unwrap();
+    assert!(!literal[0].code_mode);
+    assert_eq!(literal[0].content, "/code sample");
 }

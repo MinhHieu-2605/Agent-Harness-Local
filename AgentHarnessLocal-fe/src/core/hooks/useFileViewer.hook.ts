@@ -2,8 +2,10 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import type { CodeEditorMode, CodeFileSource } from '../../config/folder.config';
 import { storageBootstrap, persistStorageMutation } from '../services/sessionPersistence.service';
-import { readFilePreview, saveFilePreview } from '../../api/filePreview.api';
-import { fileViewerReducer, getCodeDraft, getCodeLanguage, hasCodeChanges, INITIAL_FILE_VIEWER } from '../utils/fileViewer.util';
+import { readFilePreview, readProjectSource, saveFilePreview } from '../../api/filePreview.api';
+import type { ProjectSourceLine } from '../../config/projectAnalysis.config';
+import { fileViewerReducer, getCodeDraft, hasCodeChanges, INITIAL_FILE_VIEWER } from '../utils/fileViewer.util';
+import { createProjectSourceFile, loadingCodeFile } from '../utils/projectSource.util';
 
 export function useFileViewer(projectId: string | null = null) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: ID không dựa vào basename, mỗi yêu cầu có phiên bản ===
@@ -39,22 +41,28 @@ export function useFileViewer(projectId: string | null = null) {
 
   // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Các callback chỉ điều phối file đang được người dùng mở ===
   // Mở tab đã có hoặc bắt đầu đọc nguồn mới; không trộn file trùng tên giữa dự án.
-  function openFile(source: CodeFileSource) {
-    if (sources.current.has(source.id)) { dispatch({ type: 'select', id: source.id }); return; }
+  function openFile(source: CodeFileSource, reveal = true) {
+    if (sources.current.has(source.id)) { dispatch({ type: 'select', id: source.id, reveal }); return; }
     sources.current.set(source.id, source);
-    void loadFile(source);
+    void loadFile(source, reveal);
+  }
+  function openProjectSource(projectId: string, citation: ProjectSourceLine, reveal = true) {
+    const source = createProjectSourceFile(projectId, citation);
+    if (!source) return;
+    sources.current.set(source.id, source);
+    void loadFile(source, reveal);
   }
   // Giữ File thật từ bộ chọn web cho đến khi tab đóng.
   function openBrowserFiles(files: File[]) {
     for (const file of files) openFile({ id: `browser-file-${++counter.current}`, name: file.name, path: file.name, browserFile: file });
   }
   // Ticket chặn kết quả cũ sau khi reload, đóng hoặc mở lại tab cùng ID.
-  async function loadFile(source: CodeFileSource) {
+  async function loadFile(source: CodeFileSource, reveal: boolean) {
     if (saving.current.has(source.id)) return;
     const requestId = ++counter.current;
-    dispatch({ type: 'open', file: { id: source.id, name: source.name, path: source.path, language: getCodeLanguage(source.name), requestId, status: 'loading', scopeId: source.projectId ?? source.workspaceId ?? 'loose-files', canSave: Boolean(source.fileId || source.workspaceId), content: '', size: 0, encoding: '', error: null } });
+    dispatch({ type: 'open', file: loadingCodeFile(source, requestId), reveal });
     try {
-      const result = await readFilePreview(source);
+      const result = await (source.citation ? readProjectSource(source) : readFilePreview(source));
       if (mounted.current) dispatch({ type: 'loaded', id: source.id, requestId, result });
     } catch (error) {
       if (mounted.current) dispatch({ type: 'failed', id: source.id, requestId, error: error instanceof Error ? error.message : 'Unable to read this file.' });
@@ -63,7 +71,7 @@ export function useFileViewer(projectId: string | null = null) {
   // Đóng tab chỉ bỏ tham chiếu trong bộ nhớ, không xóa file thật.
   function closeFile(id: string) { if (saving.current.has(id)) return; sources.current.delete(id); dispatch({ type: 'close', id }); }
   // Reload giữ định danh và không cấp thêm đường dẫn mới cho bridge.
-  function reloadFile(id: string) { const source = sources.current.get(id); if (source) void loadFile(source); }
+  function reloadFile(id: string) { const source = sources.current.get(id); if (source) void loadFile(source, false); }
   // Lưu snapshot theo file; giữ phần người dùng vừa sửa tiếp trong lúc chờ Save.
   async function saveFile(id: string) {
     const file = state.files.find((item) => item.id === id);
@@ -86,8 +94,8 @@ export function useFileViewer(projectId: string | null = null) {
   function showChat() { dispatch({ type: 'view', view: 'chat' }); }
   function showBrowser() { dispatch({type:'view',view:'browser'}); }
   function showCode() { dispatch({ type: 'view', view: 'code' }); }
-  function selectFile(id: string) { dispatch({ type: 'select', id }); }
+  function selectFile(id: string, reveal = true) { dispatch({ type: 'select', id, reveal }); }
   // Trả vị trí cây theo ID tab để layout đồng bộ highlight mà không đọc lại file.
-  function getFileLocation(id: string) { const source = sources.current.get(id); return source ? { projectId: source.projectId, path: source.path } : null; }
-  return { mode, storageError, hasUnsavedChanges, editFile, setFolderMode, saveFile, getFileLocation, ...state, openFile, openBrowserFiles, closeFile, reloadFile, showChat, showCode, showBrowser, selectFile };
+  function getFileLocation(id: string) { const source = sources.current.get(id); return source && !source.citation ? { projectId: source.projectId, path: source.path } : null; }
+  return { mode, storageError, hasUnsavedChanges, editFile, setFolderMode, saveFile, getFileLocation, ...state, openFile, openProjectSource, openBrowserFiles, closeFile, reloadFile, showChat, showCode, showBrowser, selectFile };
 }

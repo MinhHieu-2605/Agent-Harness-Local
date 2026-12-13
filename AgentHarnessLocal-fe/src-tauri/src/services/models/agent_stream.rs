@@ -142,13 +142,17 @@ impl AgentStream {
                 arguments,
             });
         }
-        validate_reply(ModelToolReply {
-            content: self.content,
-            thinking: (!self.thinking.is_empty()).then_some(self.thinking),
-            calls,
-            provider_blocks: (self.protocol == Protocol::Anthropic)
-                .then(|| Value::Array(self.blocks.into_values().collect())),
-        })
+        validate_reply(
+            self.protocol,
+            ModelToolReply {
+                retried_without_thinking: false,
+                content: self.content,
+                thinking: (!self.thinking.is_empty()).then_some(self.thinking),
+                calls,
+                provider_blocks: (self.protocol == Protocol::Anthropic)
+                    .then(|| Value::Array(self.blocks.into_values().collect())),
+            },
+        )
     }
     fn slot(&mut self, index: usize) -> Result<&mut PendingCall, ProbeError> {
         if !self.calls.contains_key(&index) && self.calls.len() >= AGENT_MAX_CALLS_PER_REPLY {
@@ -202,17 +206,7 @@ impl AgentStream {
                         })
                 {
                     let message = &choice["delta"];
-                    delta.content = message
-                        .get("content")
-                        .or_else(|| message.get("refusal"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .into();
-                    delta.thinking = message
-                        .get("reasoning_content")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .into();
+                    delta = super::chat_adapters::openai_stream_text(message);
                     if let Some(calls) = message.get("tool_calls").filter(|v| !v.is_null()) {
                         for fragment in calls.as_array().ok_or_else(invalid)? {
                             let index = fragment["index"]
@@ -300,7 +294,13 @@ impl AgentStream {
                     }
                 }
                 if value["done"] == true {
-                    if value["done_reason"] == "length" {
+                    if value["done_reason"] == "length"
+                        && (!self.calls.is_empty()
+                            || !self.content.trim().is_empty()
+                            || !delta.content.trim().is_empty()
+                            || (self.thinking.trim().is_empty()
+                                && delta.thinking.trim().is_empty()))
+                    {
                         return Err(invalid());
                     }
                     self.done = true;

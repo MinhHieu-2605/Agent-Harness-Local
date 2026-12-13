@@ -90,3 +90,16 @@ test('PNG luôn là ảnh; SVG View là ảnh, Edit là source; không chèn SVG
  const vector=render('image/svg+xml','view');assert.match(vector,/<img/);assert.doesNotMatch(vector,/<script>/);assert.match(vector,/data:image\/svg\+xml/);
  assert.match(render('image/svg+xml','edit'),/<textarea/);
 });
+
+test('selecting or loading a detached code tab preserves the main chat view', () => {
+  const first = { id: 'first', requestId: 1, status: 'loading' };
+  const second = { id: 'second', requestId: 2, status: 'loading' };
+  let state = reducer(initial, { type: 'open', file: first, reveal: false });
+  state = reducer(state, { type: 'open', file: second, reveal: false });
+  assert.equal(state.view, 'chat');
+  assert.equal(state.activeId, second.id);
+  state = reducer(state, { type: 'select', id: first.id, reveal: false });
+  assert.equal(state.view, 'chat');
+  assert.equal(state.activeId, first.id);
+  assert.equal(reducer(state, { type: 'select', id: second.id }).view, 'code');
+});

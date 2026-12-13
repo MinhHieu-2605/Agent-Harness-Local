@@ -46,7 +46,11 @@ fn maps_native_history_and_strict_tools() {
         r#"{"path":"a"}"#
     );
     assert_eq!(oa["messages"][2]["tool_call_id"], "call_1");
-    assert_eq!(oa["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(oa["tools"].as_array().unwrap().len(), 8);
+    let copy = oa["tools"].as_array().unwrap().iter()
+        .find(|tool| tool["function"]["name"] == "copy_file").unwrap();
+    assert_eq!(copy["function"]["parameters"]["required"], json!(["source", "destination"]));
+    assert_eq!(copy["function"]["parameters"]["additionalProperties"], false);
     assert_eq!(
         oa["tools"][0]["function"]["parameters"]["additionalProperties"],
         false
@@ -467,4 +471,65 @@ fn rejects_provider_history_that_does_not_match_the_validated_call_list() {
         ..Default::default()
     };
     assert!(body(Protocol::Anthropic, &endpoint(), &[turn], true).is_err());
+}
+
+#[test]
+fn ollama_defaults_only_an_empty_list_files_call_to_project_root() {
+    let make = |name: &str, args: Value| {
+        json!({
+            "done":true,
+            "message":{"role":"assistant","tool_calls":[{"function":{"name":name,"arguments":args}}]}
+        })
+    };
+    assert_eq!(
+        reply(Protocol::Ollama, &make("list_files", json!({})))
+            .unwrap()
+            .calls[0]
+            .arguments,
+        json!({"path":"."})
+    );
+    assert!(reply(Protocol::Ollama, &make("list_files", json!({"path":null}))).is_err());
+    assert!(reply(Protocol::Ollama, &make("delete_file", json!({}))).is_err());
+}
+
+#[test]
+fn ollama_does_not_release_truncated_calls_when_trying_to_recover_thinking() {
+    let thought = json!({"done":true,"done_reason":"length","message":{"role":"assistant","thinking":"list first"}});
+    assert_eq!(
+        reply(Protocol::Ollama, &thought).unwrap_err().code,
+        "thinking_only"
+    );
+    let mut parser = AgentStream::new(Protocol::Ollama);
+    let truncated = json!({"done":true,"done_reason":"length","message":{"role":"assistant","thinking":"list first","tool_calls":[{"function":{"name":"list_files","arguments":{}}}]}});
+    assert_eq!(
+        parser
+            .feed(format!("{truncated}\n").as_bytes(), &mut |_| {})
+            .unwrap_err()
+            .code,
+        "invalid_response"
+    );
+}
+
+#[test]
+fn gemini_flash_lite_requests_and_displays_thought_summaries() {
+    let mut endpoint = endpoint();
+    endpoint.connection.base_url =
+        "https://generativelanguage.googleapis.com/v1beta/openai/".into();
+    endpoint.model_id = "gemini-3.1-flash-lite".into();
+    let on = body(Protocol::OpenAi, &endpoint, &[], true).unwrap();
+    let off = body(Protocol::OpenAi, &endpoint, &[], false).unwrap();
+    assert_eq!(on["extra_body"]["google"]["thinking_config"]["include_thoughts"], true);
+    assert_eq!(on["extra_body"]["google"]["thinking_config"]["thinking_level"], "medium");
+    assert!(on.get("reasoning_effort").is_none());
+    assert_eq!(off["reasoning_effort"], "minimal");
+    assert!(off.get("extra_body").is_none());
+
+    let mut stream = AgentStream::new(Protocol::OpenAi);
+    let summary = r#"data: {"choices":[{"delta":{"content":"Summary","extra_content":{"google":{"thought":true}}}}]}"#;
+    let final_text = r#"data: {"choices":[{"delta":{"content":"Answer"},"finish_reason":"stop"}]}"#;
+    let signature = r#"data: {"choices":[{"delta":{"extra_content":{"google":{"thought_signature":"opaque"}}}}]}"#;
+    stream.feed(format!("{summary}\n\n{signature}\n\n{final_text}\n\ndata: [DONE]\n\n").as_bytes(), &mut |_| {}).unwrap();
+    let result = stream.finish(&mut |_| {}).unwrap();
+    assert_eq!(result.thinking.as_deref(), Some("Summary"));
+    assert_eq!(result.content, "Answer");
 }

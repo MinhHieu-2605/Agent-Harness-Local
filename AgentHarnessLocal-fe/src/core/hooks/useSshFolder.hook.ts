@@ -1,28 +1,30 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Điều phối cây từ phiên SSH được chọn ===
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RemoteFolderEntry } from '../../config/folder.config';
+import { SSH_FOLDER_CACHE_MAX_ENTRIES } from '../../config/folder.config';
 import { buildFileTree } from '../utils/buildFileTree.util';
 
-// === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Cache một cây theo phiên thực thi ===
+// === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Cây và lựa chọn riêng theo phiên SSH ===
 interface FolderSnapshot {
-  scope: string | null;
   listings: ReadonlyMap<string, RemoteFolderEntry[]>;
+  expanded: ReadonlySet<string>;
   loading: string[];
+  selected: string | null;
   error: string | null;
 }
 
-const EMPTY: FolderSnapshot = { scope: null, listings: new Map(), loading: [], error: null };
+const EMPTY: FolderSnapshot = {
+  listings: new Map(), expanded: new Set(), loading: [], selected: null, error: null,
+};
 
-export function useSshFolder(id: string | null, open: boolean, homeLabel: string) {
-  // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Mỗi lượt mở bỏ qua phản hồi của máy cũ ===
-  const [snapshot, setSnapshot] = useState(EMPTY);
-  const [selected, setSelected] = useState<{ id: string; path: string } | null>(null);
-  const generation = useRef(0);
-  const requests = useRef(new Map<string, number>());
+export function useSshFolder(id: string | null, open: boolean, homeLabel: string, liveIds: string[]) {
+  // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Mỗi phiên nhận phản hồi vào cây của chính nó ===
+  const [snapshots, setSnapshots] = useState<ReadonlyMap<string, FolderSnapshot>>(() => new Map());
+  const requests = useRef(new Map<string, Map<string, symbol>>());
   const bridge = typeof window === 'undefined' ? undefined : window.desktop?.listSshFolder;
 
   // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Dùng chung cây và thứ tự sắp xếp với Folder ===
-  const current = snapshot.scope === id ? snapshot : EMPTY;
+  const current = (id && snapshots.get(id)) || EMPTY;
   const root = useMemo(() => {
     if (!current.listings.has('')) return null;
     const entries = Array.from(current.listings, ([parent, children]) => children.map(child => {
@@ -33,61 +35,102 @@ export function useSshFolder(id: string | null, open: boolean, homeLabel: string
     return buildFileTree({ name: homeLabel, entries });
   }, [current.listings, homeLabel]);
 
-  // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Đọc một nhánh qua IPC và hợp nhất kết quả ===
-  // Chỉ nhận phản hồi còn thuộc lượt mở hiện hành.
-  const load = useCallback(async (path: string, reset = false) => {
-    if (!id || !bridge || requests.current.has(path)) return;
-    const token = generation.current;
-    requests.current.set(path, token);
-    setSnapshot(previous => ({
-      scope: id,
-      listings: !reset && previous.scope === id ? previous.listings : EMPTY.listings,
-      loading: [...(!reset && previous.scope === id ? previous.loading : []), path],
-      error: null,
-    }));
+  // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Cập nhật đúng cache, kể cả khi đã chuyển sang máy khác ===
+  // Sao chép snapshot của đúng phiên để React hiển thị ngay khi quay lại.
+  const update = useCallback((session: string, apply: (snapshot: FolderSnapshot) => FolderSnapshot) => {
+    setSnapshots(previous => {
+      const old = previous.get(session) ?? EMPTY;
+      const next = apply(old);
+      return old === next ? previous : new Map(previous).set(session, next);
+    });
+  }, []);
+
+  // Một yêu cầu trên mỗi đường dẫn. Làm mới hoặc đóng phiên vô hiệu hóa các token cũ.
+  const load = useCallback(async (session: string, path: string) => {
+    if (!bridge) return;
+    let inflight = requests.current.get(session);
+    if (!inflight) requests.current.set(session, inflight = new Map());
+    if (inflight.has(path)) return;
+    const token = Symbol();
+    inflight.set(path, token);
+    update(session, old => ({ ...old, loading: [...old.loading.filter(item => item !== path), path], error: null }));
     try {
-      const entries = await bridge(id, path);
-      if (generation.current !== token) return;
-      setSnapshot(previous => ({
-        ...previous, listings: new Map(previous.listings).set(path, entries),
-      }));
+      const entries = await bridge(session, path);
+      if (requests.current.get(session)?.get(path) !== token) return;
+      update(session, old => {
+        const listings = new Map(old.listings).set(path, entries);
+        const count = Array.from(listings.values()).reduce((total, branch) => total + branch.length, 0);
+        return count > SSH_FOLDER_CACHE_MAX_ENTRIES
+          ? { ...old, error: 'Remote folder cache is full. Refresh to load a new tree.' }
+          : { ...old, listings };
+      });
     } catch (error) {
-      if (generation.current === token) {
-        setSnapshot(previous => ({ ...previous, error: String(error) }));
+      if (requests.current.get(session)?.get(path) === token) {
+        update(session, old => ({ ...old, error: String(error) }));
       }
     } finally {
-      if (requests.current.get(path) === token) requests.current.delete(path);
-      if (generation.current === token) {
-        setSnapshot(previous => ({ ...previous, loading: previous.loading.filter(item => item !== path) }));
+      if (requests.current.get(session)?.get(path) === token) {
+        inflight.delete(path);
+        update(session, old => ({ ...old, loading: old.loading.filter(item => item !== path) }));
       }
     }
-  }, [id, bridge]);
+  }, [bridge, update]);
 
-  // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Đọc thư mục home khi mở panel hoặc đổi máy ===
+  // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Chỉ đọc home lần đầu; giải phóng cache của kết nối đã kết thúc ===
   useEffect(() => {
-    if (open && id) void load('', true);
-    return () => {
-      generation.current++;
-      requests.current.clear();
-    };
-  }, [open, id, load]);
+    if (open && id && !current.listings.has('') && !current.error) void load(id, '');
+  }, [open, id, current.listings, current.error, load]);
 
-  // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Mở nhánh, làm mới hoặc đánh dấu file ===
-  function expand(path: string) { void load(path.slice(homeLabel.length + 1)); }
-  function refresh() {
-    generation.current++;
-    requests.current.clear();
-    setSnapshot(EMPTY);
-    void load('', true);
+  useEffect(() => {
+    for (const session of requests.current.keys()) {
+      if (!liveIds.includes(session)) requests.current.delete(session);
+    }
+    setSnapshots(previous => {
+      if ([...previous.keys()].every(session => liveIds.includes(session))) return previous;
+      return new Map([...previous].filter(([session]) => liveIds.includes(session)));
+    });
+  }, [liveIds]);
+
+  useEffect(() => () => requests.current.clear(), []);
+
+  // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Lưu nhánh mở, làm mới hoặc đánh dấu file ===
+  function expand(path: string) {
+    if (!id) return;
+    const relative = path.slice(homeLabel.length + 1);
+    if (!current.listings.has(relative)) void load(id, relative);
   }
-  function select(path: string) { if (id) setSelected({ id, path }); }
+
+  function toggleBranch(path: string, expanded: boolean) {
+    if (!id) return;
+    const relative = path.slice(homeLabel.length + 1);
+    if (!relative) return;
+    update(id, old => {
+      if (old.expanded.has(relative) === expanded) return old;
+      const next = new Set(old.expanded);
+      if (expanded) next.add(relative);
+      else next.delete(relative);
+      return { ...old, expanded: next };
+    });
+  }
+
+  function refresh() {
+    if (!id) return;
+    requests.current.delete(id);
+    update(id, () => EMPTY);
+    void load(id, '');
+  }
+
+  function select(path: string) {
+    if (id) update(id, old => ({ ...old, selected: path.slice(homeLabel.length + 1) }));
+  }
 
   return {
     root: id ? root : null,
     loading: current.loading.includes(''),
     loadingPaths: current.loading.filter(Boolean).map(path => `${homeLabel}/${path}`),
+    expandedPaths: new Set([...current.expanded].map(path => `${homeLabel}/${path}`)),
     error: id ? current.error : 'Connect to the SSH server to browse its folders.',
-    selectedPath: selected && selected.id === id ? selected.path : null,
-    expand, refresh, select,
+    selectedPath: current.selected ? `${homeLabel}/${current.selected}` : null,
+    expand, toggleBranch, refresh, select,
   };
 }

@@ -3,8 +3,20 @@ export type ThemeMode = 'light' | 'dark' | 'system' | 'scheduled';
 export type UiMotion = 'full'|'reduced'|'off';
 export type FrameRate = 30 | 60 | 120;
 export type UiLanguage = 'en' | 'vi';
-export interface AppearancePreferences { theme: ThemeMode; language: UiLanguage; dayStart: string; nightStart: string; frameRate: FrameRate; motion:UiMotion; }
-export const DEFAULT_APPEARANCE: AppearancePreferences = { theme: 'dark', language: 'en', dayStart: '07:00', nightStart: '19:00', frameRate:60, motion:'full' };
+export const UI_FONT_OPTIONS = [
+  { value: 'inter', label: 'Inter' },
+  { value: 'system', label: 'System font' },
+  { value: 'noto-sans', label: 'Noto Sans' },
+  { value: 'liberation-sans', label: 'Liberation Sans' },
+  { value: 'dejavu-serif', label: 'DejaVu Serif' },
+] as const;
+export const UI_FONT_SIZE_OPTIONS = [12, 14, 16, 18] as const;
+export type UiFont = typeof UI_FONT_OPTIONS[number]['value'];
+export type UiFontSize = typeof UI_FONT_SIZE_OPTIONS[number];
+export interface DiffColors {diffAddColor: string | null; diffRemoveColor: string | null;}
+export const DEFAULT_DIFF_COLORS: DiffColors = {diffAddColor:null, diffRemoveColor:null};
+export interface AppearancePreferences extends DiffColors { theme: ThemeMode; language: UiLanguage; dayStart: string; nightStart: string; frameRate: FrameRate; motion:UiMotion; uiFont: UiFont; uiFontSize: UiFontSize; }
+export const DEFAULT_APPEARANCE: AppearancePreferences = { ...DEFAULT_DIFF_COLORS, theme: 'dark', language: 'en', dayStart: '07:00', nightStart: '19:00', frameRate:60, motion:'full', uiFont: 'inter', uiFontSize: 14 };
 export const THEME_OPTIONS = [{value:'light',label:'Light'},{value:'dark',label:'Dark'},{value:'system',label:'System'},{value:'scheduled',label:'Scheduled'}] as const;
 export const LANGUAGE_OPTIONS = [{value:'en',label:'English'},{value:'vi',label:'Tiếng Việt'}] as const;
 export const APPEARANCE_STORAGE_KEY = 'apex-local:appearance';

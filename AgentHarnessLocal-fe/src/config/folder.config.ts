@@ -5,8 +5,10 @@ import type { FrameRate } from './appearance.config';
 import type { TerminalBridge } from './terminal.config';
 import type { BrowserRequest, BrowserSnapshot } from './browser.config';
 import type { StoredSession, StorageBootstrap, StorageState } from './storage.config';
+import type { ProjectSourceLine } from './projectAnalysis.config';
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Dữ liệu thư mục độc lập với API chọn file của trình duyệt ===
 export const SSH_OPEN_FILE_LIMIT = 24;
+export const SSH_FOLDER_CACHE_MAX_ENTRIES = 25_000;
 export const FOLDER_SYNC_INTERVAL_MS = 500;
 export interface RemoteFilePreview {content: string; size: number; version: string;}
 export interface RemoteFolderEntry {name: string; directory: boolean;}
@@ -45,10 +47,11 @@ export interface FileTreeDirectory {
 
 export type FileTreeNode = FileTreeFile | FileTreeDirectory;
 
-export type DesktopWindowTarget = 'main' | 'chat';
+export type DesktopWindowTarget = 'main' | 'chat' | 'code-window';
 export interface DesktopWindowState { target: DesktopWindowTarget; isMaximized: boolean; }
 
 export interface CodeFileSource {
+  citation?: ProjectSourceLine;
   projectId?: string;
   id: string;
   name: string;
@@ -61,11 +64,11 @@ export interface CodeFileSource {
 }
 export interface CodeFileContent { image?: { mime: string; dataUrl: string }; content: string; size: number; encoding: string; version?: string; bom?: boolean; }
 export type CodeFileResult = ({ ok: true } & CodeFileContent) | { ok: false; error: string };
-export interface OpenCodeFile extends CodeFileContent { id: string; name: string; path: string; language: string; requestId: number; status: 'loading' | 'ready' | 'error'; error: string | null; draft?: string; scopeId?: string; saving?: boolean; saveId?: number; saveError?: string | null; canSave?: boolean; }
+export interface OpenCodeFile extends CodeFileContent { citation?: ProjectSourceLine; id: string; name: string; path: string; language: string; requestId: number; status: 'loading' | 'ready' | 'error'; error: string | null; draft?: string; scopeId?: string; saving?: boolean; saveId?: number; saveError?: string | null; canSave?: boolean; }
 export type CodeEditorMode = 'view' | 'edit';
 export interface FileViewerState { folderModes: Record<string, CodeEditorMode>; view: 'chat' | 'code' | 'browser'; files: OpenCodeFile[]; activeId: string | null; }
 export type FileViewerAction =
-  | { type: 'open'; file: OpenCodeFile }
+  | { type: 'open'; file: OpenCodeFile; reveal?: boolean }
   | { type: 'loaded'; id: string; requestId: number; result: CodeFileContent }
   | { type: 'failed'; id: string; requestId: number; error: string }
   | { type: 'edit'; id: string; draft: string }
@@ -74,7 +77,7 @@ export type FileViewerAction =
   | { type: 'saving'; id: string; saveId: number }
   | { type: 'saved'; id: string; saveId: number; snapshot: string; result: CodeFileContent }
   | { type: 'save-failed'; id: string; saveId: number; error: string }
-  | { type: 'select'; id: string }
+  | { type: 'select'; id: string; reveal?: boolean }
   | { type: 'close'; id: string }
   | { type: 'view'; view: 'chat' | 'code' | 'browser' };
 export type CodeToken = { type: 'text'; value: string } | { type: 'element'; className: string; children: CodeToken[] };

@@ -159,10 +159,37 @@ impl CodeSandbox {
         extension: &str,
         script: &Path,
     ) -> Result<CommandBuilder, String> {
+        self.box_command(bwrap, runtime, shell, extension, script, None)
+    }
+    pub(super) fn orchestration_command(
+        &self, bwrap: &Path, runtime: &Path, source: &str,
+    ) -> Result<(std::process::Command, fs::File), String> {
+        let worker = self.control.join("worker.py");
+        let program = self.control.join("program.py");
+        let trace = self.control.join("trace.jsonl");
+        fs::write(&worker, include_str!("code_mode_worker.py")).map_err(|error| error.to_string())?;
+        fs::write(&program, source).map_err(|error| error.to_string())?;
+        let trace_file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600)
+            .open(&trace).map_err(|error| error.to_string())?;
+        let builder = self.box_command(bwrap, runtime, "bash", "py", Path::new("/run/apex-runtime/worker.py"), Some([&worker, &program, &trace]))?;
+        let argv = builder.get_argv();
+        let mut command = std::process::Command::new(&argv[0]);
+        command.args(&argv[1..]).env_clear();
+        Ok((command, trace_file))
+    }
+    fn box_command(
+        &self, bwrap: &Path, runtime: &Path, shell: &str, extension: &str,
+        script: &Path, orchestration: Option<[&Path; 3]>,
+    ) -> Result<CommandBuilder, String> {
         let runtime = runtime.canonicalize().map_err(|e| e.to_string())?;
-        let mut command = CommandBuilder::new("/bin/sh");
-        command.args(["-c", TERMINAL_SHELL_GATE, "apex-box"]);
-        command.arg(bwrap);
+        let mut command = if orchestration.is_some() {
+            CommandBuilder::new(bwrap)
+        } else {
+            let mut command = CommandBuilder::new("/bin/sh");
+            command.args(["-c", TERMINAL_SHELL_GATE, "apex-box"]);
+            command.arg(bwrap);
+            command
+        };
         command.args([
             "--unshare-all",
             "--die-with-parent",
@@ -193,6 +220,11 @@ impl CodeSandbox {
             "/proc",
             "--dev",
             "/dev",
+        ]);
+        if orchestration.is_some() {
+            command.args(["--size", &crate::config::CODE_MODE_TEMP_BYTES.to_string()]);
+        }
+        command.args([
             "--tmpfs",
             "/tmp",
             "--dir",
@@ -204,9 +236,19 @@ impl CodeSandbox {
             "--hostname",
             "apex-code-box",
         ]);
-        command.arg("--bind");
+        command.arg(if orchestration.is_some() { "--ro-bind" } else { "--bind" });
         command.arg(&self.workspace);
         command.arg("/workspace");
+        if let Some([worker, program, trace]) = orchestration {
+            for (source, destination) in [(worker, "/run/apex-runtime/worker.py"), (program, "/run/apex-runtime/program.py")] {
+                command.arg("--ro-bind");
+                command.arg(source);
+                command.arg(destination);
+            }
+            command.arg("--bind");
+            command.arg(trace);
+            command.arg("/run/apex-runtime/trace.jsonl");
+        }
         for name in ["passwd", "group"] {
             command.arg("--ro-bind");
             command.arg(self.control.join(name));
@@ -274,6 +316,7 @@ impl CodeSandbox {
         match extension {
             "py" => {
                 command.arg("-u");
+                if orchestration.is_some() { command.arg("-I"); }
             }
             "ps1" => {
                 command.args(["-NoLogo", "-NoProfile", "-File"]);
@@ -281,6 +324,7 @@ impl CodeSandbox {
             _ => {}
         }
         command.arg(script);
+        if orchestration.is_some() { command.arg("/run/apex-runtime/program.py"); }
         Ok(command)
     }
 }

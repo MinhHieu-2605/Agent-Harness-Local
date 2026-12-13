@@ -17,8 +17,11 @@ pub(super) fn evaluate(scope: &Scope, action: &Action) -> (Decision, &'static st
     };
     let decision = match action {
         Action::Read { .. } | Action::List { .. } | Action::Search { .. } => Decision::Allow,
+        Action::CodeMode { code_sha256 } => {
+            if digest(code_sha256) { Decision::Allow } else { Decision::Deny }
+        }
         Action::Write { content_sha256, .. } if !digest(content_sha256) => Decision::Deny,
-        Action::Write { .. } | Action::CreateDirectory { .. } => {
+        Action::Write { .. } | Action::Copy { .. } | Action::CreateDirectory { .. } => {
             if scope.mode == ApprovalMode::Ask {
                 Decision::ApprovalRequired
             } else {

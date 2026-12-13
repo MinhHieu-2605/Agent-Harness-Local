@@ -26,4 +26,24 @@ export function useAppearanceEffect(preferences: AppearancePreferences) {
     const timer=preferences.theme==='scheduled' || (preferences.theme==='system' && bridge?.getSystemTheme) ? window.setInterval(refresh,THEME_CLOCK_INTERVAL_MS) : undefined;
     return ()=>{disposed=true;stop?.();system.removeEventListener('change',refresh);window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);window.clearInterval(timer);};
   },[preferences]);
+
+  const { uiFont, uiFontSize, diffAddColor, diffRemoveColor } = preferences;
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.uiFont = uiFont;
+    root.style.setProperty('--ui-font-size', `${uiFontSize}px`);
+    return () => {
+      delete root.dataset.uiFont;
+      root.style.removeProperty('--ui-font-size');
+    };
+  }, [uiFont, uiFontSize]);
+  useEffect(() => {
+    const style = document.documentElement.style;
+    if (diffAddColor) style.setProperty('--custom-diff-add', diffAddColor);
+    if (diffRemoveColor) style.setProperty('--custom-diff-remove', diffRemoveColor);
+    return () => {
+      style.removeProperty('--custom-diff-add');
+      style.removeProperty('--custom-diff-remove');
+    };
+  }, [diffAddColor, diffRemoveColor]);
 }

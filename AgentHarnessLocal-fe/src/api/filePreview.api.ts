@@ -1,6 +1,7 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Native bridge hoặc File/handle đã được người dùng chọn ===
 import type { CodeFileContent, CodeFileSource } from '../config/folder.config';
 import { IMAGE_MIME_TYPES, MAX_IMAGE_PREVIEW_BYTES, MAX_FILE_PREVIEW_BYTES, MAX_FILE_PREVIEW_LINES } from '../config/file-preview.config';
+import { createProjectSourceFile } from '../core/utils/projectSource.util';
 
 // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Không gọi network, không ghi file ===
 export async function readFilePreview(source: CodeFileSource): Promise<CodeFileContent> {
@@ -27,6 +28,14 @@ export async function readFilePreview(source: CodeFileSource): Promise<CodeFileC
   if (content.includes('\0')) throw new Error('Binary files cannot be shown as code.');
   if (content.split('\n').length > MAX_FILE_PREVIEW_LINES) throw new Error('This file has too many lines to preview.');
   return { content, size: bytes.length, encoding, image };
+}
+
+export async function readProjectSource(source: CodeFileSource): Promise<CodeFileContent> {
+  const scopedSource = source.projectId && source.citation ? createProjectSourceFile(source.projectId, source.citation) : null;
+  if (!scopedSource?.projectId || !window.desktop?.reopenProject) throw new Error('Could not open project source.');
+  const { workspaceId } = await window.desktop.reopenProject(scopedSource.projectId);
+  if (!workspaceId) throw new Error('Could not open project source.');
+  return readFilePreview({ ...scopedSource, workspaceId });
 }
 
 // Save chỉ ghi qua capability native đã được cấp, không nhận đường dẫn tùy ý.

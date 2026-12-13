@@ -27,8 +27,10 @@
   --size-content-preview: min(320px, 40vh);
   --space-result-indent: var(--space-control-inline);
   --size-agent-gutter: 4ch;
-  --color-diff-add-bg: color-mix(in srgb, var(--color-code-number) 9%, transparent);
-  --color-diff-remove-bg: color-mix(in srgb, var(--color-danger) 9%, transparent);
+  --color-diff-add-mark: var(--custom-diff-add, var(--color-code-number));
+  --color-diff-remove-mark: var(--custom-diff-remove, var(--color-danger));
+  --color-diff-add-bg: color-mix(in srgb, var(--color-diff-add-mark) 9%, transparent);
+  --color-diff-remove-bg: color-mix(in srgb, var(--color-diff-remove-mark) 9%, transparent);
   --size-terminal-panel: 260px;
   --size-terminal-min: 160px;
   --size-terminal-content-min: 120px;
@@ -89,6 +91,9 @@
   --font-code-size: 13px;
   --line-height-code: 22px;
   --size-code-tab: 36px;
+  --size-review-panel-max: 840px;
+  --size-review-turn-control: 28px;
+  --size-review-turn-menu: 200px;
   --size-code-tab-max: 220px;
   --color-code-keyword: #C586C0;
   --color-code-string: #CE9178;
@@ -172,10 +177,11 @@
   --size-empty-state-icon: 56px;
   --icon-stroke-width: 1.65;
   --icon-navigation-stroke-width: 1.3;
-  --font-chat-title: 18px;
-  --font-body: 14px;
-  --font-caption: 12px;
-  --font-panel-heading: 15px;
+  --ui-font-size: 14px;
+  --font-chat-title: calc(var(--ui-font-size) + 4px);
+  --font-body: var(--ui-font-size);
+  --font-caption: calc(var(--ui-font-size) - 2px);
+  --font-panel-heading: calc(var(--ui-font-size) + 1px);
   --size-icon-small: 16px;
   --size-chat-icon-button: 28px;
   --size-chat-row: 30px;
@@ -272,3 +278,11 @@
   --size-browser-tab-min: 96px;
   --size-browser-dimension: 64px;
 }
+
+/* Họ phông chữ cho UI. Trình soạn thảo và Terminal dùng phông monospace riêng. */
+:root[data-ui-font="system"], [data-font-preview="system"] {--font-ui: system-ui, sans-serif;}
+:root[data-ui-font="noto-sans"], [data-font-preview="noto-sans"] {--font-ui: 'Noto Sans', 'Inter Variable', sans-serif;}
+:root[data-ui-font="liberation-sans"], [data-font-preview="liberation-sans"] {--font-ui: 'Liberation Sans', Arial, 'Inter Variable', sans-serif;}
+:root[data-ui-font="dejavu-serif"], [data-font-preview="dejavu-serif"] {--font-ui: 'DejaVu Serif', serif;}
+[data-font-preview="inter"] {--font-ui: 'Inter Variable', sans-serif;}
+[data-font-preview] {font-family:var(--font-ui);}

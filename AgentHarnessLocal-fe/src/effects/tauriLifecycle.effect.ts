@@ -2,6 +2,8 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { emit, listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
+import { queueCodeAction } from '../core/hooks/useStandaloneCode.hook';
+import { isCodeWindowOpen } from '../api/codeWindow.api';
 import type { TerminalState } from '../config/terminal.config';
 import type { BrowserSnapshot } from '../config/browser.config';
 
@@ -22,6 +24,15 @@ export async function installTauriLifecycle(flush: () => Promise<void>) {
   const stopClose = await current.onCloseRequested(async (event) => {
     if (closing) return;
     event.preventDefault();
+    if (current.label === 'code-window') {
+      try { await queueCodeAction({ kind: 'dock' }); }
+      catch (error) { window.alert(String(error)); }
+      return;
+    }
+    if (current.label === 'main' && await isCodeWindowOpen().catch(() => false)) {
+      await current.hide();
+      return;
+    }
     if(current.label==='terminal-window'){
       try {const terminal=await invoke<TerminalState>('terminal_state');if(terminal.canDock)await invoke('terminal_action',{action:'dock'});else {closing=true;await current.destroy();}}
       catch(error){window.alert(`Could not return the terminal to the app: ${String(error)}`);}
@@ -48,7 +59,7 @@ export async function installTauriLifecycle(flush: () => Promise<void>) {
   });
   function drag(event: PointerEvent) {
     const target = event.target as Element;
-    if(current.label==='terminal-window'&&event.button===0&&target.closest('.terminal-native-resize-handle')){void current.startResizeDragging('SouthEast');return;}
+    if ((current.label === 'terminal-window' || current.label === 'code-window') && event.button === 0 && target.closest('.terminal-native-resize-handle, .code-native-resize-handle')){void current.startResizeDragging('SouthEast');return;}
     if(current.label==='browser-window'&&event.button===0&&target.closest('.browser-resize-handle')){void current.startResizeDragging('SouthEast');return;}
     if (event.button === 0 && target.closest('.topbar, .terminal-window-heading, .terminal-panel.is-standalone .terminal-heading, .chat-window-heading, .browser-window.is-standalone .browser-toolbar') && !target.closest('button, a, input, textarea, select, [role="separator"]')) void current.startDragging();
   }

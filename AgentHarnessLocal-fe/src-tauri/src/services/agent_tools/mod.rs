@@ -1,9 +1,10 @@
 // Native plans retain exact payloads; UI approval grants only the matching capability.
+mod copy;
 mod files;
 #[cfg(test)]
 mod tests;
 use super::{
-    agent_types::{ToolCall, ToolPreview, ToolResult},
+    agent_types::{CodeModeStep, ToolCall, ToolPreview, ToolResult},
     permissions::{Action, Decision, PermissionGate, Permit},
     terminal::Terminals,
 };
@@ -49,6 +50,8 @@ enum Payload {
     Read,
     Search(String),
     Write(String),
+    CodeMode(String),
+    Copy(copy::CopyPlan),
     Delete,
     CreateDirectory,
     Run { command: String, shell: String },
@@ -98,11 +101,35 @@ pub fn prepare(
     session_id: &str,
     call: &ToolCall,
 ) -> Result<ToolPlan, String> {
+    if call.name == "copy_file" {
+        return copy::prepare(store, gate, session_id, call);
+    }
     let parse = |err: serde_json::Error| format!("Invalid tool arguments: {err}");
     let mut preview = ToolPreview {
         name: call.name.clone(),
         ..Default::default()
     };
+    if call.name == "code_mode" {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct CodeArgs { code: String }
+        let args: CodeArgs = serde_json::from_value(call.arguments.clone()).map_err(parse)?;
+        if args.code.trim().is_empty() || args.code.len() > CODE_MODE_SOURCE_BYTES || args.code.contains('\0') {
+            return Err("Code Mode requires non-empty Python source within the size limit".into());
+        }
+        let (root, private) = gate.context(store, session_id)?;
+        if root.is_none() {
+            return Err("Choose a project before using Code Mode.".into());
+        }
+        preview.command = Some(args.code.clone());
+        preview.shell = Some("python".into());
+        preview.working_directory = Some("/workspace".into());
+        return Ok(ToolPlan {
+            action: Action::CodeMode { code_sha256: digest(args.code.as_bytes()) },
+            preview, root, private, session: session_id.into(), target: None, baseline: None,
+            payload: Payload::CodeMode(args.code),
+        });
+    }
     let (action, payload, path) = match call.name.as_str() {
         "list_files" | "read_file" | "delete_file" => {
             let a: PathArgs = serde_json::from_value(call.arguments.clone()).map_err(parse)?;
@@ -136,6 +163,9 @@ pub fn prepare(
             if a.query.is_empty() || a.query.len() > AGENT_TOOL_CONTENT_BYTES {
                 return Err("Invalid search query".into());
             }
+            let mut display = files::truncate(&a.query, 256);
+            if display.len() < a.query.len() { display.push('…'); }
+            preview.query = Some(display);
             (
                 Action::Search {
                     path: a.path.clone(),
@@ -339,15 +369,28 @@ fn execute(
     cancel: Arc<AtomicBool>,
     on_output: impl FnMut(&str) + Send,
 ) -> Result<ToolResult, String> {
-    execute_with_undo(plan, permit, cancel, on_output, |_| {})
+    execute_with_undo(plan, permit, cancel, on_output, |_| {}, |_| {}, |_| {})
 }
 
-pub(crate) fn execute_with_undo(
+fn lookup_output(output: String) -> String {
+    const NOTICE: &str =
+        "\n[Output shortened. Search within a more specific directory or use a narrower query.]";
+    if output.len() <= AGENT_LOOKUP_OUTPUT_BYTES {
+        return output;
+    }
+    let mut bounded = files::truncate(&output, AGENT_LOOKUP_OUTPUT_BYTES - NOTICE.len());
+    bounded.push_str(NOTICE);
+    bounded
+}
+
+pub(in crate::services) fn execute_with_undo(
     plan: ToolPlan,
     permit: Permit,
     cancel: Arc<AtomicBool>,
     mut on_output: impl FnMut(&str) + Send,
     on_delete: impl FnOnce(DeletedFile),
+    on_read: impl FnOnce(&str),
+    on_step: impl FnMut(CodeModeStep),
 ) -> Result<ToolResult, String> {
     if permit.action() != &plan.action
         || permit.project_root() != plan.root.as_deref()
@@ -360,30 +403,45 @@ pub(crate) fn execute_with_undo(
         return Err("Agent stopped".into());
     }
     if let Some(target) = &plan.target {
-        target.revalidate(plan.baseline.as_ref().unwrap())?;
+        if !matches!(&plan.payload, Payload::Copy(_)) {
+            target.revalidate(plan.baseline.as_ref().unwrap())?;
+        }
     }
     let result = match plan.payload {
-        Payload::Read => ToolResult {
-            output: files::truncate(
-                &plan.target.as_ref().unwrap().read()?,
-                AGENT_TOOL_OUTPUT_BYTES,
+        Payload::CodeMode(code) => {
+            if !matches!(&plan.action, Action::CodeMode { code_sha256 } if *code_sha256 == digest(code.as_bytes())) {
+                return Err("Code Mode capability mismatch".into());
+            }
+            let root = plan.root.ok_or("No project scope")?;
+            ToolResult {
+                output: super::code_mode::run(&root, &plan.private, &code, &cancel, on_step)?,
+                exit_code: None,
+            }
+        }
+
+        Payload::Read => {
+            let source = plan.target.as_ref().unwrap().read()?;
+            on_read(&source);
+            ToolResult {
+                output: lookup_output(source),
+                exit_code: None,
+            }
+        }
+        Payload::List => ToolResult {
+            output: lookup_output(
+                plan.target
+                    .as_ref()
+                    .unwrap()
+                    .listing(&plan.private, &cancel)?,
             ),
             exit_code: None,
         },
-        Payload::List => ToolResult {
-            output: plan
-                .target
-                .as_ref()
-                .unwrap()
-                .listing(&plan.private, &cancel)?,
-            exit_code: None,
-        },
         Payload::Search(query) => ToolResult {
-            output: plan
-                .target
-                .as_ref()
-                .unwrap()
-                .search(&query, &plan.private, &cancel)?,
+            output: lookup_output(plan.target.as_ref().unwrap().search(
+                &query,
+                &plan.private,
+                &cancel,
+            )?),
             exit_code: None,
         },
         Payload::Write(content) => {
@@ -400,6 +458,12 @@ pub(crate) fn execute_with_undo(
                 output: "File written.".into(),
                 exit_code: None,
             }
+        }
+        Payload::Copy(copy) => {
+            let Action::Copy { destination, .. } = &plan.action else {
+                return Err("Copy capability mismatch".into());
+            };
+            copy.execute(plan.target.as_ref().unwrap(), plan.baseline.as_ref().unwrap(), destination, &cancel)?
         }
         Payload::CreateDirectory => {
             plan.target.as_ref().unwrap().create_directory()?;

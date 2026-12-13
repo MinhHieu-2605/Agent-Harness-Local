@@ -2,7 +2,7 @@
 use super::allowed;
 use crate::{
     services::models::{
-        chat_history,
+        chat_compaction,
         chat_runtime::{wait_for_reply, ChatRuntime},
         chat_types::{ChatBegin, ChatJob, ChatPartial, ChatReply},
         types::ProbeError,
@@ -83,39 +83,6 @@ pub(super) async fn chat_generate(
         app.state::<ChatRuntime>()
             .take(window.label(), &session_id, &request_id)?;
     let source_session = session_id.clone();
-    let worker = app.clone();
-    let (messages, parent) = tauri::async_runtime::spawn_blocking(move || {
-        let value = worker
-            .state::<NativeState>()
-            .store
-            .load_session(&session_id)
-            .map_err(|_| {
-                ProbeError::new(
-                    "session",
-                    "Could not load this chat. Reopen it and try again.",
-                )
-            })?;
-        let parent = value
-            .get("messages")
-            .and_then(serde_json::Value::as_array)
-            .and_then(|items| {
-                items.iter().rev().find(|item| {
-                    item.get("role").and_then(serde_json::Value::as_str) == Some("user")
-                })
-            })
-            .and_then(|item| item.get("id"))
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(internal)?
-            .to_string();
-        Ok((
-            chat_history::for_generation(&value, regenerate_message_id.as_deref())?,
-            parent,
-        ))
-    })
-    .await
-    .map_err(|_| internal())??;
-    app.state::<ChatRuntime>()
-        .set_parent(window.label(), &source_session, &request_id, parent)?;
     let owner = window.label().to_string();
     let publish_app = app.clone();
     let publish_id = source_session.clone();
@@ -148,6 +115,11 @@ pub(super) async fn chat_generate(
     });
     let mut result = wait_for_reply(cancel, async {
         let state = app.state::<NativeState>();
+        let prepared = chat_compaction::prepare(
+            &state.store, &source_session, &endpoint, regenerate_message_id.as_deref(),
+        ).await?;
+        app.state::<ChatRuntime>()
+            .set_parent(&owner, &source_session, &request_id, prepared.parent)?;
         let gate = app.state::<crate::services::permissions::PermissionGate>();
         let runtime = app.state::<crate::services::agent::runtime::AgentRuntime>();
         crate::services::agent::run(
@@ -158,7 +130,7 @@ pub(super) async fn chat_generate(
             &source_session,
             &request_id,
             &endpoint,
-            &messages,
+            &prepared.turns,
             thinking,
             updates,
         )

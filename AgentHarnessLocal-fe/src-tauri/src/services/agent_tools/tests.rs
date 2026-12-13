@@ -339,6 +339,8 @@ fn undo_restores_original_content_without_overwriting_recreated_file() {
         |deleted| {
             backup = Some(deleted);
         },
+        |_| {},
+        |_| {},
     )
     .unwrap();
     let backup = backup.unwrap();
@@ -353,4 +355,87 @@ fn undo_restores_original_content_without_overwriting_recreated_file() {
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o640
     );
+}
+
+#[test]
+fn project_lookup_output_is_bounded_and_reports_truncation() {
+    let fixture = Fixture::new();
+    let text = "ắ".repeat(AGENT_LOOKUP_OUTPUT_BYTES);
+    fs::write(fixture.root.join("a.txt"), text).unwrap();
+    let plan = fixture.plan("read_file", json!({"path":"a.txt"})).unwrap();
+    let output = fixture.run(plan).unwrap().output;
+    assert!(output.len() <= AGENT_LOOKUP_OUTPUT_BYTES);
+    assert!(output.starts_with("ắắ"));
+    assert!(output.contains("[Output shortened."));
+}
+
+#[test]
+fn copy_file_preserves_bytes_and_requires_a_one_shot_approval() {
+    let f = Fixture::new();
+    let bytes = [0, 255, b'a', 13, 10];
+    fs::write(f.root.join("a.txt"), bytes).unwrap();
+    let p = f.plan("copy_file", json!({"source":"a.txt","destination":"b.txt"})).unwrap();
+    let preview = serde_json::to_value(p.preview()).unwrap();
+    assert_eq!(preview["sourcePath"], "a.txt");
+    assert_eq!(preview["path"], "b.txt");
+    assert!(!f.root.join("b.txt").exists());
+    let ticket = f.gate.prepare(&f.store, "o", "s", p.action().clone()).unwrap();
+    assert_eq!(ticket.decision, Decision::ApprovalRequired);
+    let id = ticket.request_id.unwrap();
+    assert!(f.gate.consume(&f.store, "o", &id).is_err());
+    f.gate.resolve(&f.store, "o", &id, true).unwrap();
+    let permit = f.gate.consume(&f.store, "o", &id).unwrap();
+    let result = execute(p, permit, Arc::new(AtomicBool::new(false)), |_| {}).unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&result.output).unwrap(), json!({"destination":"b.txt","bytesCopied":5}));
+    assert_eq!(fs::read(f.root.join("a.txt")).unwrap(), bytes);
+    assert_eq!(fs::read(f.root.join("b.txt")).unwrap(), bytes);
+    assert!(f.gate.consume(&f.store, "o", &id).is_err());
+}
+
+#[test]
+fn copy_file_refuses_existing_destinations_and_changes_after_approval() {
+    let f = Fixture::new();
+    fs::write(f.root.join("existing.txt"), "keep").unwrap();
+    let existing = f.plan("copy_file", json!({"source":"a.txt","destination":"existing.txt"}));
+    assert!(existing.err().unwrap().contains("already exists"));
+    let p = f.plan("copy_file", json!({"source":"a.txt","destination":"new.txt"})).unwrap();
+    let permit = f.permit(&p);
+    fs::write(f.root.join("new.txt"), "keep").unwrap();
+    assert!(execute(p, permit, Arc::new(AtomicBool::new(false)), |_| {}).is_err());
+    assert_eq!(fs::read_to_string(f.root.join("existing.txt")).unwrap(), "keep");
+    assert_eq!(fs::read_to_string(f.root.join("new.txt")).unwrap(), "keep");
+    let p = f.plan("copy_file", json!({"source":"a.txt","destination":"drift.txt"})).unwrap();
+    let permit = f.permit(&p);
+    fs::write(f.root.join("a.txt"), "changed").unwrap();
+    assert!(execute(p, permit, Arc::new(AtomicBool::new(false)), |_| {}).is_err());
+    assert!(!f.root.join("drift.txt").exists());
+}
+
+#[test]
+fn copy_file_blocks_escapes_protected_paths_and_links_at_both_ends() {
+    let f = Fixture::new();
+    fs::write(f.root.join(".env"), "private").unwrap();
+    fs::write(f.base.join("outside.txt"), "outside").unwrap();
+    std::os::unix::fs::symlink(f.base.join("outside.txt"), f.root.join("link.txt")).unwrap();
+    fs::hard_link(f.base.join("outside.txt"), f.root.join("hard.txt")).unwrap();
+    for (source, destination) in [
+        ("../outside.txt", "new.txt"), ("a.txt", "../outside.txt"), (".env", "new.txt"),
+        ("a.txt", ".env"), ("link.txt", "new.txt"), ("a.txt", "link.txt"),
+        ("hard.txt", "new.txt"), ("a.txt", "a.txt"), (".", "new.txt"),
+    ] {
+        assert!(f.plan("copy_file", json!({"source":source,"destination":destination})).is_err(), "{source} → {destination}");
+    }
+    assert_eq!(fs::read_to_string(f.base.join("outside.txt")).unwrap(), "outside");
+    assert!(!f.root.join("new.txt").exists());
+}
+
+#[test]
+fn copy_file_streams_files_larger_than_write_payloads_without_a_text_preview() {
+    let f = Fixture::new();
+    let content = vec![b'x'; AGENT_TOOL_CONTENT_BYTES + 17];
+    fs::write(f.root.join("a.txt"), &content).unwrap();
+    let plan = f.plan("copy_file", json!({"source":"a.txt","destination":"big.txt"})).unwrap();
+    assert!(plan.preview().diff.is_none());
+    f.run(plan).unwrap();
+    assert_eq!(fs::read(f.root.join("big.txt")).unwrap(), content);
 }

@@ -10,7 +10,7 @@
 .settings-group h2 { padding: var(--space-2); color: var(--color-secondary); font-size: var(--font-body); font-weight: 400; }
 .settings-item { display: flex; align-items: center; gap: var(--space-control-icon); width: 100%; min-height: var(--size-control); padding: var(--space-2); border: 0; border-radius: var(--radius-medium); background: transparent; color: var(--color-text); text-align: left; cursor: pointer; }
 .settings-item > span { min-width: 0; overflow-wrap: anywhere; }
-.settings-item > .icon { color: var(--color-secondary); }
+.settings-item > .icon { flex: none; width: var(--size-icon-small); height: var(--size-icon-small); color: var(--color-secondary); }
 .settings-item:hover { background: var(--color-hover); }
 .settings-item[aria-current="page"] { background: var(--color-active-bg); color: var(--color-active-text); }
 .settings-item[aria-current="page"] > .icon { color: var(--color-accent-text); }
@@ -71,3 +71,70 @@
 .frame-rate-option small {color:var(--color-secondary);font-size:var(--font-caption);}
 .frame-rate-option:has(input:checked) {border-color:var(--color-focus);background:var(--color-active-bg);}
 @media(max-width:600px){.frame-rate-options {grid-template-columns:minmax(0,1fr);}}
+
+/* Bảng quyền giữ cột đang chọn và trạng thái dễ đọc khi cuộn ngang. */
+.permission-settings {display:grid;gap:var(--space-dialog);margin-top:var(--space-dialog);min-width:0;}
+.permission-options {margin-block-end:0;}
+.permission-options [data-approval-mode="full"] strong {color:var(--color-danger);}
+.permission-comparison {display:grid;gap:var(--space-3);min-width:0;}
+.permission-comparison h2 {font-size:var(--font-body);font-weight:500;}
+.permission-table-scroll {
+  min-width:0;overflow-x:auto;scrollbar-width:thin;
+  border:var(--size-border) solid var(--color-border);border-radius:var(--radius-dialog);
+  background:var(--color-bg);
+}
+.permission-table-scroll:focus-visible {outline-offset:var(--size-focus-offset);}
+.permission-table {width:100%;min-width:34rem;table-layout:fixed;border-collapse:separate;border-spacing:0;line-height:1.5;}
+.permission-action-col {width:38%;}
+.permission-table th, .permission-table td {padding:var(--space-3) var(--space-2);text-align:start;vertical-align:middle;}
+.permission-table th:first-child {padding-inline-start:var(--space-4);}
+.permission-table th {font-weight:500;}
+.permission-table thead {background:var(--color-sidebar);}
+.permission-table thead th {color:var(--color-secondary);}
+.permission-table thead [data-selected] {color:var(--color-accent-text);box-shadow:inset 0 calc(-1 * var(--size-border)) var(--color-focus);}
+.permission-table [data-selected] {background:color-mix(in srgb,var(--color-accent) 12%,transparent);}
+.permission-table tbody tr + tr > *, .permission-table tbody tr:first-child > * {border-top:var(--size-border) solid var(--color-border);}
+.permission-mode-heading, .permission-status {display:inline-flex;align-items:center;gap:var(--space-menu-row-block);}
+.permission-mode-heading .icon, .permission-status .icon {width:var(--size-icon-small);height:var(--size-icon-small);flex:none;}
+.permission-status {
+  padding:var(--space-menu-row-block) var(--space-2);border-radius:var(--radius-tooltip);
+  background:color-mix(in srgb,currentColor 10%,transparent);font-size:var(--font-caption);white-space:nowrap;
+}
+.permission-status[data-tone="allowed"] {color:var(--color-success);}
+.permission-status[data-tone="approval"] {color:var(--color-warning);}
+.permission-status[data-tone="blocked"] {color:var(--color-danger);}
+
+/* Cá nhân hóa dùng màu thực của diff cho mẫu màu ở cả hai giao diện. */
+.diff-color-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--size-approval-picker)),1fr));gap:var(--space-4);margin-top:var(--space-3);}
+.diff-color-field {display:grid;align-content:start;gap:var(--space-2);}
+.diff-color-inputs {display:flex;gap:var(--space-2);}
+.diff-color-swatch {
+  flex:0 0 var(--size-input);height:var(--size-input);position:relative;border:var(--size-border) solid var(--color-border);
+  border-radius:var(--radius-medium);background:var(--color-diff-add-mark);cursor:pointer;
+}
+.diff-color-swatch[data-color-key="diffRemoveColor"] {background:var(--color-diff-remove-mark);}
+.diff-color-swatch:focus-visible {outline:var(--size-focus) solid var(--color-focus);outline-offset:var(--size-focus-offset);}
+.diff-color-hex {font-family:var(--font-code);}
+.diff-color-hex[aria-invalid="true"] {border-color:var(--color-danger);}
+.diff-color-reset {margin-top:var(--space-3);}
+.diff-color-preview h2 {font-size:var(--font-body);font-weight:500;margin-bottom:var(--space-2);}
+.diff-color-preview .agent-diff {border:var(--size-border) solid var(--color-border);border-radius:var(--radius-dialog);}
+
+
+/* Bảng màu trong dialog dùng nền, khoảng cách và focus của Apex Local. */
+.diff-palette {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--space-2);}
+.diff-palette-swatch {
+  display:grid;place-items:center;min-width:0;height:var(--size-chat-row);padding:0;
+  border:var(--size-border) solid var(--color-border);border-radius:var(--radius-medium);
+  background:var(--swatch-color);cursor:pointer;
+}
+.diff-palette-swatch:hover {border-color:var(--color-text);}
+.diff-palette-swatch[aria-pressed="true"] {outline:var(--size-focus) solid var(--color-focus);}
+.diff-palette-swatch .icon {
+  width:var(--size-icon);height:var(--size-icon);padding:var(--space-menu-row-block);
+  border-radius:var(--radius-tooltip);background:var(--color-bg);color:var(--color-text);
+}
+.diff-color-dialog-field {display:grid;gap:var(--space-2);}
+.diff-color-dialog-field .diff-color-swatch {cursor:default;}
+
+.appearance-typography {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--size-approval-picker)),1fr));gap:var(--space-3);}

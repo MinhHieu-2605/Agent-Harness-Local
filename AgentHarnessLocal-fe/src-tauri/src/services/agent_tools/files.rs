@@ -17,6 +17,14 @@ pub(super) struct Baseline {
     hash: Option<String>,
     directory: bool,
 }
+#[derive(PartialEq, Eq)]
+pub(super) struct CopyStamp {
+    identity: (u64, u64),
+    modified: (i64, i64),
+    changed: (i64, i64),
+    pub(super) length: u64,
+    pub(super) mode: u32,
+}
 pub(super) struct Target {
     root: PathBuf,
     relative: PathBuf,
@@ -204,6 +212,31 @@ impl Target {
     pub fn read(&self) -> Result<String, String> {
         read_text(openat(&self.parent, &self.name, false)?)
     }
+    pub fn open_copy_source(&self) -> Result<(File, CopyStamp), String> {
+        self.attached()?;
+        let file = openat(&self.parent, &self.name, false)?;
+        let meta = file.metadata().map_err(|error| error.to_string())?;
+        if !meta.is_file() || meta.nlink() != 1 {
+            return Err("Only regular project files can be copied".into());
+        }
+        Ok((file, CopyStamp {
+            identity: (meta.dev(), meta.ino()),
+            modified: (meta.mtime(), meta.mtime_nsec()),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+            length: meta.len(),
+            mode: meta.mode() & 0o777,
+        }))
+    }
+    pub fn copy_destination(&self) -> Result<Baseline, String> {
+        self.attached()?;
+        match fs::symlink_metadata(self.path()) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(Baseline { dev: 0, ino: 0, mode: 0, hash: None, directory: false })
+            }
+            Err(error) => Err(error.to_string()),
+            Ok(_) => Err("Copy destination already exists".into()),
+        }
+    }
     pub fn write(&self, content: &str, base: &Baseline) -> Result<(), String> {
         self.write_with_mode(content, base, base.hash.is_some().then_some(base.mode))
     }
@@ -219,6 +252,11 @@ impl Target {
         content: &str,
         base: &Baseline,
         mode: Option<u32>,
+    ) -> Result<(), String> {
+        self.write_contents(base, mode, |file| file.write_all(content.as_bytes()).map_err(|error| error.to_string()))
+    }
+    pub(super) fn write_contents(
+        &self, base: &Baseline, mode: Option<u32>, write: impl FnOnce(&mut File) -> Result<(), String>,
     ) -> Result<(), String> {
         self.revalidate(base)?;
         let temp = format!(".agent-write-{}", uuid::Uuid::new_v4());
@@ -241,8 +279,7 @@ impl Target {
             file.set_permissions(fs::Permissions::from_mode(mode))
                 .map_err(|e| e.to_string())?;
         }
-        file.write_all(content.as_bytes())
-            .map_err(|e| e.to_string())?;
+        write(&mut file)?;
         file.sync_all().map_err(|e| e.to_string())?;
         self.revalidate(base)?;
         let from = CString::new(temp).unwrap();

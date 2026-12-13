@@ -124,8 +124,14 @@ impl Scope {
         })
     }
     pub fn path_stamps(&self, action: &Action) -> Result<Vec<Stamp>, String> {
-        if matches!(action, Action::RunSandbox { .. }) && self.root.is_some() {
+        if matches!(action, Action::CodeMode { .. })
+            || (matches!(action, Action::RunSandbox { .. }) && self.root.is_some()) {
             return self.path_stamps(&Action::List { path: ".".into() });
+        }
+        if let Action::Copy { source, destination } = action {
+            let mut stamps = self.stamp_path(source, false, false, false, false, true)?;
+            stamps.extend(self.stamp_path(destination, true, false, false, true, false)?);
+            return Ok(stamps);
         }
         let (path, allow_new, want_directory, allow_root) = match action {
             Action::Read { path } => (path, false, false, false),
@@ -135,6 +141,16 @@ impl Scope {
             Action::Delete { path } => (path, false, false, false),
             _ => return Ok(vec![]),
         };
+        self.stamp_path(
+            path, allow_new, want_directory, allow_root,
+            matches!(action, Action::CreateDirectory { .. }),
+            matches!(action, Action::Read { .. } | Action::Write { .. }),
+        )
+    }
+    fn stamp_path(
+        &self, path: &str, allow_new: bool, want_directory: bool, allow_root: bool,
+        require_missing: bool, require_regular: bool,
+    ) -> Result<Vec<Stamp>, String> {
         let root = self.root.as_ref().ok_or("No project scope")?;
         if path.is_empty()
             || path.len() > AGENT_PERMISSION_PATH_BYTES
@@ -181,8 +197,8 @@ impl Scope {
                 }
                 Err(e) => return Err(e.to_string()),
             };
-            if last && matches!(action, Action::CreateDirectory { .. }) {
-                return Err("Directory target already exists".into());
+            if last && require_missing {
+                return Err("Target already exists".into());
             }
             if meta.is_file() && meta.nlink() > 1 {
                 return Err("Agent hardlink access is blocked".into());
@@ -190,11 +206,7 @@ impl Scope {
             if meta.file_type().is_symlink() {
                 return Err("Agent symlink access is blocked".into());
             }
-            if last
-                && !want_directory
-                && matches!(action, Action::Read { .. } | Action::Write { .. })
-                && !meta.is_file()
-            {
+            if last && require_regular && !meta.is_file() {
                 return Err("Only regular files are supported".into());
             }
             if (!last || want_directory) && !meta.is_dir() {

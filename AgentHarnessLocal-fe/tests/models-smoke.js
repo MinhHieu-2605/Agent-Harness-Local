@@ -15,6 +15,17 @@
     stage='separate model form';button('Add model').click();await wait(()=>document.querySelector('dialog[open] [name="model-name"]'));assert(!document.querySelector('dialog[open] [name="api-key"]'),'model form is separate from API form');input('[name="model-name"]',name);input('[name="model-id"]',id);if(thinking)document.querySelector('dialog[open] [name="model-thinking"]').click();await submit();
    }
   }
+  stage='compact table headers';
+  const tables=[...document.querySelectorAll('.models-section .models-table')];
+  assert(tables.length===2,'both model tables rendered');
+  const tableHeaderGaps=tables.map(table=>{
+    const add=table.closest('.models-section').querySelector('.models-section-actions button');
+    const heading=table.tHead.getBoundingClientRect();
+    const gap=heading.top-add.getBoundingClientRect().bottom;
+    assert(gap>=0&&gap<=12,'table heading follows the Add button closely, got '+gap+' px');
+    assert(table.getAttribute('aria-label'),'table keeps an accessible name');
+    return gap;
+  });
   stage='saved key masked on edit';document.querySelector('[aria-label="Edit connection: LAN server"]').click();await wait(()=>document.querySelector('dialog[open] [name="api-key"]'));assert(document.querySelector('dialog[open] [name="api-key"]').type==='password','key masked on reopen');assert(document.querySelector('dialog[open] [name="api-key"]').value==='fixture-key-not-real','key persisted locally');button('Cancel').click();
   stage='chat model and Thinking';document.querySelector('.main-navigation a[href$="/"]').click();const picker=await wait(()=>document.querySelector('.chat-model-menu-trigger'));assert(picker.textContent.includes('Qwen Think'),'default model visible in composer');const thinking=document.querySelector('.chat-thinking-toggle');assert(!thinking.disabled,'capability enables Thinking');if(!restart)thinking.click();await wait(()=>thinking.getAttribute('aria-checked')==='true');
   const saved=await wait(async()=>{const value=await invoke('storage_bootstrap');return value.sessions.some(s=>s.thinking===true)?value:null;});assert(saved.settings.modelCatalog.models.length===2,'catalog persisted');
@@ -22,6 +33,6 @@
    stage='changing model clears unsupported Thinking';picker.click();(await wait(()=>[...document.querySelectorAll('.chat-model-menu button')].find(b=>b.textContent.includes('Qwen Standard')))).click();await wait(()=>thinking.disabled&&thinking.getAttribute('aria-checked')==='false');
    stage='delete confirmation and cascade';await settings();document.querySelector('[aria-label="Delete connection: LAN server"]').click();await wait(()=>document.querySelector('dialog[open][role="alertdialog"]'));assert((await invoke('storage_bootstrap')).settings.modelCatalog.models.length===2,'delete waits for confirmation');button('Delete').click();await wait(async()=>(await invoke('storage_bootstrap')).settings.modelCatalog.models.length===0);await wait(()=>!document.querySelector('dialog[open]'));document.querySelector('.main-navigation a[href$="/"]').click();await wait(()=>document.querySelector('.chat-model-menu-trigger')?.textContent.includes('Select model'));assert(document.querySelector('.chat-thinking-toggle').disabled,'deleted model cannot keep Thinking active');
   }
-  await invoke('smoke_finish',{result:{ok:true,restart,modelsSettings:true,keyMasked:true,thinking:true}});
+  await invoke('smoke_finish',{result:{ok:true,restart,modelsSettings:true,keyMasked:true,thinking:true,tableHeaderGaps}});
  }catch(error){await invoke('smoke_finish',{result:{ok:false,stage,error:String(error)}});}
 })();

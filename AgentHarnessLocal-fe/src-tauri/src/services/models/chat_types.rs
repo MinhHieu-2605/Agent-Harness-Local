@@ -12,6 +12,8 @@ pub struct ChatEndpoint {
 pub struct ChatTurn {
     pub role: String,
     pub content: String,
+    #[serde(skip)]
+    pub code_mode: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +33,8 @@ pub struct ChatJob {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatReply {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) project_analysis: Option<crate::services::agent::project_evidence::ProjectAnalysis>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub activities:Vec<crate::services::agent_types::AgentActivity>,
     pub content: String,
@@ -53,6 +57,8 @@ pub struct ChatPartial {
     pub sequence: u64,
     pub content: String,
     pub thinking: String,
+    #[serde(default)]
+    pub thinking_active: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_ms: Option<u64>,
     pub model_id: String,

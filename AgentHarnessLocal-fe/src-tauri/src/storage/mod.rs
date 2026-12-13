@@ -10,6 +10,8 @@ mod sessions;
 mod models;
 pub(crate) mod ssh;
 mod chat_partial;
+mod chat_summary;
+pub(crate) use chat_summary::ChatSummary;
 #[cfg(test)]
 mod tests;
 
@@ -55,6 +57,7 @@ fn metadata(value: &Value) -> Value {
         "approvalMode",
         "modelId",
         "thinking",
+        "codeMode",
         "createdAt",
         "updatedAt",
         "revision",
@@ -109,6 +112,9 @@ impl Store {
                 id TEXT PRIMARY KEY, metadata TEXT NOT NULL, body_file TEXT,
                 generation INTEGER NOT NULL DEFAULT 0, revision INTEGER,
                 deleted INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS chat_summaries (
+                session_id TEXT PRIMARY KEY, covered INTEGER NOT NULL,
+                digest TEXT NOT NULL, text TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS ssh_profiles (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT NOT NULL, username TEXT NOT NULL,
@@ -135,7 +141,7 @@ impl Store {
         let data: Option<String>=connection.query_row("SELECT data FROM app_state WHERE id=1",[],|row|row.get(0)).optional().map_err(error)?;
         let value: Value=data.map(|text|serde_json::from_str(&text)).transpose().map_err(error)?.unwrap_or_else(||json!({}));
         let mut settings=serde_json::Map::new();
-        for key in ["theme","language","dayStart","nightStart","frameRate","motion","browserBookmarks"] {if let Some(item)=value.get("settings").and_then(|settings|settings.get(key)){settings.insert(key.into(),item.clone());}}
+        for key in ["theme","language","dayStart","nightStart","frameRate","motion","uiFont","uiFontSize","browserBookmarks"] {if let Some(item)=value.get("settings").and_then(|settings|settings.get(key)){settings.insert(key.into(),item.clone());}}
         Ok(Value::Object(settings))
     }
     // Chỉ đọc metadata từ SQLite; không mở bất kỳ nội dung phiên nào khi khởi động.
@@ -208,6 +214,34 @@ impl Store {
     pub fn save_state(&self, state: Value) -> Result<(), String> {
         if !state.is_object() {
             return Err("State must be an object".into());
+        }
+        if let Some(mode) = state.get("settings").and_then(|settings| settings.get("defaultApprovalMode")) {
+            serde_json::from_value::<crate::services::permissions::ApprovalMode>(mode.clone())
+                .map_err(|_| "Invalid default approval mode".to_string())?;
+        }
+        if let Some(settings) = state.get("settings") {
+            if settings.get("uiFont").is_some_and(|value| {
+                !matches!(value.as_str(), Some("inter" | "system" | "noto-sans" | "liberation-sans" | "dejavu-serif"))
+            }) {
+                return Err("Invalid interface font".into());
+            }
+            if settings.get("uiFontSize").is_some_and(|value| {
+                !matches!(value.as_u64(), Some(12 | 14 | 16 | 18))
+            }) {
+                return Err("Invalid interface font size".into());
+            }
+        }
+        for key in ["diffAddColor", "diffRemoveColor"] {
+            if let Some(value) = state.get("settings").and_then(|settings| settings.get(key)) {
+                let valid = value.as_str().is_some_and(|color| {
+                    color.strip_prefix('#').is_some_and(|hex| {
+                        hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+                });
+                if !value.is_null() && !valid {
+                    return Err("Invalid code change color".into());
+                }
+            }
         }
         let mut connection = self.lock()?;
         let transaction = connection

@@ -1,5 +1,6 @@
 // Native tool schemas and provider history adapters. Text never creates tool calls.
 use super::{
+    chat_adapters,
     chat_types::ChatEndpoint,
     types::{ProbeError, Protocol},
 };
@@ -8,7 +9,7 @@ use crate::{
         AGENT_MAX_CALLS_PER_REPLY, AGENT_TOOL_CONTENT_BYTES, MODEL_CHAT_CONTEXT_BYTES,
         MODEL_CHAT_MESSAGES, MODEL_CHAT_RESPONSE_BYTES, MODEL_CHAT_TOKENS, MODEL_FIELD_LIMIT,
     },
-    services::agent_types::{ModelToolReply, ModelTurn, ToolCall},
+    services::{agent_types::{ModelToolReply, ModelTurn, ToolCall}, code_mode},
 };
 use serde_json::{json, Value};
 use std::{
@@ -32,18 +33,26 @@ pub fn tool_id() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     format!("ollama_{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
-fn definitions() -> Vec<Value> {
-    [("list_files", "List project files", vec!["path"]),
-     ("read_file", "Read a project file", vec!["path"]),
-     ("search_files", "Search project file contents", vec!["path", "query"]),
+fn definitions(code_mode: bool) -> Vec<Value> {
+    let script = code_mode.then(|| json!({
+            "name":"code_mode", "description":"Run Python in an offline project box. Use list_files, search_files, read_file and parallel to inspect the read-only snapshot. Return compact results using print. For project changes, call write_file or create_directory as separate native tools under the chat approval policy.",
+            "strict":true, "parameters":{"type":"object","properties":{"code":{"type":"string"}},"required":["code"],"additionalProperties":false}
+    }));
+    let native = [("list_files", r#"List only the immediate entries of a project directory. Pass path "." for the project root, or a relative subdirectory such as "src"."#, vec!["path"]),
+     ("read_file", "Read one UTF-8 project file at its relative path. Use a path found by list_files or search_files.", vec!["path"]),
+     ("search_files", r#"Find matching lines in project files under a relative directory path. Pass a literal query and use path "." for the project root."#, vec!["path", "query"]),
      ("write_file", "Create or replace a project file, subject to the current approval mode", vec!["path", "content"]),
+     ("copy_file", "Copy one regular file directly within the project to a new destination. Use project-relative source and destination paths. Does not overwrite and requires no file contents in the request.", vec!["source", "destination"]),
      ("create_directory", "Create a project directory whose parent already exists, subject to the current approval mode", vec!["path"]),
      ("delete_file", "Delete a regular project file, subject to the current approval mode", vec!["path"]),
      ("run_command", "Run a command in an offline project copy, subject to the current approval mode", vec!["command", "shell"])]
-    .into_iter().map(|(name, description, required)| {
+    .into_iter()
+    .filter(|(name, _, _)| !code_mode || code_mode::allows_tool(name))
+    .map(|(name, description, required)| {
         let properties: serde_json::Map<String,Value> = required.iter().map(|key| (key.to_string(), if *key == "shell" {json!({"type":"string","enum":["bash","powershell"]})} else {json!({"type":"string"})})).collect();
         json!({"name":name,"description":description,"strict":true,"parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
-    }).collect()
+    });
+    script.into_iter().chain(native).collect()
 }
 // Validate again after assembly: streaming syntax is not an execution authority.
 pub fn validate_calls(calls: &[ToolCall]) -> Result<(), ProbeError> {
@@ -63,6 +72,8 @@ pub fn validate_calls(calls: &[ToolCall]) -> Result<(), ProbeError> {
             "list_files" | "read_file" | "delete_file" | "create_directory" => &["path"],
             "search_files" => &["path", "query"],
             "write_file" => &["path", "content"],
+            "copy_file" => &["source", "destination"],
+            "code_mode" => &["code"],
             "run_command" => &["command", "shell"],
             _ => return Err(invalid()),
         };
@@ -124,7 +135,22 @@ fn validate_provider_blocks(blocks: &Value, calls: &[ToolCall]) -> Result<(), Pr
     }
     Ok(())
 }
-pub fn validate_reply(reply: ModelToolReply) -> Result<ModelToolReply, ProbeError> {
+pub fn validate_reply(
+    protocol: Protocol,
+    mut reply: ModelToolReply,
+) -> Result<ModelToolReply, ProbeError> {
+    if protocol == Protocol::Ollama {
+        for call in &mut reply.calls {
+            if call.name == "list_files"
+                && call
+                    .arguments
+                    .as_object()
+                    .is_some_and(|args| args.is_empty())
+            {
+                call.arguments = json!({"path":"."});
+            }
+        }
+    }
     validate_calls(&reply.calls)?;
     if let Some(blocks) = &reply.provider_blocks {
         validate_provider_blocks(blocks, &reply.calls)?;
@@ -135,15 +161,36 @@ pub fn validate_reply(reply: ModelToolReply) -> Result<ModelToolReply, ProbeErro
         return Err(large());
     }
     if reply.content.trim().is_empty() && reply.calls.is_empty() {
+        if protocol == Protocol::Ollama
+            && reply
+                .thinking
+                .as_ref()
+                .is_some_and(|text| !text.trim().is_empty())
+        {
+            return Err(ProbeError::new(
+                "thinking_only",
+                "The model stopped after thinking without answering or calling a tool.",
+            ));
+        }
         return Err(invalid());
     }
     Ok(reply)
 }
+#[cfg(test)]
 pub fn body(
     protocol: Protocol,
     endpoint: &ChatEndpoint,
     messages: &[ModelTurn],
     thinking: bool,
+) -> Result<Value, ProbeError> {
+    body_for_mode(protocol, endpoint, messages, thinking, false)
+}
+pub(super) fn body_for_mode(
+    protocol: Protocol,
+    endpoint: &ChatEndpoint,
+    messages: &[ModelTurn],
+    thinking: bool,
+    code_mode: bool,
 ) -> Result<Value, ProbeError> {
     if messages.len() > MODEL_CHAT_MESSAGES {
         return Err(ProbeError::new(
@@ -193,7 +240,7 @@ pub fn body(
             ));
         }
     }
-    let tools = definitions();
+    let tools = definitions(code_mode);
     let mut wire = Vec::<Value>::new();
     let mut system = Vec::new();
     for turn in messages {
@@ -239,7 +286,9 @@ pub fn body(
         } else {
             let mut message = json!({"role":turn.role,"content":turn.content});
             if turn.role == "assistant" {
-                if let Some(thinking) = &turn.thinking {
+                if let Some(thinking) = turn.thinking.as_ref()
+                    .filter(|_| protocol != Protocol::OpenAi || !chat_adapters::is_gemini_flash_lite(endpoint))
+                {
                     message[if protocol == Protocol::OpenAi {
                         "reasoning_content"
                     } else {
@@ -292,9 +341,7 @@ pub fn body(
             value["parallel_tool_calls"] = json!(false);
             value["tool_choice"] = json!("auto");
             value["max_tokens"] = json!(MODEL_CHAT_TOKENS);
-            if endpoint.supports_thinking {
-                value["reasoning_effort"] = json!(if thinking { "medium" } else { "none" });
-            }
+            chat_adapters::apply_openai_thinking(&mut value, endpoint, thinking);
         } else {
             value["options"] = json!({"num_predict":MODEL_CHAT_TOKENS});
             if endpoint.supports_thinking {
@@ -359,7 +406,7 @@ pub fn reply(protocol: Protocol, value: &Value) -> Result<ModelToolReply, ProbeE
                 }
                 value.pointer("/choices/0/message").ok_or_else(invalid)?
             } else {
-                if value["done"] != true || value["done_reason"] == "length" {
+                if value["done"] != true {
                     return Err(invalid());
                 }
                 value.get("message").ok_or_else(invalid)?
@@ -372,15 +419,13 @@ pub fn reply(protocol: Protocol, value: &Value) -> Result<ModelToolReply, ProbeE
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .into();
-            result.thinking = message
-                .get(if protocol == Protocol::OpenAi {
-                    "reasoning_content"
-                } else {
-                    "thinking"
-                })
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
+            result.thinking = if protocol == Protocol::OpenAi {
+                chat_adapters::openai_thought(message)
+            } else {
+                message.get("thinking").and_then(Value::as_str)
+            }
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
             if let Some(calls) = message.get("tool_calls").filter(|v| !v.is_null()) {
                 let calls = calls.as_array().ok_or_else(invalid)?;
                 if calls.len() > AGENT_MAX_CALLS_PER_REPLY {
@@ -451,7 +496,18 @@ pub fn reply(protocol: Protocol, value: &Value) -> Result<ModelToolReply, ProbeE
             }
         }
     }
-    validate_reply(result)
+    if protocol == Protocol::Ollama
+        && value["done_reason"] == "length"
+        && (!result.calls.is_empty()
+            || !result.content.trim().is_empty()
+            || result
+                .thinking
+                .as_ref()
+                .is_none_or(|text| text.trim().is_empty()))
+    {
+        return Err(invalid());
+    }
+    validate_reply(protocol, result)
 }
 #[cfg(test)]
 #[path = "agent_protocol_tests.rs"]

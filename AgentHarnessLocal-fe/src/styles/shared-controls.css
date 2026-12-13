@@ -88,3 +88,15 @@
 .ui-text-danger,.ui-text-danger:hover {color:var(--color-danger);}
 .ui-text-warning,.ui-text-warning:hover {color:var(--color-warning);}
 .ui-text-success {color:var(--color-success);}
+
+.option-menu-trigger {display:flex;align-items:center;justify-content:space-between;gap:var(--space-control-icon);text-align:left;cursor:pointer;}
+.option-menu-trigger>span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.option-menu-trigger>.icon {width:var(--size-icon-small);height:var(--size-icon-small);transform:rotate(90deg);color:var(--color-secondary);}
+.option-menu-trigger[aria-expanded="true"] {border-color:var(--color-focus);}
+.option-menu {width:var(--size-approval-picker);width:anchor-size(width);max-width:calc(100vw - var(--space-dialog));max-height:calc(100dvh - var(--space-dialog)*2);overflow-y:auto;}
+.option-menu .ui-menu-item>span {flex:1;}
+/* Menu chọn dùng nền để báo focus, giống các dòng menu của app. */
+.option-menu .ui-menu-item:focus-visible {outline:none;background:var(--color-hover);}
+.option-menu .ui-menu-item[aria-checked="true"] {background:var(--color-active-bg);color:var(--color-active-text);}
+.option-menu .ui-menu-item>.icon {color:var(--color-accent-text);}
+.option-menu[data-committing="true"] {transition:none!important;}

@@ -36,7 +36,7 @@
 html:has(.standalone-terminal-root),body:has(.standalone-terminal-root) {background:transparent!important;}
 .terminal-window-heading {display:flex;align-items:center;gap:var(--space-2);height:var(--size-terminal-heading);flex:none;padding-left:var(--space-3);background:var(--color-sidebar);}
 .terminal-window-heading .window-controls {margin-left:auto;}
-.terminal-native-resize-handle {position:fixed;right:0;bottom:0;width:var(--space-4);height:var(--space-4);cursor:nwse-resize;}
+.terminal-native-resize-handle,.code-native-resize-handle {position:fixed;right:0;bottom:0;width:var(--space-4);height:var(--space-4);cursor:nwse-resize;}
 @media(max-width:640px) {.terminal-heading {flex-wrap:wrap;gap:0;}.terminal-session-tabs {order:3;flex-basis:100%;}.terminal-actions {margin-left:auto;}.terminal-toggle span {display:none;}}
 
 @container(max-width:640px) {.terminal-heading {flex-wrap:wrap;gap:0;}.terminal-session-tabs {order:3;flex-basis:100%;}.terminal-actions {margin-left:auto;}}

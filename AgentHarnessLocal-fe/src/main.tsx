@@ -8,7 +8,7 @@ import { flushPendingStorage } from './core/services/sessionPersistence.service'
 import { StandaloneTerminalPage } from './pages/terminal/StandaloneTerminalPage';
 import { StandaloneBrowserPage } from './pages/browser/StandaloneBrowserPage';
 import { StandaloneChatPage } from './pages/home/StandaloneChatPage';
-import { StrictMode } from 'react';
+import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { SshPage } from './pages/ssh/SshPage';
@@ -30,6 +30,8 @@ if (isTauri()) {
 const AppRouter = window.desktop ? HashRouter : BrowserRouter;
 const TERMINAL_WINDOW = new URLSearchParams(window.location.search).get('terminal')==='1';
 const BROWSER_WINDOW = new URLSearchParams(window.location.search).get('browser')==='1';
+const CODE_WINDOW = new URLSearchParams(window.location.search).get('code') === '1';
+const StandaloneCodePage = lazy(() => import('./pages/code/StandaloneCodePage').then(module => ({ default: module.StandaloneCodePage })));
 const CHAT_WINDOW_ID = new URLSearchParams(window.location.search).get('chat');
 
 // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Bootstrap các route, không để page import lẫn nhau ===
@@ -38,7 +40,7 @@ if (!ROOT_ELEMENT) throw new Error('Application root element was not found.');
 createRoot(ROOT_ELEMENT).render(
   <StrictMode>
     <AppearanceLayout>
-    {TERMINAL_WINDOW && isTauri() ? <StandaloneTerminalPage /> : BROWSER_WINDOW && isTauri() ? <StandaloneBrowserPage /> : CHAT_WINDOW_ID && isTauri() ? <StandaloneChatPage sessionId={CHAT_WINDOW_ID} /> : <AppRouter>
+    {CODE_WINDOW && isTauri() ? <Suspense fallback={null}><StandaloneCodePage /></Suspense> : TERMINAL_WINDOW && isTauri() ? <StandaloneTerminalPage /> : BROWSER_WINDOW && isTauri() ? <StandaloneBrowserPage /> : CHAT_WINDOW_ID && isTauri() ? <StandaloneChatPage sessionId={CHAT_WINDOW_ID} /> : <AppRouter>
       <Routes>
         <Route element={<MainLayout />}>
           <Route path={NAVIGATION_ITEMS[0].path} element={<HomePage />} />

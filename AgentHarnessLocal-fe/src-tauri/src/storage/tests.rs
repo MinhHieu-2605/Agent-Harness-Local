@@ -155,6 +155,38 @@ fn partial_state_saves_merge_selections_and_settings() {
     assert_eq!(state["activeProjectId"], "p-1");
 }
 #[test]
+fn custom_diff_colors_persist_and_can_return_to_theme_defaults() {
+    let temp = Temp::new();
+    let store = temp.store();
+    store.save_state(json!({"settings":{"diffAddColor":"#216BC8","diffRemoveColor":"#D51BC0"}})).unwrap();
+    assert!(store.save_state(json!({"settings":{"diffAddColor":"red"}})).is_err());
+    assert!(store.save_state(json!({"settings":{"diffRemoveColor":"#00ff0080"}})).is_err());
+    drop(store);
+
+    let store = temp.store();
+    assert_eq!(store.bootstrap().unwrap()["settings"]["diffAddColor"], "#216BC8");
+    store.save_state(json!({"settings":{"diffAddColor":null}})).unwrap();
+    let settings = &store.bootstrap().unwrap()["settings"];
+    assert!(settings["diffAddColor"].is_null());
+    assert_eq!(settings["diffRemoveColor"], "#D51BC0");
+}
+
+#[test]
+fn default_approval_is_persisted_without_rewriting_sessions() {
+    let temp = Temp::new();
+    let store = temp.store();
+    store.save_session(json!({"id":"legacy"})).unwrap();
+    store.save_session(json!({"id":"existing","approvalMode":"assisted"})).unwrap();
+    store.save_state(json!({"settings":{"defaultApprovalMode":"full"}})).unwrap();
+    assert!(store.save_state(json!({"settings":{"defaultApprovalMode":"invalid"}})).is_err());
+    drop(store);
+
+    let store = temp.store();
+    assert_eq!(store.bootstrap().unwrap()["settings"]["defaultApprovalMode"], "full");
+    assert!(store.load_session("legacy").unwrap().get("approvalMode").is_none());
+    assert_eq!(store.load_session("existing").unwrap()["approvalMode"], "assisted");
+}
+#[test]
 fn revision_compare_and_swap_rejects_concurrent_stale_base_even_with_revision_jump() {
     let temp = Temp::new();
     let first = temp.store();
@@ -272,9 +304,22 @@ fn local_storage_is_private_to_the_current_user() {
 fn interrupted_stream_is_saved_once_and_never_overwrites_a_complete_or_newer_turn() {
  use crate::services::models::chat_types::ChatPartial;
  let temp=Temp::new();let store=temp.store();store.save_session(json!({"id":"s","title":"Chat","revision":1,"messages":[{"id":"u","role":"user","content":"Hi"}]})).unwrap();
- let mut partial=ChatPartial{activities:vec![],session_id:"s".into(),request_id:"r".into(),sequence:2,content:"Partial".into(),thinking:"Thought".into(),thinking_ms:None,model_id:"m".into(),model_name:"Model".into(),parent_message_id:Some("u".into())};
+ let mut partial=ChatPartial{activities:vec![],session_id:"s".into(),request_id:"r".into(),sequence:2,content:"Partial".into(),thinking:"Thought".into(),thinking_active:false,thinking_ms:None,model_id:"m".into(),model_name:"Model".into(),parent_message_id:Some("u".into())};
  assert!(store.save_interrupted_chat(&partial).unwrap());assert!(!store.save_interrupted_chat(&partial).unwrap());let mut saved=store.load_session("s").unwrap();assert_eq!(saved["messages"][1]["thinking"],"Thought");
  partial.sequence=3;partial.content="More partial".into();assert!(store.save_interrupted_chat(&partial).unwrap());saved=store.load_session("s").unwrap();assert_eq!(saved["messages"].as_array().unwrap().len(),2);
  saved["revision"]=json!(4);saved["messages"][1]["interrupted"]=json!(false);saved["messages"][1]["content"]=json!("Complete");store.save_session(saved).unwrap();assert!(!store.save_interrupted_chat(&partial).unwrap());
  assert_eq!(store.load_session("s").unwrap()["messages"][1]["content"],"Complete");partial.parent_message_id=Some("wrong-user".into());assert!(!store.save_interrupted_chat(&partial).unwrap());store.delete_session("s").unwrap();assert!(store.save_interrupted_chat(&partial).is_err());
+}
+
+#[test]
+fn interface_typography_survives_reopen_and_is_shared_with_standalone_ui() {
+    let temp = Temp::new();
+    let store = temp.store();
+    store.save_state(json!({"settings":{"uiFont":"noto-sans","uiFontSize":16}})).unwrap();
+    assert!(store.save_state(json!({"settings":{"uiFont":"unknown","uiFontSize":12}})).is_err());
+    assert!(store.save_state(json!({"settings":{"uiFontSize":40}})).is_err());
+    drop(store);
+    let ui = temp.store().ui_settings().unwrap();
+    assert_eq!(ui["uiFont"], "noto-sans");
+    assert_eq!(ui["uiFontSize"], 16);
 }

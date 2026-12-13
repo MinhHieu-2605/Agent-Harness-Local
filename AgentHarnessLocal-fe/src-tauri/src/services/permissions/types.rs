@@ -35,6 +35,14 @@ pub enum Action {
         #[serde(rename = "contentSha256")]
         content_sha256: String,
     },
+    Copy {
+        source: String,
+        destination: String,
+    },
+    CodeMode {
+        #[serde(rename = "codeSha256")]
+        code_sha256: String,
+    },
     CreateDirectory {
         path: String,
     },
@@ -87,7 +95,7 @@ impl Permit {
     /// Box executors MUST exclude protected paths from the snapshot. The existing
     /// manual Run snapshot is not an agent executor and must not be reused as-is.
     pub fn boundary(&self) -> ExecutionBoundary {
-        if matches!(self.action, Action::RunSandbox { .. }) {
+        if matches!(self.action, Action::RunSandbox { .. } | Action::CodeMode { .. }) {
             ExecutionBoundary::OfflineFilteredBox
         } else {
             ExecutionBoundary::ProjectFiles

@@ -21,9 +21,9 @@ export function fileViewerReducer(state: FileViewerState, action: FileViewerActi
   if (action.type === 'view') return { ...state, view: action.view };
   if (action.type === 'open') {
     const exists = state.files.some((file) => file.id === action.file.id);
-    return { ...state, view: 'code', activeId: action.file.id, files: exists ? state.files.map((file) => file.id === action.file.id ? action.file : file) : [...state.files, action.file] };
+    return { ...state, view: action.reveal === false ? state.view : 'code', activeId: action.file.id, files: exists ? state.files.map((file) => file.id === action.file.id ? action.file : file) : [...state.files, action.file] };
   }
-  if (action.type === 'select') return state.files.some((file) => file.id === action.id) ? { ...state, view: 'code', activeId: action.id } : state;
+  if (action.type === 'select') return state.files.some((file) => file.id === action.id) ? { ...state, view: action.reveal === false ? state.view : 'code', activeId: action.id } : state;
   if (action.type === 'close') {
     const index = state.files.findIndex((file) => file.id === action.id);
     if (index < 0) return state;

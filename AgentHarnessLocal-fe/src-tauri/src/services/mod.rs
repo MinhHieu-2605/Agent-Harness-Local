@@ -8,6 +8,7 @@ pub mod ui_rendering;
 pub mod models;
 
 pub mod code_sandbox;
+mod code_mode;
 mod code_snapshot;
 
 pub mod permissions;

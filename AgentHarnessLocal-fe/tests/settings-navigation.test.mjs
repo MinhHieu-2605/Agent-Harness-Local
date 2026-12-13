@@ -17,4 +17,7 @@ test('Settings sidebar renders grouped searchable navigation, no chat or archive
  assert.match(html,/Search settings/);assert.match(html,/Data &amp; privacy/);
  assert.match(html,/<button[^>]*aria-current="page"[^>]*>.*?Appearance/s);
  assert.doesNotMatch(html,/New chat|Archived|Create project/);
+ assert.match(html, /data-settings-section="storage"[^>]*><svg[^>]*icon--device-storage/);
+ assert.match(html, /data-settings-section="about"[^>]*><svg[^>]*icon--info/);
+
 });

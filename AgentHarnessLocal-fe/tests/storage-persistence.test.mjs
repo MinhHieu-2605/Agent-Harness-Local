@@ -13,6 +13,39 @@ test('session files round trip real bytes including message attachments', async 
  assert.equal(decoded.messages[0].attachments[0].files[0].lastModified,123);
  assert.deepEqual(new Uint8Array(await decoded.messages[0].attachments[0].files[0].arrayBuffer()),new Uint8Array([0,255,10]));
 });
+test('legacy saved Code Mode drafts migrate and explicit selections preserve literal text', async () => {
+ const migrate = (draft, codeMode) => storage.deserializeSession({...session(), draft, codeMode});
+ const legacy = migrate('/code Summarize this project');
+ assert.equal(legacy.codeMode, true);
+ assert.equal(legacy.draft, 'Summarize this project');
+ assert.equal(migrate('/code').draft, '');
+ assert.equal(migrate('/code').codeMode, true);
+ const literal = migrate('/code literal', false);
+ assert.equal(literal.codeMode, false);
+ assert.equal(literal.draft, '/code literal');
+ const ordinary = migrate('draft');
+ assert.equal(ordinary.codeMode, false);
+ const saved = await storage.serializeSession({...ordinary, draft:'/code typed later'});
+ assert.equal(storage.deserializeSession(saved).draft, '/code typed later');
+ assert.equal(storage.deserializeSession(saved).codeMode, false);
+});
+test('legacy Code Mode markers migrate only on user messages without an explicit mode', async () => {
+ const value = session();
+ value.messages = [
+  {id:'1', role:'user', content:'/code Summarize'},
+  {id:'2', role:'assistant', content:'/code Answer'},
+  {id:'3', role:'user', content:'/code literal', codeMode:false},
+  {id:'4', role:'user', content:'/code typed inside Code Mode', codeMode:true},
+  {id:'5', role:'user', content:'/CODE ordinary'},
+  {id:'6', role:'user', content:'/code\nordinary'},
+ ];
+ const decoded = storage.deserializeSession(value);
+ const saved = await storage.serializeSession(decoded);
+ assert.deepEqual(storage.deserializeSession(saved).messages, [
+  {id:'1', role:'user', content:'Summarize', codeMode:true},
+  ...value.messages.slice(1),
+ ]);
+});
 test('debounced writes coalesce and deletes cannot be resurrected by late saves', async () => {
  const calls = []; let release; const first = new Promise(resolve => {release=resolve;});
  const queue = new storage.SessionPersistence({saveSession:async value => {calls.push(['save',value.draft]);await first;},deleteSession:async id => {calls.push(['delete',id]);}}, 10000);

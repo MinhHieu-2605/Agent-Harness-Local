@@ -1,16 +1,20 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Lưu tùy chọn UI qua hàng đợi native đang có ===
 import { APPEARANCE_STORAGE_KEY, DEFAULT_APPEARANCE } from '../../config/appearance.config';
 import type { AppearancePreferences } from '../../config/appearance.config';
+import {APPROVAL_OPTIONS, DEFAULT_APPROVAL_MODE} from '../../config/chat.config';
+import type {ApprovalMode} from '../../config/chat.config';
 import { normalizeAppearance } from '../utils/appearance.util';
 import { persistStorageMutation, storageBootstrap } from '../services/sessionPersistence.service';
 
 // === [TẦNG 3 - BỐI CẢNH HỆ THỐNG & STORE]: Snapshot bất biến cho các cửa sổ React ===
-let snapshot = { preferences: DEFAULT_APPEARANCE, ready: false, error: '' };
+type Preferences = AppearancePreferences & {defaultApprovalMode: ApprovalMode};
+const defaultPreferences: Preferences = {...DEFAULT_APPEARANCE, defaultApprovalMode: DEFAULT_APPROVAL_MODE};
+let snapshot = { preferences: defaultPreferences, ready: false, error: '' };
 let nativeRate:AppearancePreferences['frameRate']|undefined;
 let nativeRateQueue:Promise<void>=Promise.resolve();
 const listeners = new Set<() => void>();
-const pending = new Map<keyof AppearancePreferences, AppearancePreferences[keyof AppearancePreferences]>();
-const revisions: Partial<Record<keyof AppearancePreferences, number>> = {};
+const pending = new Map<keyof Preferences, Preferences[keyof Preferences]>();
+const revisions: Partial<Record<keyof Preferences, number>> = {};
 export const getAppearance = () => snapshot;
 export function subscribeAppearance(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 function publish(next: typeof snapshot) {
@@ -19,16 +23,30 @@ function publish(next: typeof snapshot) {
   if(next.ready&&apply&&rate!==nativeRate){nativeRate=rate;nativeRateQueue=nativeRateQueue.catch(()=>{}).then(()=>apply(rate)).catch(error=>{if(snapshot.preferences.frameRate===rate)publish({...snapshot,error:String(error)});});}
   for(const listener of listeners)listener();
 }
-function cache(preferences: AppearancePreferences) { try { localStorage.setItem(APPEARANCE_STORAGE_KEY,JSON.stringify(preferences)); } catch { /* Native vẫn là nguồn chính khi cache trình duyệt không khả dụng. */ } }
+function normalizePreferences(value: unknown): Preferences {
+  const mode = value && typeof value === 'object' && 'defaultApprovalMode' in value ? value.defaultApprovalMode : undefined;
+  const defaultApprovalMode = APPROVAL_OPTIONS.find(option => option.id === mode)?.id ?? DEFAULT_APPROVAL_MODE;
+  return {...normalizeAppearance(value), defaultApprovalMode};
+}
+
+function cache(preferences: Preferences) { try { localStorage.setItem(APPEARANCE_STORAGE_KEY,JSON.stringify(preferences)); } catch { /* Native vẫn là nguồn chính khi cache trình duyệt không khả dụng. */ } }
 
 // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Chỉ ghi trường vừa thay đổi, không ghi đè folderModes ===
 export function updateAppearance(patch: Partial<AppearancePreferences>) {
-  for (const key of Object.keys(patch) as (keyof AppearancePreferences)[]) revisions[key]=(revisions[key] ?? 0)+1;
-  const preferences = normalizeAppearance({...snapshot.preferences,...patch});
+  updatePreferences(patch);
+}
+
+export function updateDefaultApprovalMode(defaultApprovalMode: ApprovalMode) {
+  updatePreferences({defaultApprovalMode});
+}
+
+function updatePreferences(patch: Partial<Preferences>) {
+  for (const key of Object.keys(patch) as (keyof Preferences)[]) revisions[key]=(revisions[key] ?? 0)+1;
+  const preferences = normalizePreferences({...snapshot.preferences,...patch});
   publish({preferences,ready:true,error:''}); cache(preferences);
   const save = window.desktop?.saveState;
   if (save) {
-    const keys = Object.keys(patch) as (keyof AppearancePreferences)[];
+    const keys = Object.keys(patch) as (keyof Preferences)[];
     const settings = Object.fromEntries(keys.map(key=>[key,preferences[key]]));
     for (const key of keys) pending.set(key,preferences[key]);
     void persistStorageMutation(`appearance:${keys.sort().join(',')}`,async()=>{
@@ -44,8 +62,8 @@ export function startAppearance() {
   const initialRevisions = {...revisions};
   const hydrate = (settings: unknown, started = {...revisions}) => {
     if (cancelled) return;
-    const newer = Object.fromEntries((Object.keys(revisions) as (keyof AppearancePreferences)[]).filter(key=>revisions[key]!==started[key]).map(key=>[key,snapshot.preferences[key]]));
-    const preferences=normalizeAppearance({...normalizeAppearance(settings),...newer,...Object.fromEntries(pending)});
+    const newer = Object.fromEntries((Object.keys(revisions) as (keyof Preferences)[]).filter(key=>revisions[key]!==started[key]).map(key=>[key,snapshot.preferences[key]]));
+    const preferences=normalizePreferences({...normalizePreferences(settings),...newer,...Object.fromEntries(pending)});
     publish({preferences,ready:true,error:''}); cache(preferences);
   };
   const load = async () => {

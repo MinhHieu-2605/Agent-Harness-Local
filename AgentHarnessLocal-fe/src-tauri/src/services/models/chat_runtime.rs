@@ -31,7 +31,10 @@ impl ChatRuntime {
     pub fn set_activities(&self,owner:&str,id:&str,request:&str,activities:Vec<crate::services::agent_types::AgentActivity>)->Option<ChatPartial> {
         let mut jobs=self.jobs.lock().ok()?;
         let active=jobs.get_mut(id).filter(|active|active.job.owner==owner&&active.job.request_id==request&&active.sender.is_some())?;
-        active.partial.activities=activities;active.partial.sequence+=1;Some(partial_snapshot(active))
+        stop_thinking(active);
+        active.partial.activities = activities;
+        active.partial.sequence += 1;
+        Some(partial_snapshot(active))
     }
 
     // Đặt chỗ trước khi FE xóa bản nháp, ngăn gửi trùng từ chat chính và chat tách.
@@ -69,6 +72,7 @@ impl ChatRuntime {
                     sequence: 0,
                     content: String::new(),
                     thinking: String::new(),
+                    thinking_active: false,
                     thinking_ms: None,
                     model_id: endpoint.model_id.clone(),
                     model_name: endpoint.model_name.clone(),
@@ -131,16 +135,11 @@ impl ChatRuntime {
         let active = jobs.get_mut(id).filter(|a| {
             a.job.owner == owner && a.job.request_id == request && a.sender.is_some()
         })?;
-        if !delta.thinking.is_empty()
-            && active.partial.content.is_empty()
-            && active.thinking_clock.is_none()
-        {
+        if !delta.thinking.is_empty() && active.thinking_clock.is_none() {
             active.thinking_clock = Some(Instant::now());
         }
         if !delta.content.is_empty() {
-            if let Some(clock) = active.thinking_clock.take() {
-                active.partial.thinking_ms = Some(clock.elapsed().as_millis() as u64);
-            }
+            stop_thinking(active);
         }
         active.partial.content.push_str(&delta.content);
         active.partial.thinking.push_str(&delta.thinking);
@@ -172,9 +171,7 @@ impl ChatRuntime {
             .get_mut(id)
             .filter(|a| a.job.owner == owner && a.job.request_id == request)
         {
-            if let Some(clock) = active.thinking_clock.take() {
-                active.partial.thinking_ms = Some(clock.elapsed().as_millis() as u64);
-            }
+            stop_thinking(active);
             if let Some(sender) = active.sender.take() {
                 let _ = sender.send(());
             }
@@ -228,11 +225,22 @@ impl ChatRuntime {
         }
     }
 }
-// Thời gian đo từ thinking delta đầu tới text delta đầu, không tính thời gian nạp model.
+// Chỉ cộng các đoạn model đang suy nghĩ, dừng lúc có văn bản hoặc chuyển sang công cụ.
+fn stop_thinking(active: &mut Active) {
+    if let Some(clock) = active.thinking_clock.take() {
+        active.partial.thinking_ms = Some(thinking_elapsed(active, clock));
+    }
+}
+
+fn thinking_elapsed(active: &Active, clock: Instant) -> u64 {
+    active.partial.thinking_ms.unwrap_or_default().saturating_add(clock.elapsed().as_millis() as u64)
+}
+
 fn partial_snapshot(active: &Active) -> ChatPartial {
     let mut partial = active.partial.clone();
+    partial.thinking_active = active.thinking_clock.is_some();
     if let Some(clock) = active.thinking_clock {
-        partial.thinking_ms = Some(clock.elapsed().as_millis() as u64);
+        partial.thinking_ms = Some(thinking_elapsed(active, clock));
     }
     partial
 }

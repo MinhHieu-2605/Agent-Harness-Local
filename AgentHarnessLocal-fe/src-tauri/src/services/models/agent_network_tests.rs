@@ -63,7 +63,16 @@ async fn sends_native_tools_to_each_fake_provider() {
         assert_eq!(result.calls.len(), 1);
         assert_eq!(result.calls[0].name, "list_files");
         let requests = handle.join().unwrap();
-        assert_eq!(requests[0]["tools"].as_array().unwrap().len(), 7);
+        let tools = requests[0]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 8);
+        assert!(tools.iter().any(|tool| {
+            let (name, schema) = if protocol == "anthropic" {
+                (&tool["name"], &tool["input_schema"])
+            } else {
+                (&tool["function"]["name"], &tool["function"]["parameters"])
+            };
+            name == "copy_file" && schema["required"] == json!(["source", "destination"])
+        }));
         if protocol == "openai" {
             assert_eq!(
                 chunks

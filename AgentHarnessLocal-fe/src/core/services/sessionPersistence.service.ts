@@ -28,6 +28,13 @@ export async function serializeSession(session: ChatSession): Promise<StoredSess
   const encode = async (items: ChatAttachment[]): Promise<StoredAttachment[]> => Promise.all(items.map(async item => ({ ...item, files: await Promise.all(item.files.map(encodeFile)) })));
   return { ...session, attachments: await encode(session.attachments), messages: await Promise.all(session.messages.map(async message => ({ ...message, ...(message.attachments ? { attachments: await encode(message.attachments) } : {}) }))) } as StoredSession;
 }
+const LEGACY_CODE_MODE_PREFIX = '/code ';
+
+function legacyCodeModePrompt(content: string): string | undefined {
+  const text = content.trimStart();
+  return text.startsWith(LEGACY_CODE_MODE_PREFIX) ? text.slice(LEGACY_CODE_MODE_PREFIX.length) : undefined;
+}
+
 // Khôi phục File thật; dữ liệu không đầy đủ gây lỗi thay vì tạo tệp rỗng.
 export function deserializeSession(session: StoredSession): ChatSession {
   if (!session || typeof session.id !== 'string' || !Array.isArray(session.messages) || !Array.isArray(session.attachments) || typeof session.draft !== 'string') throw new Error('Saved session is invalid.');
@@ -41,7 +48,26 @@ export function deserializeSession(session: StoredSession): ChatSession {
     if (value.relativePath) Object.defineProperty(file, 'webkitRelativePath', { value: value.relativePath });
     return file;
   }) }));
-  return { ...session, attachments: decode(session.attachments), messages: session.messages.map(message => ({ ...message, ...(message.attachments ? { attachments: decode(message.attachments) } : {}) })) } as ChatSession;
+  const migratedDraft = session.codeMode === undefined
+    ? (session.draft.trim() === '/code' ? '' : legacyCodeModePrompt(session.draft))
+    : undefined;
+  return {
+    ...session,
+    draft: migratedDraft ?? session.draft,
+    codeMode: session.codeMode ?? (migratedDraft !== undefined),
+    attachments: decode(session.attachments),
+    messages: session.messages.map(message => {
+      const migratedPrompt = message.role === 'user' && message.codeMode === undefined
+        ? legacyCodeModePrompt(message.content)
+        : undefined;
+      const { attachments, ...storedMessage } = message;
+      return {
+        ...storedMessage,
+        ...(migratedPrompt !== undefined ? { content: migratedPrompt, codeMode: true } : {}),
+        ...(attachments ? { attachments: decode(attachments) } : {}),
+      };
+    }),
+  };
 }
 
 type PersistenceBridge = Pick<Required<DesktopBridge>, 'saveSession' | 'deleteSession'>;

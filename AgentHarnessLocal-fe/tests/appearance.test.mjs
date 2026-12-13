@@ -12,6 +12,11 @@ test('Theme resolves exact local-time boundaries and overnight schedules',async(
 test('Preferences validate supported choices and reject equal schedule boundaries',async()=>{
  const {normalizeAppearance,isValidSchedule}=await server.ssrLoadModule('/src/core/utils/appearance.util.ts');
  assert.equal(normalizeAppearance({theme:'fake',language:'fr',dayStart:'25:00'}).theme,'dark');
+ const typography = normalizeAppearance({uiFont: 'dejavu-serif', uiFontSize: 18});
+ assert.equal(typography.uiFont, 'dejavu-serif');
+ assert.equal(typography.uiFontSize, 18);
+ assert.equal(normalizeAppearance({uiFont: 'unknown', uiFontSize: 50}).uiFont, 'inter');
+ assert.equal(normalizeAppearance({uiFont: 'unknown', uiFontSize: 50}).uiFontSize, 14);
  assert.equal(normalizeAppearance({language:'vi'}).language,'vi');assert.equal(normalizeAppearance({language:'fr'}).language,'en');
  assert.equal(isValidSchedule('07:00','07:00'),false);assert.equal(isValidSchedule('07:00','19:00'),true);
 });
@@ -24,7 +29,7 @@ test('Native preferences save only changed keys and a stale remote read cannot u
  let onRemote,resolveRemote,reads=0;const writes=[];
  globalThis.localStorage={setItem(){},getItem(){return null}};
  globalThis.window={addEventListener(){},removeEventListener(){},desktop:{
-  storageBootstrap:()=>++reads===1 ? Promise.resolve({settings:{theme:'dark',language:'en'}}) : new Promise(resolve=>{resolveRemote=resolve}),
+  storageBootstrap:()=>++reads===1 ? Promise.resolve({settings:{theme:'dark',language:'en',defaultApprovalMode:'assisted'}}) : new Promise(resolve=>{resolveRemote=resolve}),
   onPreferencesChanged:callback=>{onRemote=callback;return()=>{}},saveState:async state=>{writes.push(state)},
  }};
  let stop;
@@ -32,11 +37,14 @@ test('Native preferences save only changed keys and a stale remote read cannot u
   const store=await server.ssrLoadModule('/src/core/stores/appearance.store.ts');
   const {flushPendingStorage}=await server.ssrLoadModule('/src/core/services/sessionPersistence.service.ts');
   stop=store.startAppearance();await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(store.getAppearance().preferences.defaultApprovalMode,'assisted');
   store.updateAppearance({theme:'light'});await flushPendingStorage();assert.deepEqual(writes[0],{settings:{theme:'light'}});
-  onRemote();store.updateAppearance({theme:'scheduled'});await flushPendingStorage();
-  resolveRemote({settings:{theme:'dark',language:'vi'}});await new Promise(resolve=>setTimeout(resolve,0));
+  onRemote();store.updateAppearance({theme:'scheduled'});store.updateDefaultApprovalMode('full');await flushPendingStorage();
+  assert.deepEqual(writes.at(-1),{settings:{defaultApprovalMode:'full'}});
+  resolveRemote({settings:{theme:'dark',language:'vi',defaultApprovalMode:'ask'}});await new Promise(resolve=>setTimeout(resolve,0));
   assert.equal(store.getAppearance().preferences.theme,'scheduled');
   assert.equal(store.getAppearance().preferences.language,'vi');
+  assert.equal(store.getAppearance().preferences.defaultApprovalMode,'full');
  }finally{stop?.();globalThis.window=oldWindow;globalThis.localStorage=oldStorage;}
 });
 test('Language menu uses app popover styling and marks the selected language',async()=>{
@@ -45,4 +53,27 @@ test('Language menu uses app popover styling and marks the selected language',as
  const html=renderToStaticMarkup(createElement(LanguageMenu,{id:'language',value:'vi',onChange:()=>{}}));
  assert.doesNotMatch(html,/<select/);assert.match(html,/popover="auto"/);assert.match(html,/role="menuitemradio"[^>]*aria-checked="true"[^>]*data-language="vi"/);
  assert.match(html,/English/);assert.match(html,/Tiếng Việt/);assert.match(html,/icon--check/);
+});
+
+test('Diff colors accept only HEX RGB and fall back independently to the theme', async () => {
+ const {normalizeAppearance} = await server.ssrLoadModule('/src/core/utils/appearance.util.ts');
+ const preferences = normalizeAppearance({diffAddColor:'#216BC8', diffRemoveColor:'var(--color-danger)'});
+ assert.equal(preferences.diffAddColor, '#216bc8');
+ assert.equal(preferences.diffRemoveColor, null);
+ assert.equal(normalizeAppearance({}).diffAddColor, null);
+});
+
+test('Personalization renders both color controls, reset, and the shared diff preview', async () => {
+ const {createElement} = await import('react');
+ const {renderToStaticMarkup} = await import('react-dom/server');
+ const {PersonalizationSettings} = await server.ssrLoadModule('/src/components/shared/PersonalizationSettings.tsx');
+ const html = renderToStaticMarkup(createElement(PersonalizationSettings, {
+  colors:{diffAddColor:'#216bc8', diffRemoveColor:null},ready:true,error:'',onChange:()=>{},
+ }));
+ assert.doesNotMatch(html, /<input[^>]*type="color"/);
+ assert.match(html, /<button[^>]*class="diff-color-swatch"[^>]*aria-haspopup="dialog"[^>]*aria-label="Choose color for added lines"/);
+ assert.match(html, /aria-label="Hex color for removed lines"/);
+ assert.match(html, /Reset diff colors/);
+ assert.match(html, /agent-diff-remove/);
+ assert.match(html, /agent-diff-add/);
 });

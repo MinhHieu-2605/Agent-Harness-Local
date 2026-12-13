@@ -26,12 +26,15 @@ pub(super) fn window_action(
     target: String,
     action: String,
 ) -> Result<Value, String> {
-    allowed(&window)?;
-    if target != "main" && target != "chat" {
-        return Err("Invalid window target".into());
-    }
-    if window.label() == "chat" && target != "chat" {
-        return Err("Invalid window target".into());
+    if target == "code-window" {
+        if window.label() != target || window.window().label() != target {
+            return Err("Invalid window target".into());
+        }
+    } else {
+        allowed(&window)?;
+        if target != "main" && target != "chat" || window.label() == "chat" && target != "chat" {
+            return Err("Invalid window target".into());
+        }
     }
     let view = app.get_window(&target).ok_or("Window is closed")?;
     match action.as_str(){"minimize"=>view.minimize(),"maximize"=>if view.is_maximized().map_err(|e|e.to_string())? {view.unmaximize()} else {view.maximize()},"close"=>view.close(),"state"=>return Ok(json!({"target":target,"isMaximized":view.is_maximized().map_err(|e|e.to_string())?})),_=>return Err("Invalid window action".into())}.map_err(|e|e.to_string())?;

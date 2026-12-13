@@ -6,6 +6,7 @@ import { useTranslation } from '../effects/useTranslation.effect';
 import { lazy, Suspense, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {useChatDeletionUndo} from '../core/hooks/useChatDeletionUndo.hook';
+import type { ChatChangeSelection } from '../config/agentActivity.config';
 import type { ChatAttachmentKind, ChatPageContext } from '../config/chat.config';
 import type { CodeFileSource, DirectorySelection } from '../config/folder.config';
 import { NAVIGATION_ITEMS, SSH_ROUTE } from '../config/navigation.config';
@@ -19,6 +20,8 @@ import { useTerminal } from '../core/hooks/useTerminal.hook';
 import { SshSidebar } from '../components/shared/SshSidebar';
 import { TerminalPanel } from '../components/shared/TerminalPanel';
 import { BrowserWindow } from '../components/shared/BrowserWindow';
+import { useCodeWindow } from '../core/hooks/useCodeWindow.hook';
+import type { CodeWindowAction } from '../config/codeWindow.config';
 import { useFileViewer } from '../core/hooks/useFileViewer.hook';
 import { WorkspaceViewTabs } from '../components/shared/WorkspaceViewTabs';
 import { useProjectWorkspace } from '../core/hooks/useProjectWorkspace.hook';
@@ -42,6 +45,7 @@ import { Icon } from '../components/ui/Icon';
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: ID vùng panel cho thuộc tính aria-controls ===
 interface ProjectRequest { directory: DirectorySelection | null; }
 const CodeWindow = lazy(() => import('../components/shared/CodeWindow').then((module) => ({ default: module.CodeWindow })));
+const ChatChangesPanel = lazy(() => import('../components/shared/ChatChangesPanel').then(module => ({default: module.ChatChangesPanel})));
 const PANEL_IDS = { home: 'chat-sidebar', screen: 'screen-sidebar' } as const;
 
 export function MainLayout() {
@@ -56,6 +60,7 @@ export function MainLayout() {
   const projects = useProjectWorkspace();
   const { chat, workspace } = projects;
   const fileViewer = useFileViewer(workspace.activeProjectId);
+  const detachedCode = useCodeWindow(fileViewer, handleDetachedCodeAction, handleDockCode);
   const terminal=useTerminal(workspace.activeProjectId);
   const isSshPage = pathname === SSH_ROUTE;
   const ssh = useTerminal(null, false, true, isSshPage);
@@ -68,13 +73,15 @@ export function MainLayout() {
   const [panelOpenByPath, setPanelOpenByPath] = useState<Record<string, boolean>>({});
   const [showSshDialog, setShowSshDialog] = useState(false);
   const [browserMounted,setBrowserMounted]=useState(false);
+  const [changes, setChanges] = useState<{ sessionId: string; selection: ChatChangeSelection } | null>(null);
   const [isFolderOpen, setIsFolderOpen] = useState(false);
   const [isSshFolderOpen, setIsSshFolderOpen] = useState(false);
   const sshFolderOpen = isSshPage && isSshFolderOpen;
-  const visibleFolder = isSshPage ? sshFolderOpen : isFolderOpen;
   const sshFolderId = isSshPage ? ssh.activeSshRow?.tabs.find(tab => tab.ssh?.authenticated && tab.exitCode === null)?.id ?? null : null;
   const sshHomeLabel = t('Remote home');
-  const sshFolder = useSshFolder(sshFolderId, sshFolderOpen, sshHomeLabel);
+  const liveSshFolderIds = ssh.state.sessions.filter(tab => tab.ssh?.authenticated && tab.exitCode === null)
+    .map(tab => tab.id);
+  const sshFolder = useSshFolder(sshFolderId, sshFolderOpen, sshHomeLabel, liveSshFolderIds);
   const sshFiles = useSshFiles(ssh.activeSshRow?.profile.id ?? null, sshFolderId);
   const [folderError, setFolderError] = useState<string | null>(null);
   const [projectRequest, setProjectRequest] = useState<ProjectRequest | null>(null);
@@ -82,6 +89,9 @@ export function MainLayout() {
   // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Phiên chat thuộc Trang chủ; Settings có danh mục riêng ===
   const isHomePage = pathname === NAVIGATION_ITEMS[0].path;
   const isSettingsPage = pathname === '/settings';
+  const visibleChanges = changes && isHomePage && !terminalFull && fileViewer.view === 'chat'
+    && changes.sessionId === chat.activeSessionId ? changes.selection : null;
+  const visibleFolder = !visibleChanges && !isSettingsPage && (isSshPage ? sshFolderOpen : isFolderOpen);
   const settingsSection = getSettingsSection(new URLSearchParams(search).get('section'));
   const isCodeView = isHomePage && fileViewer.view === 'code';
   const isBrowserView=isHomePage && fileViewer.view==='browser';
@@ -96,7 +106,7 @@ export function MainLayout() {
   const detachedContext = chat.sessionContext(detachedChat.target?.sessionId ?? null);
   const chatUndo = useChatDeletionUndo(activeChat);
   const detachedUndo = useChatDeletionUndo(detachedContext);
-  const chatContext: ChatPageContext = {...activeChat, undo:chatUndo, onManageModels:()=>navigate(MODELS_SETTINGS_ROUTE)};
+  const chatContext: ChatPageContext = {...activeChat, undo:chatUndo, onManageModels:()=>navigate(MODELS_SETTINGS_ROUTE), onOpenProjectSource: handleOpenProjectSource, onReviewChanges: handleReviewChanges};
   const activeProject = chat.folders.find((project) => project.id === workspace.activeProjectId);
 
   // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Kéo panel chỉ cập nhật chiều rộng DOM ===
@@ -105,7 +115,16 @@ export function MainLayout() {
 
   // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Đóng mở bằng cùng một nút ===
   function handleSettingsSection(id: SettingsSectionId) { navigate(`/settings?section=${id}`); }
-  function handleOpenFile(source: CodeFileSource) { if (!source.projectId) workspace.selectPath(null); fileViewer.openFile(source); navigate('/'); }
+  function handleOpenFile(source: CodeFileSource) {
+    if (!source.projectId) workspace.selectPath(null);
+    fileViewer.openFile(source, !detachedCode.detached);
+    if (!detachedCode.detached) navigate('/');
+  }
+  function handleOpenProjectSource(projectId: string, citation: Parameters<typeof fileViewer.openProjectSource>[1]) {
+    workspace.selectPath(null);
+    fileViewer.openProjectSource(projectId, citation, !detachedCode.detached);
+    if (!detachedCode.detached) navigate('/');
+  }
   function handleSelectFile(path: string) {
     workspace.selectPath(path);
     const source = workspace.getFileSource(path);
@@ -115,7 +134,7 @@ export function MainLayout() {
     const location = fileViewer.getFileLocation(id);
     if (location?.projectId && workspace.openProject(location.projectId)) workspace.selectPath(location.path);
     else workspace.selectPath(null);
-    fileViewer.selectFile(id);
+    fileViewer.selectFile(id, !detachedCode.detached);
   }
   function handleCloseCodeFile(id: string) {
     const index = fileViewer.files.findIndex((file) => file.id === id);
@@ -124,6 +143,23 @@ export function MainLayout() {
     fileViewer.closeFile(id);
     if (nextId) handleSelectCodeFile(nextId); else workspace.selectPath(null);
   }
+  function handleDetachedCodeAction(action: Exclude<CodeWindowAction, { kind: 'dock' }>) {
+    if (action.kind === 'mode') { fileViewer.setFolderMode(action.mode); return; }
+    if (!fileViewer.files.some(file => file.id === action.id)) return;
+    switch (action.kind) {
+      case 'select': handleSelectCodeFile(action.id); break;
+      case 'close': handleCloseCodeFile(action.id); break;
+      case 'reload': fileViewer.reloadFile(action.id); break;
+      case 'edit': fileViewer.editFile(action.id, action.draft); break;
+      case 'save': void fileViewer.saveFile(action.id); break;
+    }
+  }
+
+  function handleDockCode() {
+    fileViewer.showCode();
+    navigate('/');
+  }
+
   function openSshDialog() { setShowSshDialog(true); }
   function closeSshDialog() { setShowSshDialog(false); }
   function handleShowSsh() { navigate(SSH_ROUTE); }
@@ -137,9 +173,9 @@ export function MainLayout() {
   }
   function handleShowBrowser() {setBrowserMounted(true);fileViewer.showBrowser();navigate('/');}
   function handleShowChat() { fileViewer.showChat(); navigate('/'); }
-  function handleShowCode() { if (fileViewer.activeId) handleSelectCodeFile(fileViewer.activeId); else fileViewer.showCode(); navigate('/'); }
-  function handleSelectChat(id: string) { chat.selectSession(id); handleShowChat(); }
-  function handleCreateChat(folderId: string | null = null) { chat.createSession(folderId); handleShowChat(); }
+  function handleShowCode() { if (fileViewer.activeId) handleSelectCodeFile(fileViewer.activeId); fileViewer.showCode(); navigate('/'); }
+  function handleSelectChat(id: string) { if (id !== chat.activeSessionId) setChanges(null); chat.selectSession(id); handleShowChat(); }
+  function handleCreateChat(folderId: string | null = null) { setChanges(null); chat.createSession(folderId); handleShowChat(); }
 
   function handleOpenFolder(selection: DirectorySelection) {
     setProjectRequest({ directory: selection });
@@ -173,8 +209,14 @@ export function MainLayout() {
     handleShowChat();
   }
 
+  function handleReviewChanges(selection: ChatChangeSelection) {
+    if (activeChat.session) setChanges({ sessionId: activeChat.session.id, selection });
+  }
   function handleToggleFolder() {
-    setIsFolderOpen((open) => !open);
+    if (visibleChanges) {
+      setChanges(null);
+      setIsFolderOpen(true);
+    } else setIsFolderOpen((open) => !open);
   }
 
   function handleOpenSshFile(path: string) {
@@ -202,7 +244,7 @@ export function MainLayout() {
 
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Thanh ngang chứa bộ chọn đính kèm; thanh dọc dùng MainNavigation, nội dung theo Outlet ===
   return (
-    <div ref={resize.shellRef} className={`app-shell${isPanelOpen ? '' : ' is-panel-closed'}${visibleFolder ? ' has-folder-window' : ''}`}>
+    <div ref={resize.shellRef} className={`app-shell${isPanelOpen ? '' : ' is-panel-closed'}${visibleFolder ? ' has-folder-window' : ''}${visibleChanges ? ' has-changes-window' : ''}`}>
       <header className="topbar" aria-label={t("Top navigation")}>
         <div className="topbar-toggle-slot">
           <button className="navigation-toggle" type="button" onClick={handleTogglePanel} aria-label={t(toggleLabel)} data-tooltip={t(toggleLabel)} aria-expanded={isPanelOpen} aria-controls={panelId}>
@@ -228,29 +270,46 @@ export function MainLayout() {
       {detachedChat.target && <DetachedChatWindow target={detachedChat.target} context={{...detachedContext,undo:detachedUndo,onManageModels:()=>navigate(MODELS_SETTINGS_ROUTE)}} />}
       {windowControls.error && <p className="chat-action-notice" role="alert">{windowControls.error}</p>}
       <TooltipLayer />
+      {detachedCode.error && <p className="chat-action-notice" role="alert">{t(detachedCode.error)}</p>}
       {fileViewer.storageError && <p className="chat-action-notice" role="alert">{fileViewer.storageError}</p>}
       {projects.storageError && <p className="chat-action-notice" role="alert">{projects.storageError}</p>}
       {chat.storageError && <p className="chat-action-notice" role="alert">{chat.storageError}{chat.conflictSessionIds.length > 0 && <button className="ui-button" type="button" onClick={() => chat.saveAsNewSession()}>{t("Save as new chat")}</button>}</p>}
       <main className="main-content">
         <div ref={pageMotion} className="workspace-main" hidden={terminalFull}>
         <div id="workspace-chat-view" className="workspace-route-view" hidden={isCodeView||isBrowserView}>
-        {!isHomePage && !isSshPage && <header className="screen-heading-toolbar"><FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} /></header>}
+        {!isHomePage && !isSshPage && !isSettingsPage && <header className="screen-heading-toolbar"><FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} /></header>}
         <Outlet context={isSshPage ? { ssh, sshFiles, showSshDialog, closeSshDialog, sshFolderOpen, toggleSshFolder: handleToggleSshFolder, refreshSshFolder: sshFolderId ? sshFolder.refresh : undefined } : { ...chatContext, headingActions: <>
           {chatContext.session && <ChatActions key={chatContext.session.id} session={chatContext.session} folders={chat.folders} onRename={chat.renameSession} onPin={chat.togglePin} onBranch={chat.branchSession} onArchive={chat.archiveSession} onDelete={chat.deleteSession} onMove={chat.moveSession} onOpenWindow={detachedChat.openWindow} />}
-          <FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} />
+          <FolderPanelToggle isOpen={visibleFolder} onToggle={handleToggleFolder} />
         </> }} />
         </div>
-        <div id="workspace-code-view" className="workspace-code-view" hidden={!isCodeView}>{(fileViewer.files.length > 0 || isCodeView) && <Suspense fallback={<p className="code-view-message">{t("Loading Code…")}</p>}><CodeWindow files={fileViewer.files} activeId={fileViewer.activeId} onSelect={handleSelectCodeFile} onClose={handleCloseCodeFile} onReload={fileViewer.reloadFile} onEdit={fileViewer.editFile} mode={fileViewer.mode} onMode={fileViewer.setFolderMode} onSave={fileViewer.saveFile} headingActions={<FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} />} /></Suspense>}</div>
+        <div id="workspace-code-view" className="workspace-code-view" hidden={!isCodeView}>
+          {detachedCode.detached && isCodeView && <section className="code-window">
+            <header className="code-window-heading code-detached-heading">
+              <FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} />
+            </header>
+            <div className="code-empty-state">
+              <p>{t('Code is open in a separate window.')}</p>
+              <button className="ui-button" type="button" onClick={detachedCode.detach}>{t('Show Code window')}</button>
+            </div>
+          </section>}
+          <div className="workspace-code-view" hidden={detachedCode.detached}>{(fileViewer.files.length > 0 || isCodeView) && <Suspense fallback={<p className="code-view-message">{t("Loading Code…")}</p>}><CodeWindow files={fileViewer.files} activeId={fileViewer.activeId} onSelect={handleSelectCodeFile} onClose={handleCloseCodeFile} onReload={fileViewer.reloadFile} onEdit={fileViewer.editFile} mode={fileViewer.mode} onMode={fileViewer.setFolderMode} onSave={fileViewer.saveFile} headingActions={<>
+        {detachedCode.available && <button className="ui-icon-button" type="button" onClick={detachedCode.detach}
+          aria-label={t('Open Code in separate window')} data-tooltip={t('Open Code in separate window')}><Icon name="open-window" /></button>}
+        <FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} />
+      </>} /></Suspense>}</div></div>
         <div id="workspace-browser-view" className="workspace-browser-view" hidden={!isBrowserView}>{browserMounted && <BrowserWindow active={isBrowserView&&!terminalFull} browser={browser} headingActions={<FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} />} />}</div>
         </div>
         {!isSshPage && <TerminalPanel controller={terminal} />}
       </main>
       {projectRequest && <ProjectDialog initialDirectory={projectRequest.directory} onConfirm={handleConfirmProject} onClose={handleCloseProjectDialog} />}
+      {visibleChanges && <Suspense fallback={null}><ChatChangesPanel messages={activeChat.session?.messages ?? []} selection={visibleChanges} restored={chatUndo.restored} onSelect={handleReviewChanges} onClose={() => setChanges(null)} /></Suspense>}
       {isSshPage ? <FolderWindow key="ssh" resizeHandle={<PanelResizeHandle handleRef={resize.folderHandleRef} side="folder" controls="folder-window" />}
         projectTitle={ssh.active?.title ?? t('Remote folder')} root={sshFolder.root} selectedPath={sshFolder.selectedPath}
         isOpen={sshFolderOpen} error={sshFolder.error} onExpand={sshFolder.expand} loading={sshFolder.loading}
-        loadingPaths={sshFolder.loadingPaths} onSelectPath={handleOpenSshFile} onRefresh={sshFolderId ? sshFolder.refresh : undefined}
-        onError={handleFolderError} onClose={handleCloseSshFolder} /> : <FolderWindow key="local" resizeHandle={<PanelResizeHandle handleRef={resize.folderHandleRef} side="folder" controls="folder-window" />} projectTitle={activeProject?.title} root={workspace.root} selectedPath={workspace.selectedPath} isOpen={isFolderOpen && !isSshPage} error={folderError ?? workspace.error} onExpand={workspace.loadBranch} loading={workspace.loading} loadingPaths={workspace.loadingPaths} onSelectPath={handleSelectFile} onOpenFolder={handleOpenFolder} onError={handleFolderError} onClose={handleCloseFolder} />}
+        loadingPaths={sshFolder.loadingPaths} expandedPaths={sshFolder.expandedPaths}
+        onToggleBranch={sshFolder.toggleBranch} treeKey={sshFolderId ?? undefined} onSelectPath={handleOpenSshFile} onRefresh={sshFolderId ? sshFolder.refresh : undefined}
+        onError={handleFolderError} onClose={handleCloseSshFolder} /> : <FolderWindow key="local" resizeHandle={<PanelResizeHandle handleRef={resize.folderHandleRef} side="folder" controls="folder-window" />} projectTitle={activeProject?.title} root={workspace.root} selectedPath={workspace.selectedPath} isOpen={visibleFolder} error={folderError ?? workspace.error} onExpand={workspace.loadBranch} loading={workspace.loading} loadingPaths={workspace.loadingPaths} onSelectPath={handleSelectFile} onOpenFolder={handleOpenFolder} onError={handleFolderError} onClose={handleCloseFolder} />}
     </div>
   );
 }

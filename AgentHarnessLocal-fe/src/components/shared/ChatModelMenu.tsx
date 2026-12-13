@@ -17,9 +17,9 @@ export function ChatModelMenu({models,value,onChange,onManageModels,disabled=fal
  function choose(modelId:string){menu.current?.hidePopover();onChange(modelId);trigger.current?.focus();}
  function manage(){menu.current?.hidePopover();onManageModels?.();}
  // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Tên model kèm tên server để phân biệt các endpoint ===
- return <><button type="button" ref={trigger} className="chat-model-menu-trigger" disabled={disabled} aria-label={t('Model')} aria-haspopup="menu" aria-expanded={open} aria-controls={id} popoverTarget={id} data-tooltip={selected?.name??t('No model configured')} style={{anchorName:anchor} as CSSProperties}><Icon name="file-code" /><span>{selected?.name??t('Select model')}</span></button>
+ return <><button type="button" ref={trigger} className="chat-model-menu-trigger" disabled={disabled} aria-label={t('Model')} aria-haspopup="menu" aria-expanded={open} aria-controls={id} popoverTarget={id} data-tooltip={selected?.name??t('No model configured')} style={{anchorName:anchor} as CSSProperties}><Icon name="chip" /><span>{selected?.name??t('Select model')}</span></button>
   <div ref={menu} id={id} popover="auto" role="menu" aria-label={t('Model')} className="ui-action-menu chat-model-menu" onToggle={e=>setOpen(e.currentTarget.matches(':popover-open'))} style={{positionAnchor:anchor} as CSSProperties}>
-   {models.map(m=><button type="button" role="menuitemradio" aria-checked={m.id===value} key={m.id} className="ui-menu-item" onClick={()=>choose(m.id)}><Icon name="file-code" /><span>{m.name}</span>{m.id===value&&<Icon name="check" />}</button>)}
+   {models.map(m=><button type="button" role="menuitemradio" aria-checked={m.id===value} key={m.id} className="ui-menu-item" onClick={()=>choose(m.id)}><Icon name="chip" /><span>{m.name}</span>{m.id===value&&<Icon name="check" />}</button>)}
    <button type="button" role="menuitem" className="ui-menu-item model-menu-settings" onClick={manage}><Icon name="plus" /><span>{t('Add model')}</span></button>
   </div></>;
 }

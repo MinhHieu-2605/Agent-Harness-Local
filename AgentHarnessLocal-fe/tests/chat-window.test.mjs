@@ -37,6 +37,88 @@ test('chưa có mô hình: ô chọn trống, nút gửi khóa, vẫn nhập b�
   assert.doesNotMatch(html, /<option\b/);
 });
 
+test('Code Mode toggles without editing the draft and still requires a message', () => {
+  const drafts = [];
+  const selections = [];
+  let sends = 0;
+  let toggle;
+  let input;
+  function Capture({ draft, codeMode, sending }) {
+    const form = ChatComposer({
+      draft, codeMode, sending, approvalMode: 'ask', modelId: 'test', models: [{ id: 'test', name: 'Test' }],
+      onDraftChange: value => drafts.push(value), onCodeModeChange: value => selections.push(value),
+      onApprovalChange: noop, onModelChange: noop, onSend: () => sends++,
+    });
+    const visit = node => {
+      if (!node?.props) return;
+      if (node.props.role === 'switch' && node.props.children?.[1]?.props?.children === 'Code Mode') toggle = node;
+      if (node.type === 'textarea') input = node;
+      for (const child of [node.props.children].flat()) visit(child);
+    };
+    visit(form);
+    return form;
+  }
+
+  const render = (draft, codeMode, sending) => renderToStaticMarkup(createElement(Capture, { draft, codeMode, sending }));
+  render('Summarize this project', false);
+  toggle.props.onClick();
+  assert.deepEqual(drafts, []);
+  assert.deepEqual(selections, [true]);
+
+  const selected = render('Summarize this project', true);
+  assert.equal(toggle.props['aria-checked'], true);
+  assert.equal(input.props.value, 'Summarize this project');
+  assert.doesNotMatch(selected, /\/code/);
+  toggle.props.onClick();
+  assert.deepEqual(selections, [true, false]);
+
+  const empty = render('', true);
+  assert.match(empty, /aria-label="Send message"[^>]*disabled=""/);
+  input.props.onKeyDown({ key: 'Enter', nativeEvent: {}, preventDefault: noop });
+  assert.equal(sends, 0);
+
+  render('/code is literal text', false);
+  assert.equal(toggle.props['aria-checked'], false);
+  assert.equal(input.props.value, '/code is literal text');
+  input.props.onKeyDown({ key: 'Enter', nativeEvent: {}, preventDefault: noop });
+  assert.equal(sends, 1);
+
+  render('', true, true);
+  assert.equal(toggle.props.disabled, true);
+});
+
+test('Code Mode selection follows the chat when switching and can start an empty chat', () => {
+  let firstId;
+  function Scenario() {
+    const chat = useChatSessions();
+    const [step, setStep] = useState(0);
+    const context = chat.sessionContext(chat.activeSessionId);
+    if (step === 0) {
+      context.onCodeModeChange?.(true);
+    } else if (step === 1) {
+      assert.equal(context.session?.codeMode, true);
+      assert.equal(context.session.draft, '');
+      firstId = context.session.id;
+      context.onDraftChange('Summarize this project');
+      chat.createSession();
+    } else if (step === 2) {
+      assert.equal(context.session.codeMode, false);
+      chat.selectSession(firstId);
+    } else if (step === 3) {
+      assert.equal(context.session.codeMode, true);
+      assert.equal(context.session.draft, 'Summarize this project');
+      context.onCodeModeChange(false);
+    } else {
+      assert.equal(context.session.codeMode, false);
+      assert.equal(context.session.draft, 'Summarize this project');
+      return createElement('span', null, 'verified');
+    }
+    setStep(step + 1);
+    return null;
+  }
+  assert.equal(renderToStaticMarkup(createElement(Scenario)), '<span>verified</span>');
+});
+
 test('menu có đúng ba chế độ và đánh dấu lựa chọn hiện tại', () => {
   const html = renderToStaticMarkup(createElement(ChatPermissionMenu, { value: 'assisted', onChange: noop }));
   for (const label of ['Ask for approval', 'Approve for me', 'Full access']) assert.ok(html.includes(label));
@@ -161,4 +243,52 @@ test('message time is below the content at the footer; interrupted label is omit
   const html=renderToStaticMarkup(createElement(ChatMessageItem,{message:{id:role,role,content:'Body text',modelName:'Qwen',createdAt:Date.UTC(2026,11,12,12,34),interrupted:true},onCopy:async()=>{}}));
   assert.ok(html.indexOf('Body text')<html.indexOf('<footer'));assert.match(html,/<footer class="chat-message-footer"><time/);assert.doesNotMatch(html,/Response interrupted|chat-partial-note/);
  }
+});
+
+test('the default approval mode seeds new sessions and leaves existing sessions unchanged', async () => {
+  const {updateDefaultApprovalMode} = await server.ssrLoadModule('/src/core/stores/appearance.store.ts');
+  const previousWindow = globalThis.window;
+  const previousStorage = globalThis.localStorage;
+  globalThis.window = {};
+  globalThis.localStorage = {setItem() {}};
+  updateDefaultApprovalMode('assisted');
+  let existingId;
+  function Scenario() {
+    const chat = useChatSessions();
+    const [step, setStep] = useState(0);
+    if (step === 0) {
+      existingId = chat.createSession();
+      setStep(1);
+    } else if (step === 1) {
+      assert.equal(chat.sessions[0].approvalMode, 'assisted');
+      updateDefaultApprovalMode('full');
+      chat.createSession('project');
+      setStep(2);
+    } else {
+      assert.equal(chat.sessions[0].approvalMode, 'full');
+      assert.equal(chat.sessions[0].folderId, 'project');
+      assert.equal(chat.sessions.find(session => session.id === existingId).approvalMode, 'assisted');
+    }
+    return createElement('span', null, step === 2 ? 'verified' : 'pending');
+  }
+  try {
+    assert.equal(renderToStaticMarkup(createElement(Scenario)), '<span>verified</span>');
+  } finally {
+    updateDefaultApprovalMode('ask');
+    globalThis.window = previousWindow;
+    globalThis.localStorage = previousStorage;
+  }
+});
+
+test('permission settings render the selected default and a comparison of all three modes', async () => {
+  const {PermissionsSettings} = await server.ssrLoadModule('/src/components/shared/PermissionsSettings.tsx');
+  const html = renderToStaticMarkup(createElement(PermissionsSettings, {value:'assisted', ready:true, error:'', onChange:noop}));
+  assert.match(html, /checked="" value="assisted"/);
+  assert.doesNotMatch(html, /Existing chats keep their selected approval mode/);
+  assert.match(html, /<th scope="col" data-selected="true" aria-label="Approve for me"/);
+  const deletion = html.match(/<tr><th scope="row">Delete files<\/th>(.*?)<\/tr>/)?.[1];
+  assert.deepEqual([...deletion.matchAll(/data-tone="([^"]+)"/g)].map(match => match[1]), ['approval', 'approval', 'allowed']);
+  assert.match(deletion, /<td data-selected="true"><span class="permission-status" data-tone="approval"/);
+  const outside = html.match(/<tr><th scope="row">Access outside the project, host shell or network<\/th>(.*?)<\/tr>/)?.[1];
+  assert.equal([...outside.matchAll(/data-tone="blocked"/g)].length, 3);
 });

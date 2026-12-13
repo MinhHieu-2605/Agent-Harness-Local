@@ -37,7 +37,8 @@
 :root[data-motion="off"] .chat-thinking.is-thinking>summary>.icon:first-child,
 :root[data-motion="reduced"] .chat-thinking.is-thinking>summary>.icon:first-child {animation:none;}
 @media(prefers-reduced-motion:reduce){.chat-thinking.is-thinking>summary>.icon:first-child{animation:none;}}
-.chat-code-actions {display:flex;align-items:center;gap:var(--space-2);}
+.chat-code-block>summary>span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.chat-code-actions {display:flex;align-items:center;gap:var(--space-2);flex-shrink:0;}
 .chat-code-actions .ui-icon-button:disabled {opacity:.4;cursor:default;}
 
 /* Code và kết quả có thể thu gọn độc lập, cùng ngôn ngữ hoạt động của Thinking. */

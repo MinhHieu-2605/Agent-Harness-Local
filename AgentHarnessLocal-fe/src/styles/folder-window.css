@@ -17,7 +17,7 @@
 .file-tree-directory[open] > summary > .file-tree-chevron { transform: rotate(90deg); }
 .file-tree-directory[open] > summary > .file-tree-folder-closed,
 .file-tree-directory:not([open]) > summary > .file-tree-folder-open { display: none; }
-.folder-window-empty, .file-tree-unreadable { color: var(--color-secondary); font-size: var(--font-caption); }
+.folder-window-status, .file-tree-unreadable { color: var(--color-secondary); font-size: var(--font-caption); }
 .folder-window-error { margin: 0; padding: var(--space-control-inline); line-height: 1.5; color: var(--color-secondary); }
 .file-tree-unreadable { color: var(--color-secondary); font-size: var(--font-caption); }
 .folder-window-error { color: var(--color-danger); }

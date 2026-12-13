@@ -13,6 +13,7 @@
 @import './chat-window.css';
 @import './chat-markdown.css';
 @import './agent-activity.css';
+@import './chat-changes.css';
 @import './code-window.css';
 @import './settings.css';
 @import './models.css';
