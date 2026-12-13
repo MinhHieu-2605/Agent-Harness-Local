@@ -122,6 +122,7 @@ async fn post(
     if let Some(decoder) = decoder {
         let (content, thinking) = decoder.finish(emit)?;
         Ok(ChatReply {
+            activities:vec![],
             thinking_ms: None,
             content,
             thinking: (!thinking.is_empty()).then_some(thinking),

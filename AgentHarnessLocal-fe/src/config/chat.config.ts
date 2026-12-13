@@ -1,8 +1,9 @@
-import type {CodeRunHandle} from './codeRun.config';
-import type {ChatPartial} from './chatApi.config';
+import type {CodeRunHandle,StoredCodeRun} from './codeRun.config';
+import type {AgentActivity,ChatPartial} from './chatApi.config';
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Dữ liệu FE của panel; core/hooks/useChatSessions.hook.ts quản lý thao tác ===
 export interface ChatSession {
   revision?: number;
+  codeRuns?:StoredCodeRun[];
   id: string;
   title: string;
   titleMode?: 'auto' | 'custom';
@@ -30,6 +31,7 @@ export const AUTO_CHAT_TITLE_LENGTH = 60;
 export type ApprovalMode = 'ask' | 'assisted' | 'full';
 
 export interface ChatMessage {
+  activities?:AgentActivity[];
   id: string;
   role: 'user' | 'assistant';
   content: string;
@@ -50,7 +52,15 @@ export interface ChatModel {
   thinking?: boolean;
 }
 
+export interface ChatDeletionUndo {
+  available: ReadonlySet<string>;
+  restored: ReadonlySet<string>;
+  restore: (activityId: string) => Promise<void>;
+}
+
 export interface ChatPageContext {
+  undo?: ChatDeletionUndo;
+  onRespondApproval?:(activityId:string,allow:boolean)=>Promise<void>;
   loading?: boolean;
   sending?:boolean;
   partial?:ChatPartial;
@@ -101,3 +111,5 @@ export const CHAT_WELCOME_PROMPTS = [
 ] as const;
 
 export const CHAT_SCROLL_END_TOLERANCE=1;
+export const CHAT_SCROLL_JUMP_THRESHOLD = 96;
+export const CHAT_QUESTION_PREVIEW_LENGTH = 120;

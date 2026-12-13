@@ -106,6 +106,7 @@ pub fn reply(
         return Err(invalid());
     }
     Ok(ChatReply {
+            activities:vec![],
         thinking_ms: None,
         content,
         thinking,

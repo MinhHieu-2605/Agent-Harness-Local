@@ -64,6 +64,40 @@ impl Terminals {
         }
         Ok(meta)
     }
+    /// Only the native agent executor calls this after consuming a matching permit.
+    pub fn run_agent_code(
+        &self,
+        project: Option<&std::path::Path>,
+        private: &[PathBuf],
+        shell: &str,
+        code: &str,
+    ) -> Result<TerminalMeta, String> {
+        let bwrap = executable("bwrap").ok_or("Install Bubblewrap to run agent commands.")?;
+        let extension = match shell {
+            "bash" => "sh",
+            "powershell" => "ps1",
+            _ => return Err("Unsupported agent shell".into()),
+        };
+        let runtime = shell_path(shell).ok_or("Agent shell is unavailable")?;
+        let sandbox = CodeSandbox::prepare_agent_box(project, private)?;
+        let script = sandbox.script(extension, code)?;
+        let command = sandbox.command(&bwrap, &runtime, shell, extension, &script)?;
+        let session = self.spawn(None, sandbox.workspace.clone(), shell, command, true)?;
+        let meta = session.metadata();
+        let attached = match session.cleanup.lock() {
+            Ok(mut cleanup) => {
+                *cleanup = Some(Box::new(sandbox));
+                true
+            }
+            Err(_) => false,
+        };
+        if !attached {
+            session.terminate();
+            let _ = self.close(&meta.id, true);
+            return Err("Agent box cleanup unavailable".into());
+        }
+        Ok(meta)
+    }
     #[cfg(test)]
     pub fn run_directory(&self, id: &str) -> PathBuf {
         PathBuf::from(self.get(id).unwrap().metadata().cwd)

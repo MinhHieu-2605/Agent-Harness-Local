@@ -7,6 +7,8 @@ export interface NavigationItem {
   readonly icon: IconName;
 }
 
+export const SSH_ROUTE = '/ssh';
+
 export const NAVIGATION_ITEMS = [
   { path: '/', label: 'Home', icon: 'home' },
   { path: '/library', label: 'Library', icon: 'library' },

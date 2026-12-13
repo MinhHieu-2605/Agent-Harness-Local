@@ -110,3 +110,117 @@ fn sandbox_symlinks_environment_and_network_do_not_expose_host_data(){
  let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let port=listener.local_addr().unwrap().port();
  let code=format!("import os,socket\nfrom pathlib import Path\nassert Path('inside-link').read_text() == 'INSIDE'\nassert not Path('outside-link').exists()\nassert not Path('/var/run/docker.sock').exists()\nassert os.environ['HOME'] == '/home/sandbox'\nassert '/home/minhhieu' not in os.environ.get('PATH','')\ns=socket.socket();s.settimeout(1);assert s.connect_ex(('127.0.0.1',{port})) != 0\nprint('BOUNDARY_'+'OK')");let manager=Terminals::default();let meta=manager.run_code(Some("project".into()),source.clone(),"python",&code).unwrap();let run=manager.get(&meta.id).unwrap();run.resize(100,24).unwrap();output_until(&run,"BOUNDARY_OK");manager.shutdown();std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn ssh_connection_uses_fixed_argument_positions_and_rejects_invalid_input() {
+    let mut connection = super::SshConnection {
+        name: String::new(),
+        host: "2001:db8::1".into(),
+        username: "deploy".into(),
+        port: 2222,
+    };
+    assert_eq!(
+        connection.args().unwrap(),
+        ["-t", "-e", "none", "-o", "StrictHostKeyChecking=ask", "-l", "deploy", "-p", "2222", "--", "2001:db8::1"]
+    );
+    for invalid_host in ["-oProxyCommand=example", "name@host", "host name", "host;name", ""] {
+        connection.host = invalid_host.into();
+        assert!(connection.args().is_err());
+    }
+    connection.host = "server.example".into();
+    connection.username = "-invalid".into();
+    assert!(connection.args().is_err());
+    connection.username = "deploy".into();
+    connection.port = 0;
+    assert!(connection.args().is_err());
+}
+
+#[test]
+fn python_command_from_bash_runs_project_file_in_manual_and_agent_boxes() {
+ let source=std::env::temp_dir().join(format!("apex-python-alias-{}",uuid::Uuid::new_v4()));std::fs::create_dir(&source).unwrap();
+ let script="import sys\nprint('PYTHON_ALIAS_OK', ' '.join(sorted(sys.argv[1].split())))\n";
+ std::fs::write(source.join("sort_words.py"),script).unwrap();
+ for agent in [false,true] {
+  let manager=Terminals::default();let command="python sort_words.py 'world hello'";
+  let meta=if agent {manager.run_agent_code(Some(&source),&[],"bash",command)}else{manager.run_code(Some("project".into()),source.clone(),"bash",command)}.unwrap();
+  let directory=manager.run_directory(&meta.id);let session=manager.get(&meta.id).unwrap();session.resize(100,24).unwrap();
+  let output=output_until(&session,"PYTHON_ALIAS_OK hello world");assert!(output.contains("PYTHON_ALIAS_OK hello world"),"{output}");
+  let until=Instant::now()+Duration::from_secs(4);while session.metadata().exit_code.is_none()&&Instant::now()<until{std::thread::sleep(Duration::from_millis(20));}
+  assert_eq!(session.metadata().exit_code,Some(0));manager.close(&meta.id,true).unwrap();assert!(!directory.exists());
+ }
+ assert_eq!(std::fs::read_to_string(source.join("sort_words.py")).unwrap(),script);std::fs::remove_dir_all(source).unwrap();
+}
+
+#[test]
+fn ssh_refusal_retains_server_and_output_and_reconnect_replaces_its_session() {
+    if shell_path("ssh").is_none() {
+        return;
+    }
+    let vacant_port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let connection = SshConnection {
+        name: "Loopback fixture".to_owned(),
+        host: "127.0.0.1".to_owned(),
+        username: "fixture".to_owned(),
+        port: vacant_port.local_addr().unwrap().port(),
+    };
+    // Không gọi máy thật. Giải phóng cổng vừa cấp để kiểm tra lỗi kết nối nội bộ.
+    drop(vacant_port);
+    let terminals = Terminals::default();
+    let home = std::env::temp_dir();
+    let first = terminals.create_ssh(home.clone(), connection.clone(), false).unwrap();
+    let active = terminals.get(&first.id).unwrap();
+    assert_eq!(first.title, "Loopback fixture");
+    assert_eq!(terminals.create_ssh(home.clone(), connection.clone(), false).unwrap().id, first.id);
+    active.resize(80, 24).unwrap();
+    output_until(&active, "127.0.0.1");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while active.metadata().exit_code.is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(active.metadata().exit_code, Some(255));
+    active.resize(100, 30).unwrap();
+    let second = terminals.create_ssh(home, connection, false).unwrap();
+    assert_ne!(first.id, second.id);
+    assert!(terminals.get(&first.id).is_err());
+    assert_eq!(terminals.list().len(), 1);
+}
+
+#[test]
+fn ssh_new_tab_keeps_the_existing_session_and_gets_its_own_pty() {
+    if shell_path("ssh").is_none() { return; }
+    let server = SshConnection {
+        name: "Fixture".to_owned(), host: "127.0.0.1".to_owned(),
+        username: "fixture".to_owned(), port: 22,
+    };
+    let terminals = Terminals::default();
+    let home = std::env::temp_dir();
+    // Giữ hai tiến trình tại gate để kiểm tra vòng đời tab mà không kết nối mạng.
+    let first = terminals.create_ssh(home.clone(), server.clone(), false).unwrap();
+    let second = terminals.create_ssh(home, server, true).unwrap();
+    assert_ne!(first.id, second.id);
+    assert_ne!(terminals.get(&first.id).unwrap().pid, terminals.get(&second.id).unwrap().pid);
+    assert_eq!(first.ssh.unwrap().tab_number, 1);
+    assert_eq!(second.ssh.unwrap().tab_number, 2);
+    terminals.close(&first.id, true).unwrap();
+    assert_eq!(terminals.get(&second.id).unwrap().metadata().exit_code, None);
+}
+
+#[test]
+fn ssh_password_dialog_routes_once_and_never_echoes_the_secret() {
+    let terminals = Terminals::default();
+    let mut command = CommandBuilder::new("/bin/sh");
+    command.args(["-c", "stty -echo; printf 'fixture@localhost\\047s pass'; sleep 0.1; printf 'word: '; IFS= read -r value; stty echo; if [ \"$value\" = 'private-fixture' ]; then printf 'AUTH_OK\\n'; fi"]);
+    let ssh = io::SshSession::new(
+        SshConnection { name: "Fixture".into(), host: "localhost".into(), username: "fixture".into(), port: 22 },
+        b"auth-marker".to_vec(), crate::services::ssh_folders::SshSocket::new().unwrap(), 1,
+    );
+    let session = terminals.spawn_session(None, std::env::temp_dir(), "ssh", command, false, Some(ssh)).unwrap();
+    output_until(&session, "password:");
+    let metadata = serde_json::to_value(session.metadata()).unwrap();
+    let prompt = metadata["ssh"]["passwordPrompt"].as_u64().unwrap() as u32;
+    assert!(session.respond_ssh_password(prompt + 1, Some("private-fixture".into())).is_err());
+    session.respond_ssh_password(prompt, Some("private-fixture".into())).unwrap();
+    assert!(session.respond_ssh_password(prompt, Some("private-fixture".into())).is_err());
+    let output = output_until(&session, "AUTH_OK");
+    assert!(!output.contains("private-fixture"));
+}

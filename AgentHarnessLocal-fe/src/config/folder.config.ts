@@ -6,15 +6,22 @@ import type { TerminalBridge } from './terminal.config';
 import type { BrowserRequest, BrowserSnapshot } from './browser.config';
 import type { StoredSession, StorageBootstrap, StorageState } from './storage.config';
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Dữ liệu thư mục độc lập với API chọn file của trình duyệt ===
+export const SSH_OPEN_FILE_LIMIT = 24;
+export const FOLDER_SYNC_INTERVAL_MS = 500;
+export interface RemoteFilePreview {content: string; size: number; version: string;}
+export interface RemoteFolderEntry {name: string; directory: boolean;}
+
 export interface DirectoryEntry {
   relativePath: string;
   kind: 'directory' | 'file';
+  listingVersion?: string;
   unreadable?: boolean;
   loaded?: boolean;
 }
 
 export interface BrowserReadableFile { getFile: () => Promise<File>; }
 export interface DirectorySelection {
+  listingVersion?: string;
   workspaceId?: string;
   fileSources?: Record<string, File | BrowserReadableFile>;
   name: string;
@@ -75,6 +82,9 @@ export type CodeToken = { type: 'text'; value: string } | { type: 'element'; cla
 // Bridge desktop chỉ trao đổi dữ liệu; không cho renderer truy cập Node trực tiếp.
 export interface DesktopBridge {
   terminal?: TerminalBridge;
+  saveSshFile?: (id: string, path: string, content: string, expected: string) => Promise<RemoteFilePreview>;
+  readSshFile?: (id: string, path: string) => Promise<RemoteFilePreview>;
+  listSshFolder?: (id: string, path: string) => Promise<RemoteFolderEntry[]>;
   chat?:ChatApiBridge;
   testModelConnection?:TestConnection;
   testModel?:TestModel;
@@ -95,7 +105,8 @@ export interface DesktopBridge {
   setUiFrameRate?: (frameRate:FrameRate)=>Promise<void>;
   saveState?: (state: StorageState) => Promise<void>;
   reopenProject?: (projectId: string) => Promise<DirectorySelection>;
-  listDirectory?: (request: { workspaceId: string; relativePath: string }) => Promise<{ entries: DirectoryEntry[] }>;
+  onWorkspaceChanged?: (callback: (change: { projectId: string; relativeParent: string }) => void) => () => void;
+  listDirectory?: (request: { workspaceId: string; relativePath: string; listingVersion?: string }) => Promise<{ entries: DirectoryEntry[]; listingVersion?: string } | { unchanged: true; listingVersion: string }>;
   onStorageChanged?: (callback: (id?: string) => void) => () => void;
   pickFile: () => Promise<{ fileId: string; name: string; path: string } | null>;
   writeFile: (request: { fileId?: string; workspaceId?: string; relativePath?: string; content: string; expectedVersion: string }) => Promise<CodeFileResult>;

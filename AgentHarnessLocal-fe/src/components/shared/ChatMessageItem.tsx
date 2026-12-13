@@ -1,15 +1,16 @@
 import type {CodeRunHandle} from '../../config/codeRun.config';
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Tin nhắn chỉ hiển thị dữ liệu và gọi callback được truyền vào ===
 import {useContext,useEffect,useRef,useState} from 'react';
-import type {ChatMessage} from '../../config/chat.config';
+import type {ChatDeletionUndo, ChatMessage} from '../../config/chat.config';
 import {messageTime} from '../../core/utils/messageTime.util';
 import {UiLanguageContext,useTranslation} from '../../effects/useTranslation.effect';
 import {Icon} from '../ui/Icon';
+import {AgentActivityCard} from './AgentActivityCard';
 import {ChatThinking} from './ChatThinking';
 import {ChatMarkdown} from './ChatMarkdown';
 import {ChatAttachmentList} from './ChatAttachmentList';
-interface Props {onRunCode?:(code:string,language:string)=>Promise<CodeRunHandle>;message:ChatMessage;streaming?:boolean;thinkingActive?:boolean;disabled?:boolean;onCopyCode?:(text:string)=>Promise<void>;onCopy?:(id:string)=>Promise<void>;onRegenerate?:()=>void;}
-export function ChatMessageItem({message,streaming=false,thinkingActive=false,disabled=false,onCopy,onCopyCode,onRunCode,onRegenerate}:Props){
+interface Props {undo?:ChatDeletionUndo;approvalSessionId?:string;onRespondApproval?:(activityId:string,allow:boolean)=>Promise<void>;onRunCode?:(code:string,language:string)=>Promise<CodeRunHandle>;message:ChatMessage;streaming?:boolean;thinkingActive?:boolean;disabled?:boolean;onCopyCode?:(text:string)=>Promise<void>;onCopy?:(id:string)=>Promise<void>;onRegenerate?:()=>void;}
+export function ChatMessageItem({message,undo,streaming=false,thinkingActive=false,disabled=false,onCopy,onCopyCode,onRunCode,onRegenerate,onRespondApproval,approvalSessionId}:Props){
  // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Phản hồi clipboard thuộc đúng tin đang hiển thị ===
  const t=useTranslation(),language=useContext(UiLanguageContext),alive=useRef(true);
  const [copied,setCopied]=useState(false),[copying,setCopying]=useState(false),[error,setError]=useState('');
@@ -19,10 +20,11 @@ export function ChatMessageItem({message,streaming=false,thinkingActive=false,di
  // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Copy chỉ chạy khi nhấn icon ===
  async function copy(){if(!onCopy||copying)return;setCopying(true);setError('');try{await onCopy(message.id);if(alive.current)setCopied(true);}catch{if(alive.current){setCopied(false);setError('Could not copy message.');}}finally{if(alive.current)setCopying(false);}}
  // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Icon và tooltip dùng chuẩn chung, giờ nằm ở chân tin nhắn bên trái ===
- return <li className={`chat-message chat-message--${message.role}`}>
+ return <li data-chat-message-id={message.id} className={`chat-message chat-message--${message.role}`}>
   {message.role==='assistant'&&<div className="chat-message-heading"><span className="chat-message-author">{author}</span></div>}
   {message.thinking&&<ChatThinking content={message.thinking} durationMs={message.thinkingMs} active={thinkingActive} onCopyCode={onCopyCode}/> }
   {message.content&&(message.role==='assistant'?<ChatMarkdown content={message.content} onCopyCode={onCopyCode} onRunCode={onRunCode} runDisabledReason={streaming?'Code is still being generated.':undefined}/>:<div className="chat-message-content">{message.content}</div>)}
+  {message.activities?.map(activity=><AgentActivityCard key={activity.id} activity={activity} restored={undo?.restored.has(activity.id)} undoDisabled={disabled||streaming} onUndo={undo?.available.has(activity.id)?undo.restore:undefined} onRespondApproval={streaming&&activity.sessionId===approvalSessionId&&activity.requestId===message.id?onRespondApproval:undefined}/>)}
   {message.attachments&&<ChatAttachmentList attachments={message.attachments}/>}
   {(time||onCopy&&message.content||onRegenerate)&&<footer className="chat-message-footer">
    {time&&<time className="chat-message-time" dateTime={time.iso} data-tooltip={time.full}>{time.short}</time>}

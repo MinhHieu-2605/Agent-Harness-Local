@@ -19,12 +19,13 @@ interface FolderWindowProps {
   isOpen: boolean;
   error: string | null;
   onSelectPath: (path: string) => void;
-  onOpenFolder: (selection: DirectorySelection) => void;
+  onRefresh?: () => void;
+  onOpenFolder?: (selection: DirectorySelection) => void;
   onError: (message: string) => void;
   onClose: () => void;
 }
 
-export function FolderWindow({ onExpand, loading, loadingPaths, resizeHandle, root, projectTitle, selectedPath, isOpen, error, onSelectPath, onOpenFolder, onError, onClose }: FolderWindowProps) {
+export function FolderWindow({ onExpand, loading, loadingPaths, resizeHandle, root, projectTitle, selectedPath, isOpen, error, onSelectPath, onOpenFolder, onRefresh, onError, onClose }: FolderWindowProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
   const t = useTranslation();
   const presence=useMotionPresence<HTMLElement>(isOpen,'right');
@@ -39,12 +40,14 @@ export function FolderWindow({ onExpand, loading, loadingPaths, resizeHandle, ro
       <header className="folder-window-heading">
         <h2 data-tooltip={title}><Icon name="folder" /><span>{title}</span></h2>
         <div className="folder-window-actions">
-          <FolderPicker onSelect={onOpenFolder} onError={onError} iconOnly />
+          {onOpenFolder && <FolderPicker onSelect={onOpenFolder} onError={onError} iconOnly />}
+          {onRefresh && <button className="ui-icon-button" type="button" disabled={loading} onClick={onRefresh}
+            aria-label={t("Refresh remote folder")} data-tooltip={t("Refresh remote folder")}><Icon name="refresh" /></button>}
           <button className="ui-icon-button" type="button" onClick={onClose} aria-label={t("Close folder window")} data-tooltip={t("Close folder window")}><Icon name="close" /></button>
         </div>
       </header>
       {loading && <p className="folder-window-empty" role="status">{t("Loading folder…")}</p>}
-      {error && <p className="folder-window-error" role="alert">{error}</p>}
+      {error && <p className="folder-window-error" role="alert">{t(error)}</p>}
       <div className="file-tree-scroll">
         {root && <ul className="file-tree-root" aria-label={t("File tree")}><FileTreeItem key={root.path} node={root} isRoot selectedPath={selectedPath} onSelect={onSelectPath} onExpand={onExpand} loadingPaths={loadingPaths} /></ul>}
         {isEmpty && <p className="folder-window-empty">{t("Empty folder")}</p>}

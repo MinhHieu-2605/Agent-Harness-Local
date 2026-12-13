@@ -200,7 +200,7 @@ impl FileAccess {
         self.workspaces.insert(id.clone(), root.clone());
         match self.list_directory(&id, "") {
             Ok(list) => Ok(
-                json!({"workspaceId":id,"name":root.file_name().unwrap_or(root.as_os_str()).to_string_lossy(),"rootPath":root,"entries":list["entries"]}),
+                json!({"workspaceId":id,"name":root.file_name().unwrap_or(root.as_os_str()).to_string_lossy(),"rootPath":root,"entries":list["entries"],"listingVersion":list["listingVersion"]}),
             ),
             Err(error) => {
                 self.workspaces.remove(&id);
@@ -248,6 +248,10 @@ impl FileAccess {
         Ok((resolved, Some(root.clone())))
     }
     pub fn list_directory(&self, workspace_id: &str, relative: &str) -> Result<Value> {
+        self.list_directory_if_changed(workspace_id, relative, None)
+    }
+
+    pub fn list_directory_if_changed(&self, workspace_id: &str, relative: &str, known_version: Option<&str>) -> Result<Value> {
         let root = self
             .workspaces
             .get(workspace_id)
@@ -260,6 +264,12 @@ impl FileAccess {
             return Err("The folder is outside the selected folder.".into());
         }
         let directory = open_checked(&path, Some(root), true, false)?;
+        let metadata = directory.metadata().map_err(io)?;
+        let listing_version = format!("{}:{}:{}:{}:{}:{}", metadata.dev(), metadata.ino(),
+            metadata.mtime(), metadata.mtime_nsec(), metadata.ctime(), metadata.ctime_nsec());
+        if known_version == Some(listing_version.as_str()) {
+            return Ok(json!({"unchanged":true,"listingVersion":listing_version}));
+        }
         let anchored = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
         let mut entries = Vec::new();
         for child in fs::read_dir(&anchored).map_err(io)? {
@@ -297,7 +307,7 @@ impl FileAccess {
             entries.push(entry);
         }
         entries.sort_by(|a, b| a["relativePath"].as_str().cmp(&b["relativePath"].as_str()));
-        Ok(json!({"entries":entries,"relativePath":relative,"workspaceId":workspace_id}))
+        Ok(json!({"entries":entries,"relativePath":relative,"workspaceId":workspace_id,"listingVersion":listing_version}))
     }
     pub fn read(&self, request: Value) -> Result<Value> {
         let (path, root) = self.resolve(&request)?;

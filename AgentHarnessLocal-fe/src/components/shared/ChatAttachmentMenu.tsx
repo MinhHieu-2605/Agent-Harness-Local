@@ -6,10 +6,10 @@ import type { ChatAttachmentKind } from '../../config/chat.config';
 import { ActionMenu } from '../ui/ActionMenu';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: File chỉ được đính kèm cục bộ, không tự gửi lên server ===
-interface ChatAttachmentMenuProps { onAdd: (files: File[], kind: ChatAttachmentKind) => void; }
+interface ChatAttachmentMenuProps { variant?: 'composer' | 'topbar'; onAdd: (files: File[], kind: ChatAttachmentKind) => void; }
 const DIRECTORY_ATTRIBUTES = { webkitdirectory: '' } as const;
 
-export function ChatAttachmentMenu({ onAdd }: ChatAttachmentMenuProps) {
+export function ChatAttachmentMenu({ onAdd, variant = 'composer' }: ChatAttachmentMenuProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
   const t = useTranslation();
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Hai input để không trộn chọn tệp với chọn thư mục ===
@@ -32,10 +32,13 @@ export function ChatAttachmentMenu({ onAdd }: ChatAttachmentMenuProps) {
 
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Nút cộng cạnh menu quyền, không thêm mũi tên mở rộng ===
   return <>
-    <ActionMenu className="chat-attachment-trigger" label={t("Add attachments")} icon="plus" actions={[
+    {variant === 'topbar' ? <nav className="file-actions" aria-label={t('Add attachments')}>
+      <button type="button" className="file-action" onClick={handleChooseFiles} data-tooltip={t('Upload files')}>{t('File')}</button>
+      <button type="button" className="file-action" onClick={handleChooseFolder} data-tooltip={t('Upload folder')}>{t('Folder')}</button>
+    </nav> : <ActionMenu className="chat-attachment-trigger" label={t("Add attachments")} icon="plus" actions={[
       { label: t("Upload files"), icon: 'file', onClick: handleChooseFiles },
       { label: t("Upload folder"), icon: 'folder', onClick: handleChooseFolder },
-    ]} />
+    ]} />}
     <input ref={filesRef} type="file" multiple hidden aria-label={t("Upload files")} onChange={handleFilesChange} />
     <input ref={folderRef} type="file" multiple hidden aria-label={t("Upload folder")} onChange={handleFolderChange} {...DIRECTORY_ATTRIBUTES} />
   </>;

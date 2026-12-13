@@ -24,6 +24,11 @@
   --color-terminal-bright-cyan: #A3D8DB;
   --color-terminal-bright-white: #F4F6FA;
 
+  --size-content-preview: min(320px, 40vh);
+  --space-result-indent: var(--space-control-inline);
+  --size-agent-gutter: 4ch;
+  --color-diff-add-bg: color-mix(in srgb, var(--color-code-number) 9%, transparent);
+  --color-diff-remove-bg: color-mix(in srgb, var(--color-danger) 9%, transparent);
   --size-terminal-panel: 260px;
   --size-terminal-min: 160px;
   --size-terminal-content-min: 120px;
@@ -114,6 +119,8 @@
   --color-selection-bg: #28558D;
   --color-selection-text: #F2F6FC;
   --color-danger: #FF817A;
+  --color-warning: #F1CB69;
+  --color-success: #A3C990;
   --color-backdrop: rgb(10 14 22 / 62%);
   --color-button-primary-bg: var(--color-accent);
   --color-button-primary-text: #FFFFFF;
@@ -127,7 +134,6 @@
   --size-scrollbar: 8px;
   --size-activity-dot: 4px;
   --size-chat-thinking: 240px;
-  --size-code-result: 200px;
   --motion-thinking-pulse: 1.5s;
   --size-search-dialog: 520px;
   --size-search-results: 320px;
@@ -231,6 +237,8 @@
   --color-selection-bg: #BED7F7;
   --color-selection-text: #173252;
   --color-danger: #BF1D17;
+  --color-warning: #805B00;
+  --color-success: #29663B;
   --color-backdrop: rgb(28 40 60 / 30%);
   --color-chat-welcome-overlay: rgb(213 27 192 / 4%);
   --color-tooltip-bg: #FFFFFF;

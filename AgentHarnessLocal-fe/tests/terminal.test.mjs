@@ -27,3 +27,72 @@ test('terminal panel exposes interactive input, read-only output and real shell 
  const menu=renderToStaticMarkup(React.createElement(TerminalShellMenu,{shells:[{id:'bash',label:'Bash',available:true},{id:'powershell',label:'PowerShell',available:true}],onCreate:noop,onRefresh:noop}));
  assert.ok(menu.includes('data-shell="bash"'));assert.ok(menu.includes('data-shell="powershell"'));assert.ok(!menu.includes('Not installed'));
 });
+
+test('the SSH workspace shows the selected session without a duplicate toolbar', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { TerminalPanel } = await server.ssrLoadModule('/src/components/shared/TerminalPanel.tsx');
+  const { TERMINAL_EMPTY } = await server.ssrLoadModule('/src/config/terminal.config.ts');
+  const session = { id: 'remote', title: 'SSH 1', shell: 'ssh', exitCode: null, cwd: '/home/local' };
+  const controller = {
+    state: { ...TERMINAL_EMPTY, sessions: [session] },
+    active: session,
+    open: true,
+    available: true,
+    mode: 'terminal',
+  };
+  const html = renderToStaticMarkup(createElement(TerminalPanel, {
+    controller,
+    standalone: true,
+    ssh: true,
+  }));
+  assert.match(html, /id="ssh-panel"/);
+  assert.doesNotMatch(html, /Add SSH server|terminal-heading|terminal-modes/);
+  assert.match(html, /SSH 1/);
+  assert.doesNotMatch(html, /Bash|PowerShell|Return to app|\/home\/local/);
+});
+
+test('SSH tab strip uses stable numbers and displays only tabs of the selected server', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { SshTerminalTabs } = await server.ssrLoadModule('/src/components/shared/SshTerminalTabs.tsx');
+  const first = { id: 'first', ssh: { tabNumber: 1 }, exitCode: null };
+  const second = { id: 'second', ssh: { tabNumber: 3 }, exitCode: null };
+  const other = { id: 'other', ssh: { tabNumber: 9 }, exitCode: null };
+  const controller = {
+    active: second,
+    activeSshRow: { tabs: [first, second] },
+    state: { sessions: [first, second, other] },
+  };
+  const html = renderToStaticMarkup(createElement(SshTerminalTabs, { controller }));
+  assert.match(html, /Terminal 1/);
+  assert.match(html, /Terminal 3/);
+  assert.match(html, /New terminal/);
+  assert.doesNotMatch(html, /Terminal 9/);
+});
+
+test('SSH file previews render as escaped code and keep file tabs in a separate strip', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { SshFileWorkspace, SshFileTabs } = await server.ssrLoadModule('/src/components/shared/SshFileWorkspace.tsx');
+  const file = {
+    id: 'saved-file', name: 'note.txt', path: 'src/note.txt', status: 'ready',
+    content: '<script>remote()</script>', language: 'text',
+  };
+  const html = renderToStaticMarkup(createElement(SshFileWorkspace, {
+    files: [file], activeId: file.id, canRead: true,
+  }));
+  const tabs = renderToStaticMarkup(createElement(SshFileTabs, { files: [file], activeId: file.id }));
+  assert.match(tabs, /ssh-file-tabs/);
+  assert.doesNotMatch(html, /ssh-file-tabs/);
+  assert.match(html, /&lt;script&gt;remote\(\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<textarea|<script>/);
+  const edited = renderToStaticMarkup(createElement(SshFileWorkspace, {
+    files: [{ ...file, draft: 'my unsaved draft', saveError: 'Remote file changed on the server. Your draft was kept.' }],
+    activeId: file.id, canRead: true, canSave: true, modes: { [file.id]: 'edit' },
+    edit() {}, save() {}, setMode() {},
+  }));
+  assert.match(edited, /aria-pressed="true">Edit/);
+  assert.match(edited, /<textarea[^>]*>my unsaved draft<\/textarea>/);
+  assert.match(edited, /Remote file changed on the server/);
+});

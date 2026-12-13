@@ -4,7 +4,7 @@
 
 ## Chạy app desktop Linux (Tauri/Rust)
 
-Phần native nằm trong `src-tauri/`, cạnh `src/`; 9 thư mục frontend giữ nguyên. Rust quản lý file, cửa sổ, lưu trữ, clipboard Terminal và HTTP chat; chưa có vòng lặp agent AI.
+Phần native nằm trong `src-tauri/`, cạnh `src/`; 9 thư mục frontend giữ nguyên. Rust quản lý file, cửa sổ, lưu trữ, clipboard Terminal, HTTP chat và vòng lặp công cụ theo chế độ quyền của phiên.
 
 Linux cần Rust stable, Node.js và GTK3/WebKitGTK4.1. Ubuntu/Debian:
 
@@ -79,7 +79,7 @@ Menu phiên chat có **Xóa cuộc trò chuyện**, icon và chữ màu đỏ. A
 
 ## Khung chat và mô hình
 
-Trang chủ có header phiên, vùng tin nhắn cuộn riêng và composer ở dưới. Bản nháp và chế độ phê duyệt lưu riêng theo từng phiên trong lần chạy app. Ba lựa chọn: Yêu cầu phê duyệt, Phê duyệt giúp tôi, Toàn quyền truy cập; mặc định Yêu cầu phê duyệt. Các lựa chọn hiện là cấu hình của phiên, chưa cấp quyền OS hoặc thực thi công cụ Agent.
+Trang chủ có header phiên, vùng tin nhắn cuộn riêng và composer ở dưới. Bản nháp và chế độ phê duyệt lưu riêng theo từng phiên trong lần chạy app. Ba lựa chọn: Yêu cầu phê duyệt, Phê duyệt giúp tôi, Toàn quyền truy cập; mặc định Yêu cầu phê duyệt. Cả ba chế độ hỗ trợ gọi công cụ. Toàn quyền truy cập tự tạo thư mục, tạo/sửa/xóa tệp trong dự án và chạy lệnh trong box. Các mode không tự cấp quyền OS ngoài phạm vi Rust cho phép.
 
 Danh sách model lấy từ Settings → Models. Chưa cấu hình model hợp lệ thì nút gửi bị khóa, vẫn nhập bản nháp được. Khi gửi, Rust gọi đúng Model ID đã lưu và trả phản hồi thật; Thư viện/Cài đặt không hiển thị composer.
 
@@ -187,7 +187,7 @@ Kiểm thử tự động dùng server HTTP giả lập trên loopback, không s
 ## Chat API thật
 Send gửi lịch sử văn bản và các tệp code UTF-8 được đính kèm rõ ràng. Bản nháp được lưu trước khi đặt lease; tin người dùng được lưu trước khi gọi model. Phản hồi hoàn chỉnh hiện khi server trả xong, giữ tên/ID model và phần thinking mà API thực sự cung cấp. Có Waiting, Stop và Retry; Retry không nhân đôi tin người dùng. Tệp nhị phân/ảnh chưa được gửi theo dạng vision, có lỗi rõ ràng thay vì âm thầm bỏ tệp.
 
-Rust đặt lease riêng từng session để chat chính/chat tách không gửi trùng. Key được đọc từ cấu hình local ở Rust; các request chat của FE chỉ chứa ID. Stop hủy HTTP bằng oneshot/select; đóng/reload cửa sổ hoặc xóa phiên cũng hủy request. Lease chỉ được giải phóng sau khi FE lưu phản hồi. Không có retry lỗi mạng tự động, agent loop hoặc công cụ thực thi. Lỗi/giới hạn không tự xóa lịch sử, không cắt bớt context âm thầm. Giới hạn mặc định:200 tin,512KiB context,4096 output token,2 lượt chat đồng thời. Chat không giới hạn tổng thời gian sinh phản hồi; lease giữ đến khi hoàn tất/lưu xong, Dừng hoặc đóng/xóa phiên, không tự hết hạn theo đồng hồ.
+Rust đặt lease riêng từng session để chat chính/chat tách không gửi trùng. Key được đọc từ cấu hình local ở Rust; các request chat của FE chỉ chứa ID. Stop hủy HTTP bằng oneshot/select; đóng/reload cửa sổ hoặc xóa phiên cũng hủy request. Lease chỉ được giải phóng sau khi FE lưu phản hồi. Không retry lỗi mạng tự động. Chế độ ask yêu cầu duyệt trước khi ghi, xóa hoặc chạy. Chế độ assisted tự ghi trong dự án và chạy trong box offline, đồng thời yêu cầu duyệt mỗi lần xóa tệp. Chế độ full thực hiện các thao tác này trong phạm vi dự án mà không hỏi từng lần. Chat hiển thị diff và kết quả cho cả ba chế độ. Lỗi/giới hạn không tự xóa lịch sử, không cắt bớt context âm thầm. Giới hạn mặc định:200 tin,512KiB context,4096 output token,2 lượt chat đồng thời. Chat không giới hạn tổng thời gian sinh phản hồi; lease giữ đến khi hoàn tất/lưu xong, Dừng hoặc đóng/xóa phiên, không tự hết hạn theo đồng hồ.
 
 Thinking dùng tham số của từng chuẩn: OpenAI reasoning_effort, Ollama think, Anthropic adaptive với fallback manual chỉ khi server từ chối rõ adaptive. Nếu model không hỗ trợ tắt Thinking, app báo lỗi để người dùng đổi lựa chọn, không âm thầm bật chế độ mặc định tốn thêm chi phí.
 
@@ -210,3 +210,41 @@ Khối code có Run cho Python, Bash, PowerShell và JavaScript. Mỗi lần Run
 Kết quả chạy thật hiển thị ngay dưới code, có Stop, trạng thái và mã thoát. Chạy xong, Stop hoặc đóng run sẽ xóa box cùng toàn bộ tệp phát sinh, chỉ giữ đầu ra và trạng thái trong phần kết quả. Code/kết quả thu gọn độc lập; thu gọn giữ tiến trình, rời đoạn mã dọn tiến trình riêng. Core giữ tối đa 1 MiB mỗi kết quả sau khi nhận hết output và giải phóng PTY. Box tạm nằm trong `~/.cache/agent-harness-local/code-boxes`; bản sao bỏ qua `.git`, giới hạn 2 GiB/200.000 mục/128 tầng ở config Rust. Box sót do app thoát bất thường được dọn lần khởi động sau. Chỉ nút Run mới thực thi; không tự chạy khi model streaming hoặc render, không tự cài runtime/thư viện. Terminal chính của app vẫn độc lập.
 
 Chân tin nhắn người dùng hiện khi hover gần/focus trên máy dùng chuột; màn hình cảm ứng luôn có thao tác. Giữ khoảng trống footer để không nhảy bố cục.
+
+## Quyền agent
+
+Nguồn quyết định là `src-tauri/src/services/permissions/`, cấu hình giới hạn nằm trong `src-tauri/src/config.rs`. Mode và phạm vi dự án được Rust đọc từ phiên/Store, không lấy từ tham số của model.
+
+| Hành động trong phạm vi dự án | Ask for approval | Approve for me | Full access |
+|---|---|---|---|
+| Đọc, liệt kê, tìm kiếm | Cho phép | Cho phép | Cho phép |
+| Ghi tệp | Cần duyệt | Cho phép | Cho phép |
+| Xóa | Cần duyệt | Cần duyệt | Cho phép |
+| Chạy trong box offline riêng | Cần duyệt | Cho phép | Cho phép |
+| Ra ngoài dự án, shell host, mạng | Chặn | Chặn | Chặn |
+
+Cả ba mode chặn symlink, hardlink của regular file, tệp đặc biệt, thư mục gốc máy/home, appdata/cache riêng và các tên nhạy cảm theo config (`.git`, `.env*`, `.ssh`, khóa `.pem`/`.key`...). Các tên này là danh sách bảo vệ cụ thể, không phải bộ phát hiện mọi loại bí mật. Chat không gắn dự án chỉ có thể xin box rỗng. Ghi tệp mới yêu cầu thư mục cha đã tồn tại; không được xóa root dự án.
+
+Native `permission_check` chỉ tạo preflight/vé, `permission_respond` chỉ duyệt hoặc hủy vé từ cửa sổ main/chat tin cậy. Không có IPC thực thi. Vé gắn owner, phiên, action/digest, thế hệ native của phiên/dự án, mode và dấu vết đường dẫn; kiểm tra lại khi duyệt và tiêu thụ. Vé chỉ dùng một lần, không lưu qua restart, bị dọn khi đóng/reload owner. Số vé chờ bị giới hạn trong config; cả vé tự cho phép cũng hủy được. Mode cũ thiếu giá trị dùng ask; mode không hợp lệ bị từ chối khi lưu.
+
+`PermissionGate::consume` cấp Permit native không clone/serialize cho executor. Agent kiểm tra digest với payload thật, descriptor/no-follow, baseline và root trước khi áp dụng; box agent dùng bản sao đã lọc vùng bảo vệ qua `OfflineFilteredBox`, khác snapshot Run thủ công. Terminal, editor và Run người dùng bấm vẫn độc lập. Không có tự nâng quyền bằng prompt hoặc dữ liệu model.
+
+
+## Agent: Yêu cầu phê duyệt
+
+Chọn chế độ quyền trong chat và một model hỗ trợ gọi công cụ. OpenAI-compatible, Ollama và Anthropic có adapter riêng; model không có tool calling chỉ trả lời văn bản hoặc báo lỗi API, không chạy code từ Markdown. AI nhận system instruction về quyền hiện tại, vùng dự án, box offline và cách xử lý từ chối; Rust vẫn kiểm soát độc lập.
+
+Các công cụ gồm `list_files`, `read_file`, `search_files`, `create_directory`, `write_file`, `delete_file` và `run_command`. Công cụ tạo thư mục tạo một thư mục trong thư mục cha đã có. Đọc/tìm kiếm được tự thực hiện trong phạm vi được phép. Tạo/sửa có diff đầy đủ; xóa chỉ file thường có diff xóa; lệnh hiển thị command, shell và `/workspace`. Thẻ chat có ✓ Approve once / ✕ Reject, trạng thái, stdout và exit code thật. Từ chối không thay đổi dữ liệu và được trả lại model; cùng thao tác đã từ chối không hỏi lặp lại trong lượt đó. Nếu file/phạm vi đã thay đổi, vé cũ không được dùng.
+
+Mỗi command được duyệt chạy trong box mới, offline, không ghi về dự án gốc; box xóa khi xong hoặc Stop. Muốn lưu thay đổi vào dự án phải qua `write_file` và duyệt diff riêng. Executor recheck baseline ngay trước rename/unlink; đây không phải filesystem transaction CAS chống mọi thay đổi đồng thời từ tiến trình ngoài. Tệp mới dùng NOREPLACE để không ghi đè file vừa xuất hiện.
+
+Duyệt chỉ nhận ID/true-false từ UI sở hữu lượt chạy; payload nằm trong Rust. Lịch sử và cửa sổ xem từ xa không thể duyệt lại. Stop, đóng/reload owner hoặc đổi mode/root sẽ hủy pending/run; thao tác đã commit được giữ trạng thái thật trước snapshot hủy. Activities lưu cùng message, kể cả phản hồi chỉ có công cụ hoặc bị gián đoạn; Retry/Regenerate giữ lịch sử thao tác và không khôi phục quyền cũ. Thinking/signature Anthropic được giữ native qua tool rounds, không đưa chữ ký/opaque blocks sang UI.
+
+Sơ đồ chi tiết: [Luồng duyệt từng thao tác](docs/superpowers/specs/2026-12-13-ask-approval-agent-design.md). Kiểm thử tích hợp dùng model HTTP giả và project fixture, không dùng API key/máy chủ cá nhân.
+
+Trong box Linux, lệnh `python` được ánh xạ riêng sang Python 3 khi runtime có sẵn, nên các đoạn Bash như `python sort_words.py` chạy được cả qua Run thủ công và agent đã được duyệt. Không tạo alias hoặc sửa PATH trên máy chủ; lệnh gợi ý mới của agent ưu tiên `python3`.
+
+
+Khung kết quả Run thủ công và agent dùng chung `.ui-result-branch` trong `shared-controls.css`, lề duy nhất `--space-result-indent` (theo lề control 12px). Nội dung ngắn tự co, nội dung dài giới hạn theo `--size-content-preview` và cuộn; Terminal chính không thay đổi. Inline xterm đo buffer gồm dòng wrap và kích thước cell thực, không giữ khung cố định 200px; mã thoát nằm ở footer, không chèn thông báo giả vào stdout.
+
+Run thủ công đã hoàn tất/Stop lưu transcript UTF-8 được bỏ ANSI/OSC, mã thoát và nguồn dự án vào `session.codeRuns` (8 kết quả gần nhất). Completion callback gắn phiên gốc, ghép snapshot mới nhất, không khôi phục phiên đã xóa; thoát tự nhiên vẫn đọc hết đuôi output trước khi đóng PTY. Lượt gửi chat kế tiếp tự bổ sung 4 kết quả gần nhất như dữ liệu không tin cậy, có cờ cắt ngắn theo giới hạn byte của config Rust; không tạo quyền duyệt và không tự khởi động request AI. Kết quả trước khi có tính năng này không được tái tạo từ màn hình; chạy lại để ghi vào context. Lưu context giữ dữ liệu trong phiên, không giữ box hoặc ghi tệp box về dự án gốc.

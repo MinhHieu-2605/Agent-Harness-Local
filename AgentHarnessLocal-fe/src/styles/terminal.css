@@ -42,3 +42,45 @@ html:has(.standalone-terminal-root),body:has(.standalone-terminal-root) {backgro
 @container(max-width:640px) {.terminal-heading {flex-wrap:wrap;gap:0;}.terminal-session-tabs {order:3;flex-basis:100%;}.terminal-actions {margin-left:auto;}}
 
 .terminal-shell-trigger .icon {transform:rotate(90deg);}
+
+.ssh-nav-button[aria-current="page"] {background:var(--color-hover);}
+.ssh-workspace {display:flex;flex-direction:column;height:100%;min-width:0;min-height:0;overflow:hidden;}
+
+.ssh-workspace-heading > .chat-heading-toolbar {margin-inline-start:auto;}
+.ssh-terminal-tabs {display:flex;align-items:center;gap:var(--space-2);min-width:0;}
+/* Tên tab SSH là nhãn ngắn có số thứ tự. Cuộn cả dải khi thiếu chỗ. */
+.ssh-terminal-tabs .browser-tab {flex:0 0 auto;min-inline-size:max-content;}
+.ssh-terminal-tabs .browser-tab-select {flex:0 0 auto;}
+.ssh-terminal-tabs .terminal-exit-dot {flex-shrink:0;}
+.ssh-terminal-tabs > .ui-icon-button {flex-shrink:0;}
+
+.ssh-sidebar {display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;}
+.ssh-sidebar-heading {display:flex;align-items:center;justify-content:space-between;padding:var(--space-2) var(--space-control-inline);}
+.ssh-sidebar-heading h2 {margin:0;font-size:var(--font-body);}
+.ssh-server-list {list-style:none;margin:0;padding:0 var(--space-2);overflow:auto;}
+.ssh-server-row {display:flex;align-items:center;gap:var(--space-2);border-radius:var(--radius-small);}
+.ssh-server-row[data-active="true"],.ssh-server-row:hover {background:var(--color-hover);}
+.ssh-server-select {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--space-2) var(--space-2);flex:1;min-width:0;padding:var(--space-2);border:0;background:none;color:var(--color-text);text-align:start;font:inherit;}
+.ssh-server-name,.ssh-server-address {grid-column:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ssh-server-address,.ssh-server-status {font-size:var(--font-caption);}
+.ssh-server-address,.ssh-server-status[data-status="Connecting"],.ssh-server-status[data-status="Disconnected"]:not(.ui-text-warning) {color:var(--color-secondary);}
+.ssh-server-status {grid-area:1 / 2 / 3 / 3;}
+
+.ssh-dialog-fields {display:grid;gap:var(--space-3);padding-block:var(--space-4);}
+.ssh-dialog-hint {margin:0;color:var(--color-secondary);font-size:var(--font-caption);line-height:1.5;}
+.ssh-dialog-options > summary {display:flex;align-items:center;gap:var(--space-2);padding-block:var(--space-2);cursor:pointer;list-style:none;}
+.ssh-dialog-options > summary::-webkit-details-marker {display:none;}
+.ssh-dialog-options > summary .icon {width:var(--size-icon-small);height:var(--size-icon-small);}
+.ssh-options-chevron {margin-inline-start:auto;}
+.ssh-dialog-options[open] .ssh-options-chevron {transform:rotate(90deg);}
+.ssh-dialog-options[open] > .ui-field {margin-block-start:var(--space-2);}
+
+/* Ẩn thanh dọc của xterm và giữ thao tác cuộn trong viewport. */
+.terminal-surface .xterm-scrollable-element > .scrollbar.vertical {display:none;}
+.terminal-surface .xterm-viewport {scrollbar-width:none;}
+.terminal-surface .xterm-viewport::-webkit-scrollbar {width:0;}
+
+.ssh-terminal-viewport,.ssh-file-view {display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;overflow:hidden;}
+.ssh-file-heading {min-height:var(--size-control);justify-content:space-between;}
+.ssh-file-heading > span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ssh-file-tabs {border-block:var(--size-border) solid var(--color-border);}

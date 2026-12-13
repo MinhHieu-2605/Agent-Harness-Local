@@ -77,7 +77,11 @@ pub(super) async fn workspace_list(
         s.files
             .lock()
             .map_err(|_| "File access is busy")?
-            .list_directory(id, relative)
+            .list_directory_if_changed(
+                id,
+                relative,
+                request.get("listingVersion").and_then(Value::as_str),
+            )
     })
     .await
 }

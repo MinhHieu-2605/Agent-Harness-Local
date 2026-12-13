@@ -15,9 +15,9 @@ import {CodeTokenNode} from './CodeTokenNode';
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Callback ghi file do core điều phối ===
 interface CodeWindowProps { files: OpenCodeFile[]; activeId: string | null; onSelect: (id: string) => void; onClose: (id: string) => void; onReload: (id: string) => void; onEdit: (id: string, value: string) => void; mode?: CodeEditorMode; onMode: (mode: CodeEditorMode) => void; onSave: (id: string) => void; headingActions?: ReactNode; }
 interface CodeFileTabProps { file: OpenCodeFile; active: boolean; onSelect: (id: string) => void; onClose: (id: string) => void; }
-interface CodeDocumentProps { mode: CodeEditorMode; file: OpenCodeFile; active: boolean; onEdit: CodeWindowProps["onEdit"]; onSave: CodeWindowProps["onSave"]; }
+interface CodeDocumentProps { readOnly?: boolean; mode: CodeEditorMode; file: OpenCodeFile; active: boolean; onEdit?: CodeWindowProps["onEdit"]; onSave?: CodeWindowProps["onSave"]; }
 
-function CodeFileTab({ file, active, onSelect, onClose }: CodeFileTabProps) {
+export function CodeFileTab({ file, active, onSelect, onClose }: CodeFileTabProps) {
   const t = useTranslation();
   // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Icon cùng registry với cây file ===
   const icon = getFileIcon(file.name);
@@ -31,7 +31,7 @@ function CodeFileTab({ file, active, onSelect, onClose }: CodeFileTabProps) {
     <button className="ui-icon-button" type="button" onClick={handleClose} disabled={file.saving} aria-label={`${t('Close')} ${file.name}`} data-tooltip={`${t('Close')} ${file.path}`}><Icon name="close" /></button>
   </div>;
 }
-const CodeDocument = memo(function CodeDocument({ file, active, mode, onEdit, onSave }: CodeDocumentProps) {
+export const CodeDocument = memo(function CodeDocument({ file, active, mode, onEdit, onSave, readOnly = false }: CodeDocumentProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
   const t = useTranslation();
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Mỗi file giữ viewport riêng ===
@@ -46,26 +46,31 @@ const CodeDocument = memo(function CodeDocument({ file, active, mode, onEdit, on
   const tokens = useMemo(() => showImage ? [] : highlightCode(draft, file.language), [draft, file.language, showImage]);
   const lineNumbers = useMemo(() => Array.from({ length: draft.split('\n').length }, (_, index) => index + 1).join('\n'), [draft]);
   // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Đồng bộ cuộn, Tab và phím lưu có cleanup ===
-  useCodeEditor({ editorRef, highlightRef, gutterRef, viewRef, ready: file.status === 'ready' && !showImage, active, mode, onChange: (value) => onEdit(file.id, value), onSave: () => onSave(file.id) });
+  useCodeEditor({ editorRef, highlightRef, gutterRef, viewRef, ready: file.status === 'ready' && !showImage, active, mode, onChange: (value) => onEdit?.(file.id, value), onSave: () => onSave?.(file.id) });
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: React escape code; hai chế độ giữ DOM riêng ===
   if (file.status === 'loading') return <div hidden={!active} className="code-view-message" role="status">{t("Loading file…")}</div>;
-  if (file.status === 'error') return <div hidden={!active} className="code-view-message" role="alert">{file.error}</div>;
-  if (showImage) return <>{active && file.saveError && <p className="code-save-error" role="alert">{file.saveError}</p>}<ImagePreview name={file.name} src={imageSource} active={active} /></>;
+  if (file.status === 'error') return <div hidden={!active} className="code-view-message" role="alert">{file.error ? t(file.error) : null}</div>;
+  if (showImage) return <>{active && file.saveError && <p className="code-save-error" role="alert">{t(file.saveError)}</p>}<ImagePreview name={file.name} src={imageSource} active={active} /></>;
   return <>
-    {active && file.saveError && <p className="code-save-error" role="alert">{file.saveError}</p>}
+    {active && file.saveError && <p className="code-save-error" role="alert">{t(file.saveError)}</p>}
     <div ref={viewRef} className="code-document" hidden={!active || mode !== 'view'} role="region" aria-label={`${t('Code')}: ${file.path}`} tabIndex={0}>
       <pre className="code-line-numbers" aria-hidden="true">{lineNumbers}</pre>
       <pre className="code-source"><code>{tokens.map((token, index) => <CodeTokenNode key={index} token={token} />)}</code></pre>
     </div>
-    <div className="code-edit-document" hidden={!active || mode !== 'edit'}>
+    {!readOnly && <div className="code-edit-document" hidden={!active || mode !== 'edit'}>
       <pre ref={gutterRef} className="code-line-numbers" aria-hidden="true">{lineNumbers}</pre>
       <div className="code-edit-surface">
         <pre className="code-source code-edit-highlight" aria-hidden="true"><code ref={highlightRef}>{tokens.map((token, index) => <CodeTokenNode key={index} token={token} />)}{'\n'}</code></pre>
-      <textarea ref={editorRef} aria-label={`${t('Edit')} ${file.name}`} value={draft} onChange={(event) => onEdit(file.id, event.target.value)} spellCheck={false} autoCapitalize="off" autoCorrect="off" wrap="off" />
+      <textarea ref={editorRef} aria-label={`${t('Edit')} ${file.name}`} value={draft} onChange={(event) => onEdit?.(file.id, event.target.value)} spellCheck={false} autoCapitalize="off" autoCorrect="off" wrap="off" />
       </div>
-    </div>
+    </div>}
   </>;
 });
+
+export function CodeModeSwitch({ mode, onMode }: { mode: CodeEditorMode; onMode: (mode: CodeEditorMode) => void }) {
+  const t = useTranslation();
+  return <div className="code-mode-switch" role="group" aria-label={t("Code mode")}>{(['view', 'edit'] as const).map((option) => <button key={option} className="ui-button" type="button" aria-pressed={mode === option} onClick={() => onMode(option)}>{option === 'view' ? t("View") : t("Edit")}</button>)}</div>;
+}
 
 export function CodeWindow({ files, activeId, onSelect, onClose, onReload, onEdit, onMode, onSave, mode = 'view', headingActions }: CodeWindowProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
@@ -87,7 +92,7 @@ export function CodeWindow({ files, activeId, onSelect, onClose, onReload, onEdi
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Không có metadata lặp ở chân khung ===
   return <section className="code-window" aria-label={t("Code viewer")}>
     <header className="code-window-heading">
-      <div className="code-mode-switch" role="group" aria-label={t("Code mode")}>{(['view', 'edit'] as const).map((option) => <button key={option} className="ui-button" type="button" aria-pressed={mode === option} onClick={() => onMode(option)}>{option === 'view' ? t("View") : t("Edit")}</button>)}</div>
+      <CodeModeSwitch mode={mode} onMode={onMode} />
       {activeFile && <><button className="ui-icon-button" type="button" onClick={() => onSave(activeFile.id)} aria-label={t("Save file")} data-tooltip={activeFile.canSave ? t("Save file (Ctrl+S)") : t("Open this file in the Linux app to save changes.")} disabled={!ready || !activeFile.canSave || !hasCodeChanges(activeFile) || activeFile.saving} aria-busy={activeFile.saving}><Icon name="save" /></button><button className="ui-icon-button" type="button" onClick={() => requestAction(activeFile.id, 'reload')} aria-label={t("Reload file")} data-tooltip={t("Reload file")} disabled={activeFile.status === 'loading' || activeFile.saving}><Icon name="refresh" /></button></>}{headingActions}
     </header>
     {files.length > 0 && <div className="code-file-tabs" role="tablist" aria-label={t("Open code files")}>{files.map((file) => <CodeFileTab key={file.id} file={file} active={activeId === file.id} onSelect={onSelect} onClose={(id) => requestAction(id, 'close')} />)}</div>}

@@ -28,6 +28,12 @@ pub struct ChatRuntime {
     jobs: Mutex<HashMap<String, Active>>,
 }
 impl ChatRuntime {
+    pub fn set_activities(&self,owner:&str,id:&str,request:&str,activities:Vec<crate::services::agent_types::AgentActivity>)->Option<ChatPartial> {
+        let mut jobs=self.jobs.lock().ok()?;
+        let active=jobs.get_mut(id).filter(|active|active.job.owner==owner&&active.job.request_id==request&&active.sender.is_some())?;
+        active.partial.activities=activities;active.partial.sequence+=1;Some(partial_snapshot(active))
+    }
+
     // Đặt chỗ trước khi FE xóa bản nháp, ngăn gửi trùng từ chat chính và chat tách.
     pub fn begin(
         &self,
@@ -57,6 +63,7 @@ impl ChatRuntime {
                     owner: owner.into(),
                 },
                 partial: ChatPartial {
+                    activities:vec![],
                     session_id: session_id.into(),
                     request_id: request_id.into(),
                     sequence: 0,

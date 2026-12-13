@@ -2,7 +2,7 @@
 use crate::config::{CODE_BOX_SNAPSHOT_BYTES, CODE_BOX_SNAPSHOT_DEPTH, CODE_BOX_SNAPSHOT_ENTRIES};
 use std::os::{
     fd::AsRawFd,
-    unix::fs::{symlink, OpenOptionsExt, PermissionsExt},
+    unix::fs::{symlink, MetadataExt, OpenOptionsExt, PermissionsExt},
 };
 use std::{
     fs::{self, OpenOptions},
@@ -15,7 +15,7 @@ pub fn copy_project(source: &Path, destination: &Path, cache: &Path) -> Result<(
         return Err("Select a project directory outside the box cache.".into());
     }
     let mut budget = (0u64, 0usize);
-    copy_directory(&root, &root, destination, cache, 0, &mut budget)
+    copy_directory(&root, &root, destination, cache, 0, &mut budget, None)
 }
 fn copy_directory(
     root: &Path,
@@ -24,6 +24,7 @@ fn copy_directory(
     cache: &Path,
     depth: usize,
     budget: &mut (u64, usize),
+    private: Option<&[PathBuf]>,
 ) -> Result<(), String> {
     if depth > CODE_BOX_SNAPSHOT_DEPTH {
         return Err("Project snapshot is too deeply nested.".into());
@@ -54,6 +55,18 @@ fn copy_directory(
             return Err("Project snapshot contains too many files.".into());
         }
         let metadata = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+        if let Some(private) = private {
+            let absolute = pinned
+                .canonicalize()
+                .map_err(|e| e.to_string())?
+                .join(entry.file_name());
+            if agent_protected(&absolute, private)
+                || metadata.file_type().is_symlink()
+                || (metadata.is_file() && metadata.nlink() != 1)
+            {
+                continue;
+            }
+        }
         let target = destination.join(entry.file_name());
         if metadata.file_type().is_symlink() {
             let link = fs::read_link(&path).map_err(|e| e.to_string())?;
@@ -67,7 +80,7 @@ fn copy_directory(
             fs::create_dir(&target).map_err(|e| e.to_string())?;
             fs::set_permissions(&target, fs::Permissions::from_mode(0o700))
                 .map_err(|e| e.to_string())?;
-            copy_directory(root, &path, &target, cache, depth + 1, budget)?;
+            copy_directory(root, &path, &target, cache, depth + 1, budget, private)?;
         } else if metadata.is_file() {
             let remaining = CODE_BOX_SNAPSHOT_BYTES.saturating_sub(budget.0);
             if metadata.len() > remaining {
@@ -85,6 +98,16 @@ fn copy_directory(
                 .custom_flags(libc::O_NOFOLLOW)
                 .open(&path)
                 .map_err(|e| e.to_string())?;
+            if private.is_some() {
+                let opened = input.metadata().map_err(|e| e.to_string())?;
+                if !opened.is_file()
+                    || opened.nlink() != 1
+                    || opened.dev() != metadata.dev()
+                    || opened.ino() != metadata.ino()
+                {
+                    return Err("Project changed while snapshotting".into());
+                }
+            }
             let mut output = OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -145,4 +168,36 @@ mod tests {
         attacker.join().unwrap();
         fs::remove_dir_all(fixture).unwrap();
     }
+}
+
+/// Agent-only snapshot: never copy secrets, private app data, symlinks or hardlinks.
+pub fn copy_agent_project(
+    source: &Path,
+    destination: &Path,
+    cache: &Path,
+    private: &[PathBuf],
+) -> Result<(), String> {
+    let root = source.canonicalize().map_err(|e| e.to_string())?;
+    if root != source || !root.is_dir() || agent_protected(&root, private) {
+        return Err("Invalid agent snapshot root".into());
+    }
+    copy_directory(
+        &root,
+        &root,
+        destination,
+        cache,
+        0,
+        &mut (0, 0),
+        Some(private),
+    )
+}
+fn agent_protected(path: &Path, private: &[PathBuf]) -> bool {
+    use crate::config::{AGENT_PROTECTED_NAMES, AGENT_PROTECTED_SUFFIXES};
+    private.iter().any(|p| path.starts_with(p))
+        || path.components().any(|p| {
+            let n = p.as_os_str().to_string_lossy().to_lowercase();
+            AGENT_PROTECTED_NAMES.contains(&n.as_str())
+                || n.starts_with(".env.")
+                || AGENT_PROTECTED_SUFFIXES.iter().any(|s| n.ends_with(s))
+        })
 }

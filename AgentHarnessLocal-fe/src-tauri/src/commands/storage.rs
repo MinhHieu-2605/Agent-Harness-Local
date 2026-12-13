@@ -4,10 +4,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, Webview};
 
 #[tauri::command]
-pub(super) async fn storage_bootstrap(
-    window: Webview,
-    app: AppHandle,
-) -> Result<Value, String> {
+pub(super) async fn storage_bootstrap(window: Webview, app: AppHandle) -> Result<Value, String> {
     allowed(&window)?;
     blocking(app, |s| s.store.bootstrap()).await
 }
@@ -35,8 +32,22 @@ pub(super) async fn storage_save_session(
         .cloned()
         .ok_or("Session revision is required")?;
     let id = session.get("id").and_then(Value::as_str).map(str::to_owned);
+    let worker = app.clone();
+    let source_id = id.clone();
     blocking(app.clone(), move |s| {
+        let gate = worker.state::<crate::services::permissions::PermissionGate>();
+        let before = source_id
+            .as_deref()
+            .and_then(|id| gate.policy_key(&s.store, id).ok());
         s.store.save_session(session)?;
+        let after = source_id
+            .as_deref()
+            .and_then(|id| gate.policy_key(&s.store, id).ok());
+        if before != after {
+            if let Some(id) = &source_id {
+                super::agent::scope_changed(&worker, id);
+            }
+        }
         Ok(Value::Null)
     })
     .await?;
@@ -56,8 +67,16 @@ pub(super) async fn storage_delete_session(
         Ok(Value::Null)
     })
     .await?;
-    app.state::<crate::services::models::chat_runtime::ChatRuntime>().cancel_session(&changed);
-    let _=app.emit("chat-jobs-changed",app.state::<crate::services::models::chat_runtime::ChatRuntime>().snapshot());
+    super::agent::deleted_session(&app, &changed);
+    app.state::<crate::services::permissions::PermissionGate>()
+        .invalidate_session(&changed);
+    app.state::<crate::services::models::chat_runtime::ChatRuntime>()
+        .cancel_session(&changed);
+    let _ = app.emit(
+        "chat-jobs-changed",
+        app.state::<crate::services::models::chat_runtime::ChatRuntime>()
+            .snapshot(),
+    );
     notify(&app, window.label(), Some(&changed));
     Ok(())
 }
@@ -68,7 +87,12 @@ pub(super) async fn storage_save_project(
     project: Value,
 ) -> Result<(), String> {
     allowed(&window)?;
+    let worker = app.clone();
     blocking(app.clone(), move |s| {
+        let gate = worker.state::<crate::services::permissions::PermissionGate>();
+        let snapshots = worker
+            .state::<crate::services::agent::runtime::AgentRuntime>()
+            .policy_snapshots(&s.store, &gate);
         let mut trusted = json!({"id":project.get("id"),"title":project.get("title")});
         if let Some(id) = project.get("workspaceId").and_then(Value::as_str) {
             let root = s
@@ -79,6 +103,11 @@ pub(super) async fn storage_save_project(
             trusted["rootPath"] = json!(root);
         }
         s.store.save_project(trusted)?;
+        for (id, before) in snapshots {
+            if before != gate.policy_key(&s.store, &id).ok() {
+                super::agent::scope_changed(&worker, &id);
+            }
+        }
         Ok(Value::Null)
     })
     .await?;
@@ -92,7 +121,19 @@ pub(super) async fn storage_save_state(
     state: Value,
 ) -> Result<(), String> {
     allowed(&window)?;
-    let appearance_changed = state.get("settings").is_some_and(|settings| ["theme", "language", "dayStart", "nightStart", "frameRate", "motion", "modelCatalog"].iter().any(|key| settings.get(*key).is_some()));
+    let appearance_changed = state.get("settings").is_some_and(|settings| {
+        [
+            "theme",
+            "language",
+            "dayStart",
+            "nightStart",
+            "frameRate",
+            "motion",
+            "modelCatalog",
+        ]
+        .iter()
+        .any(|key| settings.get(*key).is_some())
+    });
     blocking(app.clone(), move |s| {
         s.store.save_state(state)?;
         Ok(Value::Null)

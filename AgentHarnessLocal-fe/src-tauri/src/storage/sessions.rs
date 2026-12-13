@@ -11,6 +11,13 @@ use std::{
 impl Store {
     // Ghi thế hệ JSON mới trước khi chuyển con trỏ SQLite; bản trước luôn còn hợp lệ nếu bị gián đoạn.
     pub fn save_session(&self, mut session: Value) -> Result<(), String> {
+        if session.get("approvalMode").is_some_and(|mode| {
+            !mode
+                .as_str()
+                .is_some_and(|mode| crate::config::AGENT_APPROVAL_MODES.contains(&mode))
+        }) {
+            return Err("Invalid approval mode".into());
+        }
         let expected_revision = session
             .get("expectedRevision")
             .map(|value| {
@@ -71,7 +78,9 @@ impl Store {
         if serialized.len() > MAX_SESSION_BODY_BYTES {
             return Err("Session exceeds the 96 MiB serialized body limit".into());
         }
-        let generation = old.map_or(1, |row| row.0 + 1);
+        let generation = old
+            .map_or(Some(1), |row| row.0.checked_add(1))
+            .ok_or("Session generation overflow")?;
         let filename = format!("{id}-{generation}.json");
         let directory = self.directory.join("sessions");
         let temporary = directory.join(format!("{filename}.tmp"));
@@ -109,14 +118,18 @@ impl Store {
     }
     // Chỉ tải nội dung của phiên được chọn; lỗi JSON không làm hỏng chỉ mục khởi động.
     pub fn load_session(&self, id: &str) -> Result<Value, String> {
+        self.load_session_with_generation(id)
+            .map(|(value, _)| value)
+    }
+    pub(crate) fn load_session_with_generation(&self, id: &str) -> Result<(Value, i64), String> {
         valid_id(id)?;
         let mut connection = self.lock()?;
         let transaction = connection.transaction().map_err(error)?;
-        let filename: String = transaction
+        let (filename, generation): (String, i64) = transaction
             .query_row(
-                "SELECT body_file FROM sessions WHERE id=?1 AND deleted=0",
+                "SELECT body_file,generation FROM sessions WHERE id=?1 AND deleted=0",
                 [id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(error)?;
         if filename.contains('/') || filename.contains('\\') {
@@ -128,7 +141,7 @@ impl Store {
             return Err("Session body ID mismatch".into());
         }
         transaction.commit().map_err(error)?;
-        Ok(value)
+        Ok((value, generation))
     }
     // Commit tombstone trước khi xóa tệp để autosave chậm không thể khôi phục phiên.
     pub fn delete_session(&self, id: &str) -> Result<(), String> {

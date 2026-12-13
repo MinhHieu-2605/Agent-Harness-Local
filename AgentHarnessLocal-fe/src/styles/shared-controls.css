@@ -79,3 +79,12 @@
   .chat-actions-menu { overflow: visible; }
   .chat-actions-menu .ui-submenu-items { position: fixed; position-area: inline-end span-block-end; position-try-fallbacks: flip-inline, flip-block; inset: auto; width: var(--size-chat-actions-menu); margin: 0 var(--space-2); padding: var(--space-2); max-height: min(var(--size-search-results), calc(100dvh - var(--space-dialog))); border: var(--size-border) solid var(--color-border); border-radius: var(--radius-chat-actions-menu); background: var(--color-hover); box-shadow: var(--shadow-menu); }
 }
+
+/* Nhánh kết quả dùng chung cho Run thủ công, agent và các khung kết quả tiếp theo. */
+.ui-result-branch {position:relative;min-width:0;margin-block-start:var(--space-2);margin-inline-start:var(--space-result-indent);border:var(--size-border) solid var(--color-border);border-radius:var(--radius-dialog);background:var(--color-sidebar);}
+.ui-result-branch::before {content:"";position:absolute;inset-block:0;inset-inline-start:calc(-1 * var(--space-result-indent));border-inline-start:var(--size-border) solid var(--color-border);}
+
+/* Màu theo ý nghĩa thao tác và trạng thái, dùng chung qua các màn. */
+.ui-text-danger,.ui-text-danger:hover {color:var(--color-danger);}
+.ui-text-warning,.ui-text-warning:hover {color:var(--color-warning);}
+.ui-text-success {color:var(--color-success);}

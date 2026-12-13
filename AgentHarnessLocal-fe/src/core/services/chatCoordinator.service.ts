@@ -5,11 +5,11 @@ import type {ChatSession,ChatModel,ChatMessage} from '../../config/chat.config';
 import {chatApiError} from '../utils/chatApi.util';
 interface Port {get:(id:string)=>ChatSession|undefined;model:(id:string|null)=>ChatModel|undefined;flush:(session:ChatSession)=>Promise<void>;commit:(session:ChatSession)=>Promise<void>;}
 interface Status {pending:boolean;error:string;partial?:ChatPartial;}
-interface Job {previousId?:string;requestId:string;cancelled:boolean;finished:boolean;partial?:ChatPartial;abort?:Promise<void>;}
+interface Job {previousId?:string;requestId:string;cancelled:boolean;finished:boolean;partial?:ChatPartial;abort?:Promise<void>;decisions?:Set<string>;}
 const IDLE:Status={pending:false,error:''};
 export class ChatCoordinator {
  private jobs=new Map<string,Job>();private states=new Map<string,Status>();private listeners=new Set<()=>void>();
- constructor(private api:Pick<ChatApiBridge,'begin'|'generate'|'cancel'|'release'>,private port:Port){}
+ constructor(private api:Pick<ChatApiBridge,'begin'|'generate'|'cancel'|'release'|'respondApproval'>,private port:Port){}
  subscribe(listener:()=>void){this.listeners.add(listener);return()=>{this.listeners.delete(listener);};}
  getState(id:string){return this.states.get(id)??IDLE;}
  owns(id:string){return this.jobs.has(id);}
@@ -17,6 +17,14 @@ export class ChatCoordinator {
  private publish(id:string,value:Status){this.states.set(id,value);for(const listener of this.listeners)listener();}
  // Delta chỉ thuộc lease hiện tại; snapshot cũ/trùng hoặc đến sau kết thúc không được hồi sinh UI.
  acceptDelta(partial:ChatPartial){const job=this.jobs.get(partial.sessionId);if(!job||job.requestId!==partial.requestId||job.cancelled||job.finished||partial.sequence<=(job.partial?.sequence??0))return;job.partial=partial;this.publish(partial.sessionId,{pending:true,error:'',partial});}
+ // Chỉ chủ sở hữu lượt đang chạy được trả lời đúng hoạt động đang chờ; khóa đồng bộ chặn nhấn lặp.
+ async respondApproval(id:string,requestId:string,activityId:string,allow:boolean){
+  const job=this.jobs.get(id),activity=job?.partial?.activities?.find(item=>item.id===activityId);
+  if(!job||job.requestId!==requestId||!this.canStop(id)||!activity||activity.status!=='pending'||activity.sessionId!==id||activity.requestId!==requestId||job.decisions?.has(activityId))throw {code:'stale_approval'};
+  if(!this.api.respondApproval)throw {code:'approval_unavailable'};
+  job.decisions??=new Set();job.decisions.add(activityId);
+  try{await this.api.respondApproval(id,requestId,activityId,allow);}catch(error){job.decisions.delete(activityId);throw error;}
+ }
  // Lease trước khi dùng bản nháp; mọi lần retry giữ nguyên tin người dùng.
  async send(id:string,retry=false):Promise<boolean>{
   if(this.jobs.has(id))return false;let session=this.port.get(id);const model=session&&this.port.model(session.modelId);
@@ -30,7 +38,7 @@ export class ChatCoordinator {
    if(job.cancelled)throw {code:'cancelled'};const reply=await this.api.generate(id,job.requestId,job.previousId);if(job.cancelled)throw {code:'cancelled'};job.finished=true;
    this.publish(id,{pending:true,error:''});await this.commitReply(id,job,reply,false);this.publish(id,IDLE);return true;
   }catch(error){
-   if(leased&&!job.finished){await this.capturePartial(id,job);if(job.partial&&(job.partial.content||job.partial.thinking)&&this.port.get(id)){this.publish(id,{pending:true,error:''});try{await this.commitReply(id,job,job.partial,true);}catch{error={code:'storage'};}}}
+   if(leased&&!job.finished){await this.capturePartial(id,job);if(job.partial&&(job.partial.content||job.partial.thinking||job.partial.activities?.length)&&this.port.get(id)){this.publish(id,{pending:true,error:''});try{await this.commitReply(id,job,job.partial,true);}catch{error={code:'storage'};}}}
    this.publish(id,{pending:false,error:chatApiError(job.cancelled?{code:'cancelled'}:error)});return false;
   }finally{
    if(leased)try{await this.api.release(id,job.requestId);}catch{/* Native owner cleanup/expiry releases abandoned jobs. */}
@@ -39,7 +47,7 @@ export class ChatCoordinator {
  }
  // Abort lấy phần cuối đã nhận từ Rust trước khi giải phóng lease/lưu đoạn dở dang.
  private capturePartial(id:string,job:Job){if(!job.abort)job.abort=this.api.cancel(id,job.requestId).then(partial=>{if(partial&&partial.requestId===job.requestId&&partial.sessionId===id&&partial.sequence>=(job.partial?.sequence??0))job.partial=partial;}).catch(()=>{});return job.abort;}
- private async commitReply(id:string,job:Job,reply:ChatReply,interrupted:boolean){if(job.previousId&&interrupted)return;const latest=this.port.get(id);if(!latest)throw {code:'session'};if(job.previousId&&latest.messages.at(-1)?.id!==job.previousId)throw {code:'session'};const rows=job.previousId||latest.messages.at(-1)?.interrupted?latest.messages.slice(0,-1):latest.messages;const message:ChatMessage={id:crypto.randomUUID(),role:'assistant',createdAt:Date.now(),content:reply.content,modelId:reply.modelId,modelName:reply.modelName,thinking:reply.thinking,thinkingMs:reply.thinkingMs,interrupted,requestId:job.requestId,streamSequence:job.partial?.sequence};await this.port.commit({...latest,messages:[...rows,message]});}
+ private async commitReply(id:string,job:Job,reply:ChatReply,interrupted:boolean){if(job.previousId&&interrupted&&!reply.activities?.length)return;const latest=this.port.get(id);if(!latest)throw {code:'session'};if(job.previousId&&latest.messages.at(-1)?.id!==job.previousId)throw {code:'session'};const last=latest.messages.at(-1);const replace=!last?.activities?.length&&(job.previousId&&!interrupted||last?.interrupted);const rows=replace?latest.messages.slice(0,-1):latest.messages;const message:ChatMessage={id:crypto.randomUUID(),role:'assistant',createdAt:Date.now(),content:reply.content,modelId:reply.modelId,modelName:reply.modelName,thinking:reply.thinking,thinkingMs:reply.thinkingMs,activities:reply.activities,interrupted,requestId:job.requestId,streamSequence:job.partial?.sequence};await this.port.commit({...latest,messages:[...rows,message]});}
  async cancel(id:string){const job=this.jobs.get(id);if(!job||job.finished||job.cancelled)return;job.cancelled=true;for(const listener of this.listeners)listener();await this.capturePartial(id,job);}
  stopAll(){for(const id of this.jobs.keys())void this.cancel(id);}
 }

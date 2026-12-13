@@ -24,7 +24,7 @@ export function ChatPermissionMenu({ value, onChange }: ChatPermissionMenuProps)
   function handleFull() { onChange('full'); }
 
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Ba lựa chọn, đánh dấu nút đang được chọn ===
-  return <ActionMenu label={`${t('Approval mode')}: ${t(current.label)}`} icon={APPROVAL_ICONS[current.id]} text={t(current.label)} danger={value === 'full'} actions={[
+  return <ActionMenu className="chat-permission-trigger" label={`${t('Approval mode')}: ${t(current.label)}`} icon={APPROVAL_ICONS[current.id]} text={t(current.label)} danger={value === 'full'} actions={[
     { label: t(APPROVAL_OPTIONS[0].label), icon: 'shield', onClick: handleAsk, selected: value === 'ask' },
     { label: t(APPROVAL_OPTIONS[1].label), icon: 'sparkles', onClick: handleAssisted, selected: value === 'assisted' },
     { label: t(APPROVAL_OPTIONS[2].label), icon: 'warning', onClick: handleFull, selected: value === 'full', danger: true },

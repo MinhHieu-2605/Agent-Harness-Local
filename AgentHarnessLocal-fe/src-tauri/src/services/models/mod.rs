@@ -20,4 +20,8 @@ mod chat_tests;
 #[cfg(test)]
 mod stream_tests;
 
-mod stream_decoder;
+pub(crate) mod stream_decoder;
+
+pub mod agent_network;
+mod agent_adapters;
+mod agent_stream;

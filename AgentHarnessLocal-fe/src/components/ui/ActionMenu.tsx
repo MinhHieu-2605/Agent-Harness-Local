@@ -6,7 +6,7 @@ import { useActionMenuKeyboard } from '../../effects/useActionMenuKeyboard.effec
 import { Icon } from './Icon';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Áp dụng cho dòng chat, dự án và các menu về sau ===
-export interface MenuAction { id?: string; shortcut?: string; disabled?: boolean; label: string; icon: IconName; onClick?: () => void; children?: MenuAction[]; group?: string; danger?: boolean; selected?: boolean; }
+export interface MenuAction { id?: string; shortcut?: string; disabled?: boolean; label: string; icon: IconName; onClick?: () => void; children?: MenuAction[]; group?: string; danger?: boolean; warning?: boolean; selected?: boolean; }
 interface ActionMenuProps { label: string; actions: MenuAction[]; className?: string; menuClassName?: string; icon?: IconName; text?: string; danger?: boolean; }
 interface ActionMenuItemProps { groupName: string; action: MenuAction; onAction: (action: MenuAction) => void; }
 
@@ -23,7 +23,7 @@ function ActionMenuItem({ action, onAction, groupName }: ActionMenuItemProps) {
 
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Một mục menu nhận dữ liệu qua props ===
   if (action.children) return <div className="ui-menu-group">{action.group && <><hr role="separator" /><p className="ui-menu-group-label">{action.group}</p></>}<details className="ui-submenu" name={groupName}><summary className="ui-menu-item" data-tooltip={action.label} style={{ anchorName: submenuAnchor } as CSSProperties}><Icon name={action.icon} /><span>{action.label}</span><Icon name="chevron" className="ui-submenu-chevron" /></summary><div className="ui-submenu-items" style={{ positionAnchor: submenuAnchor } as CSSProperties}>{action.children.map((child) => <ActionMenuItem key={child.id ?? child.label} action={child} onAction={onAction} groupName={groupName} />)}</div></details></div>;
-  return <button className={`ui-menu-item${action.danger ? ' is-danger' : ''}${action.selected ? ' is-selected' : ''}`} type="button" onClick={handleClick} disabled={action.disabled} data-shortcut={action.shortcut} aria-keyshortcuts={action.shortcut} data-tooltip={action.label} aria-pressed={action.selected}><Icon name={action.icon} /><span>{action.label}</span>{action.shortcut && <kbd className="ui-menu-shortcut" aria-hidden="true">{action.shortcut}</kbd>}</button>;
+  return <button className={`ui-menu-item${action.danger ? ' is-danger' : action.warning ? ' ui-text-warning' : ''}${action.selected ? ' is-selected' : ''}`} type="button" onClick={handleClick} disabled={action.disabled} data-shortcut={action.shortcut} aria-keyshortcuts={action.shortcut} data-tooltip={action.label} aria-pressed={action.selected}><Icon name={action.icon} /><span>{action.label}</span>{action.shortcut && <kbd className="ui-menu-shortcut" aria-hidden="true">{action.shortcut}</kbd>}</button>;
 }
 
 export function ActionMenu({ label, actions, className = '', menuClassName = '', icon = 'more', text, danger = false }: ActionMenuProps) {

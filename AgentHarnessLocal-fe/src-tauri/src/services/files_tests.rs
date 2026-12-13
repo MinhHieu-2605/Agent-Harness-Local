@@ -214,3 +214,33 @@ fn concurrent_stale_saves_do_not_replace_a_committed_edit() {
     assert!(content == "first" || content == "second");
     assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
 }
+
+#[test]
+fn terminal_changes_invalidate_only_the_affected_directory_listing() {
+    let root = Sandbox::new();
+    fs::create_dir(root.0.join("src")).unwrap();
+    let mut access = FileAccess::default();
+    let grant = access.grant_workspace(root.0.clone()).unwrap();
+    let id = grant["workspaceId"].as_str().unwrap();
+    let root_version = grant["listingVersion"].as_str().unwrap();
+    let mut nested = access.list_directory(id, "src").unwrap();
+
+    for (command, expected) in [
+        ("touch src/third.py", Some("src/third.py")),
+        ("mv src/third.py src/renamed.py", Some("src/renamed.py")),
+        ("rm src/renamed.py", None),
+    ] {
+        let old_version = nested["listingVersion"].as_str().unwrap().to_owned();
+        assert!(Command::new("/bin/sh").arg("-c").arg(command).current_dir(&root.0).status().unwrap().success());
+        nested = access.list_directory_if_changed(id, "src", Some(&old_version)).unwrap();
+        let paths = nested["entries"].as_array().unwrap();
+        assert_eq!(paths.len(), usize::from(expected.is_some()));
+        assert_eq!(paths.first().and_then(|entry| entry["relativePath"].as_str()), expected);
+        assert_eq!(access.list_directory_if_changed(id, "", Some(root_version)).unwrap()["unchanged"], true);
+    }
+
+    assert!(Command::new("touch").arg("root.py").current_dir(&root.0).status().unwrap().success());
+    let latest = access.list_directory_if_changed(id, "", Some(root_version)).unwrap();
+    assert!(latest["entries"].as_array().unwrap().iter().any(|entry| entry["relativePath"] == "root.py"));
+    assert_eq!(access.list_directory_if_changed(id, "", latest["listingVersion"].as_str()).unwrap()["unchanged"], true);
+}

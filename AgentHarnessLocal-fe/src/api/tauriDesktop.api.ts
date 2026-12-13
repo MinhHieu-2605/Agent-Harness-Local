@@ -10,14 +10,21 @@ export function createTauriDesktop(flushStorage: () => Promise<void>): DesktopBr
   const action = (target: DesktopWindowTarget, action: string) => invoke<void>('window_action', { target, action });
   return {
     runtime: 'tauri',
-    chat:{begin:request=>invoke('chat_begin',{request}),generate:(sessionId,requestId,regenerateMessageId)=>invoke('chat_generate',{sessionId,requestId,regenerateMessageId:regenerateMessageId??null}),cancel:(sessionId,requestId)=>invoke('chat_cancel',{sessionId,requestId}),release:(sessionId,requestId)=>invoke('chat_release',{sessionId,requestId}),onDelta(callback){let disposed=false;const stop=listen<import('../config/chatApi.config').ChatPartial>('chat-stream',({payload})=>{if(!disposed)callback(payload);});return()=>{disposed=true;void stop.then(unlisten=>unlisten());};},state:()=>invoke('chat_state'),onChanged(callback){let disposed=false;const stop=listen<import('../config/chatApi.config').ChatJob[]>('chat-jobs-changed',({payload})=>{if(!disposed)callback(payload);});return()=>{disposed=true;void stop.then(unlisten=>unlisten());};}},
+    saveSshFile: (id, path, content, expected) => invoke('ssh_save_file', { id, path, content, expected }),
+    readSshFile: (id, path) => invoke('ssh_read_file', { id, path }),
+    listSshFolder: (id, path) => invoke('ssh_list_folder', { id, path }),
+    chat:{
+      recoverableDeletions:sessionId=>invoke('agent_recoverable_deletions',{sessionId}),
+      undoDeletion:(sessionId,activityId)=>invoke('agent_undo_deletion',{sessionId,activityId}),
+      respondApproval:(sessionId,requestId,activityId,allow)=>invoke('agent_respond',{sessionId,requestId,activityId,allow}),begin:request=>invoke('chat_begin',{request}),generate:(sessionId,requestId,regenerateMessageId)=>invoke('chat_generate',{sessionId,requestId,regenerateMessageId:regenerateMessageId??null}),cancel:(sessionId,requestId)=>invoke('chat_cancel',{sessionId,requestId}),release:(sessionId,requestId)=>invoke('chat_release',{sessionId,requestId}),onDelta(callback){let disposed=false;const stop=listen<import('../config/chatApi.config').ChatPartial>('chat-stream',({payload})=>{if(!disposed)callback(payload);});return()=>{disposed=true;void stop.then(unlisten=>unlisten());};},state:()=>invoke('chat_state'),onChanged(callback){let disposed=false;const stop=listen<import('../config/chatApi.config').ChatJob[]>('chat-jobs-changed',({payload})=>{if(!disposed)callback(payload);});return()=>{disposed=true;void stop.then(unlisten=>unlisten());};}},
     testModelConnection:connection=>invoke('model_connection_test',{connection}),
     testModel:request=>invoke('model_test',{request}),
     openModelSettings:()=>invoke('open_model_settings'),
     onOpenModelSettings(callback){let disposed=false;const stop=listen('open-model-settings',()=>{if(!disposed)callback();});return()=>{disposed=true;void stop.then(unlisten=>unlisten());};},
     setUiFrameRate:frameRate=>invoke('ui_frame_rate',{frameRate}),
     terminal:{
-      state:()=>invoke('terminal_state'),create:request=>invoke('terminal_create',{request}),read:(id,cursor,interactive=true)=>invoke('terminal_read',{id,cursor,interactive}),write:(id,data)=>invoke('terminal_write',{id,data}),resize:(id,cols,rows)=>invoke('terminal_resize',{id,cols,rows}),close:(id,force)=>invoke('terminal_close',{id,force}),action:(action,id)=>invoke('terminal_action',{action,id}),
+      respondSshPassword: (id, prompt, password) => invoke('ssh_respond_password', { id, prompt, password }),
+      state:ssh=>invoke('terminal_state',{ssh}),create:request=>invoke('terminal_create',{request}),read:(id,cursor,interactive=true)=>invoke('terminal_read',{id,cursor,interactive}),write:(id,data)=>invoke('terminal_write',{id,data}),resize:(id,cols,rows)=>invoke('terminal_resize',{id,cols,rows}),close:(id,force)=>invoke('terminal_close',{id,force}),action:(action,id,name)=>invoke('terminal_action',{action,id,name}),
       onOwnerChanged(callback){let disposed=false;const stop=listen<boolean>('terminal-owner-changed',({payload})=>{if(!disposed)callback(payload);});return()=>{disposed=true;void stop.then(unlisten=>unlisten());};}
     },
     onBrowserOwnerChanged(callback) {
@@ -33,6 +40,13 @@ export function createTauriDesktop(flushStorage: () => Promise<void>): DesktopBr
     },
     pickDirectory: () => invoke('folder_pick'), pickFile: () => invoke('file_pick'),
     readFile: (request) => invoke('file_read', { request }), writeFile: (request) => invoke('file_write', { request }),
+    onWorkspaceChanged(callback) {
+      let active = true;
+      const stop = listen<{ projectId: string; relativeParent: string }>('workspace-changed', ({payload}) => {
+        if (active) callback(payload);
+      });
+      return () => { active = false; void stop.then(unlisten => unlisten()).catch(() => {}); };
+    },
     reopenProject: (projectId) => invoke('workspace_reopen', { projectId }), listDirectory: (request) => invoke('workspace_list', { request }),
     storageBootstrap: () => invoke(current.label==='terminal-window'?'terminal_preferences':current.label==='browser-window'?'browser_preferences':'storage_bootstrap'), loadSession: (id) => invoke('storage_load_session', { id }),
     saveSession: (session) => invoke('storage_save_session', { session }), deleteSession: (id) => invoke('storage_delete_session', { id }),

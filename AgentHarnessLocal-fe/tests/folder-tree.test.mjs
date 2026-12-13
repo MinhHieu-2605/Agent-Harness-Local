@@ -90,3 +90,14 @@ test('cây giữ trạng thái không đọc được của thư mục con', () 
   const tree = buildFileTree({ name: 'repo', entries: [{ relativePath: 'restricted', kind: 'directory', unreadable: true }] });
   assert.equal(tree.children[0].unreadable, true);
 });
+
+test('refreshing a directory reflects created and deleted files while keeping expanded descendants', async () => {
+  const { mergeFolderListing } = await server.ssrLoadModule('/src/core/utils/mergeFolderListing.util.ts');
+  const file = relativePath => ({ relativePath, kind: 'file' });
+  const dir = (relativePath, loaded) => ({ relativePath, kind: 'directory', loaded });
+  const entries = [file('sort_words.py'), file('old.py'), dir('src', true), file('src/keep.py'), dir('removed', true), file('removed/stale.py')];
+  const root = mergeFolderListing(entries, '', [file('sort_words.py'), file('sort_words_v3.py'), dir('src', false)]);
+  assert.deepEqual(root, [file('src/keep.py'), file('sort_words.py'), file('sort_words_v3.py'), dir('src', true)]);
+  const nested = mergeFolderListing(root, 'src', [file('src/new.py')]);
+  assert.deepEqual(nested, [file('sort_words.py'), file('sort_words_v3.py'), {...dir('src', true), unreadable: false}, file('src/new.py')]);
+});

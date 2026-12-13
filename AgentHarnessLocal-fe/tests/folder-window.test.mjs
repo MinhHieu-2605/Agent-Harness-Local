@@ -6,11 +6,11 @@ import { createServer } from 'vite';
 
 let server;
 let FolderWindow;
-let FileActions;
+let ChatAttachmentMenu;
 before(async () => {
   server = await createServer({ server: { middlewareMode: true, ws: false, hmr: false }, appType: 'custom' });
   ({ FolderWindow } = await server.ssrLoadModule('/src/components/shared/FolderWindow.tsx'));
-  ({ FileActions } = await server.ssrLoadModule('/src/components/shared/FileActions.tsx'));
+  ({ ChatAttachmentMenu } = await server.ssrLoadModule('/src/components/shared/ChatAttachmentMenu.tsx'));
 });
 after(async () => { await server?.close(); });
 const noop = () => {};
@@ -34,11 +34,13 @@ test('thư mục rỗng có thông báo; đóng chỉ ẩn cửa sổ, vẫn gi�
   assert.match(html, /Empty Repo/);
 });
 
-test('Folder mở lại cây có sẵn mà không ép chọn lại thư mục', () => {
-  const html = renderToStaticMarkup(createElement(FileActions, { onOpenFolder: noop, onFolderError: noop, hasFolder: true, isFolderOpen: false, onShowFolder: noop }));
-  assert.match(html, /aria-controls="folder-window"/);
-  assert.match(html, /aria-expanded="false"/);
-  assert.doesNotMatch(html, /webkitdirectory/);
+test('Tệp và Thư mục trên thanh chính dùng bộ chọn đính kèm, không điều khiển cây', () => {
+  const html = renderToStaticMarkup(createElement(ChatAttachmentMenu, { onAdd: noop, variant: 'topbar' }));
+  assert.match(html, /class="file-action"[^>]*>File<\/button>/);
+  assert.match(html, /class="file-action"[^>]*>Folder<\/button>/);
+  assert.match(html, /type="file"[^>]*multiple/);
+  assert.match(html, /webkitdirectory/);
+  assert.doesNotMatch(html, /aria-controls="folder-window"|popover/);
 });
 
 

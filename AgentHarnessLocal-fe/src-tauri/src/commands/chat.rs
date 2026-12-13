@@ -1,8 +1,8 @@
-// === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Chat một lượt, chỉ từ UI tin cậy; không gọi công cụ/agent ===
+// === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Chat và agent chỉ từ UI tin cậy ===
 use super::allowed;
 use crate::{
     services::models::{
-        chat_history, chat_network,
+        chat_history,
         chat_runtime::{wait_for_reply, ChatRuntime},
         chat_types::{ChatBegin, ChatJob, ChatPartial, ChatReply},
         types::ProbeError,
@@ -120,19 +120,50 @@ pub(super) async fn chat_generate(
     let publish_app = app.clone();
     let publish_id = source_session.clone();
     let publish_request = request_id.clone();
-    let mut result = wait_for_reply(
-        cancel,
-        chat_network::send_stream(&endpoint, &messages, thinking, move |delta| {
-            if let Some(partial) = publish_app.state::<ChatRuntime>().append(
-                &owner,
-                &publish_id,
-                &publish_request,
-                delta,
-            ) {
-                publish(&publish_app, partial);
+    let publish_owner = owner.clone();
+    let updates: crate::services::agent::Publisher = std::sync::Arc::new(move |update| {
+        let runtime = publish_app.state::<ChatRuntime>();
+        let partial = match update {
+            crate::services::agent::AgentUpdate::Text(delta) => {
+                runtime.append(&publish_owner, &publish_id, &publish_request, delta)
             }
-        }),
-    )
+            crate::services::agent::AgentUpdate::Activities(items) => {
+                runtime.set_activities(&publish_owner, &publish_id, &publish_request, items)
+            }
+            crate::services::agent::AgentUpdate::WorkspaceChanged {
+                project_id,
+                relative_parent,
+            } => {
+                let _ = publish_app.emit_to(
+                    EventTarget::webview("main"),
+                    "workspace-changed",
+                    serde_json::json!({"projectId":project_id,"relativeParent":relative_parent}),
+                );
+                None
+            }
+        };
+        if let Some(partial) = partial {
+            publish(&publish_app, partial);
+        }
+    });
+    let mut result = wait_for_reply(cancel, async {
+        let state = app.state::<NativeState>();
+        let gate = app.state::<crate::services::permissions::PermissionGate>();
+        let runtime = app.state::<crate::services::agent::runtime::AgentRuntime>();
+        crate::services::agent::run(
+            &state.store,
+            &gate,
+            &runtime,
+            &owner,
+            &source_session,
+            &request_id,
+            &endpoint,
+            &messages,
+            thinking,
+            updates,
+        )
+        .await
+    })
     .await;
     if let Some(partial) =
         app.state::<ChatRuntime>()
@@ -146,13 +177,22 @@ pub(super) async fn chat_generate(
     result
 }
 #[tauri::command]
-pub(super) fn chat_cancel(
+pub(super) async fn chat_cancel(
     window: Webview,
     app: AppHandle,
     session_id: String,
     request_id: String,
 ) -> Result<Option<ChatPartial>, ProbeError> {
     permit(&window)?;
+    let worker = app.clone();
+    let owner = window.label().to_string();
+    let source = session_id.clone();
+    let request = request_id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        super::agent::cancel_session(&worker, &owner, &source, Some(&request))
+    })
+    .await
+    .map_err(|_| internal())?;
     let partial = app
         .state::<ChatRuntime>()
         .abort(window.label(), &session_id, &request_id)?;
@@ -160,13 +200,22 @@ pub(super) fn chat_cancel(
     Ok(partial)
 }
 #[tauri::command]
-pub(super) fn chat_release(
+pub(super) async fn chat_release(
     window: Webview,
     app: AppHandle,
     session_id: String,
     request_id: String,
 ) -> Result<(), ProbeError> {
     permit(&window)?;
+    let worker = app.clone();
+    let owner = window.label().to_string();
+    let source = session_id.clone();
+    let request = request_id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        super::agent::cancel_session(&worker, &owner, &source, Some(&request))
+    })
+    .await
+    .map_err(|_| internal())?;
     app.state::<ChatRuntime>()
         .cancel(window.label(), &session_id, &request_id)?;
     notify(&app);
@@ -179,6 +228,17 @@ pub(super) fn chat_state(window: Webview, app: AppHandle) -> Result<Vec<ChatJob>
     Ok(app.state::<ChatRuntime>().snapshot())
 }
 pub fn owner_closed(app: &AppHandle, owner: &str) {
+    let app = app.clone();
+    let owner = owner.to_string();
+    tauri::async_runtime::spawn_blocking(move || owner_closed_blocking(&app, &owner));
+}
+pub(crate) fn shutdown(app: &AppHandle) {
+    for owner in ["main", "chat"] {
+        owner_closed_blocking(app, owner);
+    }
+}
+fn owner_closed_blocking(app: &AppHandle, owner: &str) {
+    super::agent::owner_closed(app, owner);
     let partials = app.state::<ChatRuntime>().cancel_owner(owner);
     for partial in partials {
         if app
@@ -197,7 +257,7 @@ fn internal() -> ProbeError {
 }
 
 // Chỉ gửi văn bản tới hai webview UI tin cậy; không phát nội dung chat tới browser preview/website.
-fn publish(app: &AppHandle, partial: ChatPartial) {
+pub(crate) fn publish(app: &AppHandle, partial: ChatPartial) {
     for label in ["main", "chat"] {
         let _ = app.emit_to(EventTarget::webview(label), "chat-stream", &partial);
     }

@@ -1,9 +1,10 @@
-// === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Chat văn bản thật, chưa có vòng lặp agent hoặc tool calling ===
+// === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Chat và hoạt động công cụ do Rust quản lý ===
 export interface ChatBegin {sessionId:string;requestId:string;modelId:string;thinking:boolean;}
 export interface ChatJob {sessionId:string;requestId:string;owner:string;}
-export interface ChatReply {content:string;thinking?:string;thinkingMs?:number;modelId:string;modelName:string;}
+export interface AgentActivity {id:string;toolCallId:string;sessionId:string;requestId:string;status:string;preview:{name:string;path?:string;diff?:string;command?:string;shell?:string;workingDirectory?:string;};output:string;error?:string;exitCode?:number;}
+export interface ChatReply {activities?:AgentActivity[];content:string;thinking?:string;thinkingMs?:number;modelId:string;modelName:string;}
 export interface ChatPartial extends ChatReply {sessionId:string;requestId:string;sequence:number;thinking:string;parentMessageId?:string;}
-export interface ChatApiBridge {begin:(request:ChatBegin)=>Promise<void>;generate:(sessionId:string,requestId:string,regenerateMessageId?:string)=>Promise<ChatReply>;cancel:(sessionId:string,requestId:string)=>Promise<ChatPartial|null|undefined>;release:(sessionId:string,requestId:string)=>Promise<void>;onDelta:(callback:(partial:ChatPartial)=>void)=>()=>void;state:()=>Promise<ChatJob[]>;onChanged:(callback:(jobs:ChatJob[])=>void)=>()=>void;}
+export interface ChatApiBridge {recoverableDeletions?:(sessionId:string)=>Promise<string[]>;undoDeletion?:(sessionId:string,activityId:string)=>Promise<void>;respondApproval?:(sessionId:string,requestId:string,activityId:string,allow:boolean)=>Promise<void>;begin:(request:ChatBegin)=>Promise<void>;generate:(sessionId:string,requestId:string,regenerateMessageId?:string)=>Promise<ChatReply>;cancel:(sessionId:string,requestId:string)=>Promise<ChatPartial|null|undefined>;release:(sessionId:string,requestId:string)=>Promise<void>;onDelta:(callback:(partial:ChatPartial)=>void)=>()=>void;state:()=>Promise<ChatJob[]>;onChanged:(callback:(jobs:ChatJob[])=>void)=>()=>void;}
 export const CHAT_ATTACHMENT_BYTES=512*1024;
 export const CHAT_API_ERRORS:Readonly<Record<string,string>>={
  stream_error:'The response stream failed. The received text has been kept.',stream_incomplete:'The response stream ended unexpectedly. The received text has been kept.',
@@ -18,6 +19,12 @@ export const CHAT_API_ERRORS:Readonly<Record<string,string>>={
  response_too_large:'The model response exceeds the size limit.',http:'The server rejected this chat request. Check the model and API settings.',
  permission:'This window cannot send model requests.',storage:'Could not save the chat. Your message has been kept.',
  thinking:'This model does not support the selected Thinking setting. Change Thinking mode and retry.',
+ agent:'The agent could not complete this operation. Review the tool status and retry.',permission_changed:'Agent permissions changed. This response was stopped; review the approval mode and retry.',
+ approval_unavailable:'Approval is unavailable in this app. Open the native desktop app.',stale_approval:'This approval is no longer active. Wait for the current tool status.',
+ undo_unavailable:'This deletion can no longer be undone.',
+ undo_busy:'Wait for the model to finish before restoring this file.',
+ undo_exists:'A file already exists at this path.',
+ undo_failed:'Could not restore the file.',
  capacity:'Too many chats are waiting for a model. Wait or stop another response.'
 };
 export const CHAT_API_FALLBACK_ERROR='Could not get a model response. Your message has been kept.';

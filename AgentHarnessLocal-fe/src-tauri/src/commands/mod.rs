@@ -1,5 +1,7 @@
 pub(crate) mod terminal_run;
 mod clipboard;
+pub(crate) mod permissions;
+mod agent;
 pub mod browser;
 pub mod terminal;
 pub mod chat;
@@ -40,6 +42,7 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
     #[cfg(feature = "native-smoke")]
     {
         tauri::generate_handler![
+            agent::agent_respond,agent::agent_recoverable_deletions,agent::agent_undo_deletion,permissions::permission_check,permissions::permission_respond,
             clipboard::clipboard_write,chat::chat_begin,
             chat::chat_generate,
             chat::chat_cancel,
@@ -62,6 +65,10 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
             terminal::terminal_clipboard_read,
             terminal::terminal_clipboard_write,
             terminal::terminal_state,
+            terminal::ssh_list_folder,
+            terminal::ssh_read_file,
+            terminal::ssh_save_file,
+            terminal::ssh_respond_password,
             terminal::terminal_create,terminal_run::code_run_status,terminal_run::code_run_write,terminal_run::code_run_start,terminal_run::code_run_read,terminal_run::code_run_resize,terminal_run::code_run_stop,terminal_run::code_run_close,
             terminal::terminal_read,
             terminal::terminal_write,
@@ -89,6 +96,7 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
     #[cfg(not(feature = "native-smoke"))]
     {
         tauri::generate_handler![
+            agent::agent_respond,agent::agent_recoverable_deletions,agent::agent_undo_deletion,permissions::permission_check,permissions::permission_respond,
             clipboard::clipboard_write,chat::chat_begin,
             chat::chat_generate,
             chat::chat_cancel,
@@ -111,6 +119,10 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
             terminal::terminal_clipboard_read,
             terminal::terminal_clipboard_write,
             terminal::terminal_state,
+            terminal::ssh_list_folder,
+            terminal::ssh_read_file,
+            terminal::ssh_save_file,
+            terminal::ssh_respond_password,
             terminal::terminal_create,terminal_run::code_run_status,terminal_run::code_run_write,terminal_run::code_run_start,terminal_run::code_run_read,terminal_run::code_run_resize,terminal_run::code_run_stop,terminal_run::code_run_close,
             terminal::terminal_read,
             terminal::terminal_write,

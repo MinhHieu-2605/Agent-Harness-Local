@@ -15,7 +15,36 @@ pub struct NativeState {
     pub store: Store,
 }
 
+fn verify_embedded_ui(context: &tauri::Context<tauri::Wry>) -> Result<usize, String> {
+    let assets = context.assets();
+    let index = assets.get(&"index.html".into()).ok_or("Embedded index.html is missing")?;
+    let html = std::str::from_utf8(&index).map_err(|error| error.to_string())?;
+    let mut count = 0;
+    for reference in html.split('"').filter_map(|value| value.strip_prefix("./assets/")) {
+        let key = format!("assets/{reference}");
+        if assets.get(&key.as_str().into()).is_none() {
+            return Err(format!("Embedded asset is missing: {key}"));
+        }
+        count += 1;
+    }
+    if count == 0 {
+        return Err("Embedded index.html does not reference the UI".into());
+    }
+    Ok(count)
+}
+
 pub fn run() {
+    let context = tauri::generate_context!();
+    if std::env::args_os().any(|arg| arg == "--verify-embedded-ui") {
+        match verify_embedded_ui(&context) {
+            Ok(count) => println!("Embedded index.html and {count} UI assets verified"),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     #[cfg(target_os="linux")]
     std::env::set_var("GTK_OVERLAY_SCROLLING",config::NATIVE_OVERLAY_SCROLLING);
     tauri::Builder::default()
@@ -35,6 +64,8 @@ pub fn run() {
             let browser=commands::browser::BrowserSession::default();
             browser.restore_bookmarks(state.store.ui_settings().map_err(std::io::Error::other)?.get("browserBookmarks").cloned().unwrap_or_else(||serde_json::json!([])));
             app.manage(state);
+            app.manage(services::permissions::PermissionGate::default());
+            app.manage(services::agent::runtime::AgentRuntime::default());
             tauri::async_runtime::spawn_blocking(services::code_sandbox::cleanup_stale);
             app.manage(browser);
             app.manage(commands::terminal::TerminalRuntime::default());
@@ -43,7 +74,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if matches!(window.label(),"main"|"chat")&&matches!(event,tauri::WindowEvent::Destroyed){commands::chat::owner_closed(window.app_handle(),window.label());commands::terminal_run::owner_closed(window.app_handle(),window.label());}
+            if matches!(window.label(),"main"|"chat")&&matches!(event,tauri::WindowEvent::Destroyed){commands::permissions::owner_closed(window.app_handle(),window.label());commands::chat::owner_closed(window.app_handle(),window.label());commands::terminal_run::owner_closed(window.app_handle(),window.label());}
             if window.label()=="terminal-window"&&matches!(event,tauri::WindowEvent::Destroyed){commands::terminal::host_closed(window.app_handle());}
             if window.label()=="browser-window" && matches!(event,tauri::WindowEvent::Destroyed){commands::browser::host_closed(window.app_handle());}
             if window.label() == "chat" && matches!(event, tauri::WindowEvent::Destroyed) {
@@ -51,7 +82,7 @@ pub fn run() {
             }
         })
         .on_page_load(|webview, payload| {
-            if matches!(webview.label(),"main"|"chat")&&payload.event()==tauri::webview::PageLoadEvent::Started&&webview.app_handle().try_state::<services::models::chat_runtime::ChatRuntime>().is_some(){commands::chat::owner_closed(webview.app_handle(),webview.label());commands::terminal_run::owner_closed(webview.app_handle(),webview.label());}
+            if matches!(webview.label(),"main"|"chat")&&payload.event()==tauri::webview::PageLoadEvent::Started&&webview.app_handle().try_state::<services::models::chat_runtime::ChatRuntime>().is_some(){commands::permissions::owner_closed(webview.app_handle(),webview.label());commands::chat::owner_closed(webview.app_handle(),webview.label());commands::terminal_run::owner_closed(webview.app_handle(),webview.label());}
             // Wry tắt preedit để né lỗi vị trí IME cũ; WebKit hiện tại hỗ trợ gõ ngay trong ô.
             // Áp dụng cho cả cửa sổ chính và cửa sổ chat, không thay đổi bộ gõ của hệ thống.
             #[cfg(target_os = "linux")]
@@ -77,7 +108,7 @@ pub fn run() {
             let _ = (webview, payload);
         })
         .invoke_handler(commands::handlers())
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("Unable to start Apex Local")
-        .run(|app,event|{if matches!(event,tauri::RunEvent::Exit){app.state::<commands::terminal::TerminalRuntime>().sessions.shutdown();app.state::<commands::terminal_run::CodeRuns>().shutdown();}});
+        .run(|app,event|{if matches!(event,tauri::RunEvent::Exit){commands::chat::shutdown(app);app.state::<commands::terminal::TerminalRuntime>().sessions.shutdown();app.state::<commands::terminal_run::CodeRuns>().shutdown();}});
 }

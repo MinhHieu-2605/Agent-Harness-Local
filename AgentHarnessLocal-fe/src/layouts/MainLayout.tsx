@@ -5,14 +5,18 @@ import { useMotionPresence,useMotionChange } from '../effects/useMotionPresence.
 import { useTranslation } from '../effects/useTranslation.effect';
 import { lazy, Suspense, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
-import type { ChatPageContext } from '../config/chat.config';
+import {useChatDeletionUndo} from '../core/hooks/useChatDeletionUndo.hook';
+import type { ChatAttachmentKind, ChatPageContext } from '../config/chat.config';
 import type { CodeFileSource, DirectorySelection } from '../config/folder.config';
-import { NAVIGATION_ITEMS } from '../config/navigation.config';
+import { NAVIGATION_ITEMS, SSH_ROUTE } from '../config/navigation.config';
 import type { SettingsSectionId } from '../config/settings.config';
 import { getSettingsSection } from '../core/utils/settings.util';
 import { SettingsSidebar } from '../components/shared/SettingsSidebar';
 import { useBrowserPreview } from '../core/hooks/useBrowserPreview.hook';
+import { useSshFiles } from '../core/hooks/useSshFiles.hook';
+import { useSshFolder } from '../core/hooks/useSshFolder.hook';
 import { useTerminal } from '../core/hooks/useTerminal.hook';
+import { SshSidebar } from '../components/shared/SshSidebar';
 import { TerminalPanel } from '../components/shared/TerminalPanel';
 import { BrowserWindow } from '../components/shared/BrowserWindow';
 import { useFileViewer } from '../core/hooks/useFileViewer.hook';
@@ -28,7 +32,7 @@ import { useDetachedChatWindow } from '../effects/useDetachedChatWindow.effect';
 import { ChatActions } from '../components/shared/ChatActions';
 import { DetachedChatWindow } from '../components/shared/DetachedChatWindow';
 import { ChatSidebar } from '../components/shared/ChatSidebar';
-import { FileActions } from '../components/shared/FileActions';
+import { ChatAttachmentMenu } from '../components/shared/ChatAttachmentMenu';
 import { FolderWindow } from '../components/shared/FolderWindow';
 import { MainNavigation } from '../components/shared/MainNavigation';
 import { ProjectDialog } from '../components/shared/ProjectDialog';
@@ -53,15 +57,25 @@ export function MainLayout() {
   const { chat, workspace } = projects;
   const fileViewer = useFileViewer(workspace.activeProjectId);
   const terminal=useTerminal(workspace.activeProjectId);
-  const terminalFull=terminal.open&&terminal.maximized&&!terminal.state.detached;
+  const isSshPage = pathname === SSH_ROUTE;
+  const ssh = useTerminal(null, false, true, isSshPage);
+  const terminalFull=!isSshPage&&terminal.open&&terminal.maximized&&!terminal.state.detached;
   const browser=useBrowserPreview(pathname==='/' && fileViewer.view==='browser'&&!terminalFull,false,handleShowBrowser);
 
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Mỗi màn giữ trạng thái panel độc lập ===
   const detachedChat = useDetachedChatWindow();
   const windowControls = useDesktopWindowControls('main');
   const [panelOpenByPath, setPanelOpenByPath] = useState<Record<string, boolean>>({});
+  const [showSshDialog, setShowSshDialog] = useState(false);
   const [browserMounted,setBrowserMounted]=useState(false);
   const [isFolderOpen, setIsFolderOpen] = useState(false);
+  const [isSshFolderOpen, setIsSshFolderOpen] = useState(false);
+  const sshFolderOpen = isSshPage && isSshFolderOpen;
+  const visibleFolder = isSshPage ? sshFolderOpen : isFolderOpen;
+  const sshFolderId = isSshPage ? ssh.activeSshRow?.tabs.find(tab => tab.ssh?.authenticated && tab.exitCode === null)?.id ?? null : null;
+  const sshHomeLabel = t('Remote home');
+  const sshFolder = useSshFolder(sshFolderId, sshFolderOpen, sshHomeLabel);
+  const sshFiles = useSshFiles(ssh.activeSshRow?.profile.id ?? null, sshFolderId);
   const [folderError, setFolderError] = useState<string | null>(null);
   const [projectRequest, setProjectRequest] = useState<ProjectRequest | null>(null);
 
@@ -72,24 +86,26 @@ export function MainLayout() {
   const isCodeView = isHomePage && fileViewer.view === 'code';
   const isBrowserView=isHomePage && fileViewer.view==='browser';
   const currentPage = NAVIGATION_ITEMS.find((item) => item.path === pathname) ?? NAVIGATION_ITEMS[0];
-  const isPanelOpen = panelOpenByPath[pathname] ?? (isHomePage || isSettingsPage);
+  const isPanelOpen = panelOpenByPath[pathname] ?? (isHomePage || isSettingsPage || isSshPage);
   const panelId = isHomePage ? PANEL_IDS.home : PANEL_IDS.screen;
-  const panelLabel = isHomePage ? 'chat list' : `${currentPage.label} panel`;
+  const panelLabel = isSshPage ? t('SSH servers') : isHomePage ? 'chat list' : `${currentPage.label} panel`;
   const toggleLabel = `${isPanelOpen ? 'Close' : 'Open'} ${panelLabel}`;
   const panelPresence=useMotionPresence<HTMLElement>(isPanelOpen,'left');
   const pageMotion=useMotionChange(`${pathname}${search}:${fileViewer.view}:${fileViewer.view==='code'?fileViewer.activeId:chat.activeSessionId}`);
-  const hasFolder = workspace.root !== null;
-  const chatContext: ChatPageContext = {...chat.sessionContext(chat.activeSessionId, workspace.activeProjectId),onManageModels:()=>navigate(MODELS_SETTINGS_ROUTE)};
+  const activeChat = chat.sessionContext(chat.activeSessionId, workspace.activeProjectId);
+  const detachedContext = chat.sessionContext(detachedChat.target?.sessionId ?? null);
+  const chatUndo = useChatDeletionUndo(activeChat);
+  const detachedUndo = useChatDeletionUndo(detachedContext);
+  const chatContext: ChatPageContext = {...activeChat, undo:chatUndo, onManageModels:()=>navigate(MODELS_SETTINGS_ROUTE)};
   const activeProject = chat.folders.find((project) => project.id === workspace.activeProjectId);
 
   // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Kéo panel chỉ cập nhật chiều rộng DOM ===
-  useUnsavedCodeGuard(fileViewer.hasUnsavedChanges);
-  const resize = useResizablePanels({ chatOpen: isPanelOpen, folderOpen: isFolderOpen, onCloseChat: handleClosePanel, onCloseFolder: handleCloseFolder });
+  useUnsavedCodeGuard(fileViewer.hasUnsavedChanges || sshFiles.hasUnsavedChanges);
+  const resize = useResizablePanels({ chatOpen: isPanelOpen, folderOpen: visibleFolder, onCloseChat: handleClosePanel, onCloseFolder: handleCloseVisibleFolder });
 
   // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Đóng mở bằng cùng một nút ===
   function handleSettingsSection(id: SettingsSectionId) { navigate(`/settings?section=${id}`); }
   function handleOpenFile(source: CodeFileSource) { if (!source.projectId) workspace.selectPath(null); fileViewer.openFile(source); navigate('/'); }
-  function handleBrowserFiles(files: File[]) { if (!files.length) return; workspace.selectPath(null); fileViewer.openBrowserFiles(files); navigate('/'); }
   function handleSelectFile(path: string) {
     workspace.selectPath(path);
     const source = workspace.getFileSource(path);
@@ -107,6 +123,17 @@ export function MainLayout() {
     const nextId = fileViewer.activeId === id ? fileViewer.files[index + 1]?.id ?? fileViewer.files[index - 1]?.id : fileViewer.activeId;
     fileViewer.closeFile(id);
     if (nextId) handleSelectCodeFile(nextId); else workspace.selectPath(null);
+  }
+  function openSshDialog() { setShowSshDialog(true); }
+  function closeSshDialog() { setShowSshDialog(false); }
+  function handleShowSsh() { navigate(SSH_ROUTE); }
+  function handleToggleTerminal() {
+    if (isSshPage) {
+      navigate('/');
+      if (!terminal.open || terminal.state.detached) terminal.toggle();
+      return;
+    }
+    terminal.toggle();
   }
   function handleShowBrowser() {setBrowserMounted(true);fileViewer.showBrowser();navigate('/');}
   function handleShowChat() { fileViewer.showChat(); navigate('/'); }
@@ -126,7 +153,6 @@ export function MainLayout() {
     if (!projects.createProject(title, directory)) return;
     setProjectRequest(null);
     setFolderError(null);
-    setIsFolderOpen(true);
   }
 
   function handleCloseProjectDialog() {
@@ -136,20 +162,30 @@ export function MainLayout() {
   function handleOpenProjectFolder(projectId: string) {
     if (!workspace.openProject(projectId)) return;
     setFolderError(null);
-    setIsFolderOpen(true);
   }
 
   function handleFolderError(message: string) {
     setFolderError(message);
-    setIsFolderOpen(true);
   }
 
-  function handleShowFolder() {
-    setIsFolderOpen(true);
+  function handleTopbarAttachments(files: File[], kind: ChatAttachmentKind) {
+    chat.addAttachments(files, kind);
+    handleShowChat();
   }
 
   function handleToggleFolder() {
     setIsFolderOpen((open) => !open);
+  }
+
+  function handleOpenSshFile(path: string) {
+    sshFolder.select(path);
+    sshFiles.open(path.slice(sshHomeLabel.length + 1));
+  }
+  function handleToggleSshFolder() { setIsSshFolderOpen(open => !open); }
+  function handleCloseSshFolder() { setIsSshFolderOpen(false); }
+  function handleCloseVisibleFolder() {
+    if (isSshPage) handleCloseSshFolder();
+    else handleCloseFolder();
   }
 
   function handleCloseFolder() {
@@ -164,18 +200,19 @@ export function MainLayout() {
     setPanelOpenByPath((current) => ({ ...current, [pathname]: !isPanelOpen }));
   }
 
-  // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Thanh ngang chứa FileActions; thanh dọc dùng MainNavigation, nội dung theo Outlet ===
+  // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Thanh ngang chứa bộ chọn đính kèm; thanh dọc dùng MainNavigation, nội dung theo Outlet ===
   return (
-    <div ref={resize.shellRef} className={`app-shell${isPanelOpen ? '' : ' is-panel-closed'}${isFolderOpen ? ' has-folder-window' : ''}`}>
+    <div ref={resize.shellRef} className={`app-shell${isPanelOpen ? '' : ' is-panel-closed'}${visibleFolder ? ' has-folder-window' : ''}`}>
       <header className="topbar" aria-label={t("Top navigation")}>
         <div className="topbar-toggle-slot">
           <button className="navigation-toggle" type="button" onClick={handleTogglePanel} aria-label={t(toggleLabel)} data-tooltip={t(toggleLabel)} aria-expanded={isPanelOpen} aria-controls={panelId}>
             <Icon name="panel" />
           </button>
         </div>
-        <FileActions onOpenFile={handleOpenFile} onBrowserFiles={handleBrowserFiles} onOpenFolder={handleOpenFolder} onFolderError={handleFolderError} hasFolder={hasFolder} isFolderOpen={isFolderOpen} onShowFolder={handleShowFolder} />
+        <ChatAttachmentMenu variant="topbar" onAdd={handleTopbarAttachments} />
         <WorkspaceViewTabs activeView={isHomePage ? fileViewer.view : null} onChat={handleShowChat} onCode={handleShowCode} onBrowser={handleShowBrowser} />
-        <button className="terminal-toggle" type="button" onClick={terminal.toggle} aria-expanded={terminal.open&&!terminal.state.detached} aria-controls="terminal-panel" data-tooltip={t("Terminal")}><Icon name="terminal" /><span>{t("Terminal")}</span></button>
+        <button className="terminal-toggle" type="button" onClick={handleToggleTerminal} aria-expanded={!isSshPage&&terminal.open&&!terminal.state.detached} aria-controls="terminal-panel" aria-label={t('Terminal')} data-tooltip={t('Terminal')}><Icon name="terminal" /><span>{t('Terminal')}</span></button>
+        <button className="terminal-toggle ssh-nav-button" type="button" onClick={handleShowSsh} aria-current={isSshPage ? 'page' : undefined}>SSH</button>
         <div className="topbar-actions">{windowControls.available && <WindowControls {...windowControls} />}</div>
       </header>
       <aside className="sidebar" aria-label={t("Navigation")}>
@@ -184,10 +221,11 @@ export function MainLayout() {
       <aside ref={panelPresence.ref} id={panelId} className="chat-panel" aria-label={panelLabel} hidden={!panelPresence.visible} inert={!isPanelOpen}>
         <PanelResizeHandle handleRef={resize.chatHandleRef} side="chat" controls={panelId} />
         {isHomePage && <ChatSidebar {...chat} selectSession={handleSelectChat} createSession={handleCreateChat} onCreateProject={handleCreateProject} onOpenProjectFolder={handleOpenProjectFolder} />}
+        {isSshPage && <SshSidebar controller={ssh} onAdd={openSshDialog} />}
         {isSettingsPage && <SettingsSidebar activeId={settingsSection.id} onSelect={handleSettingsSection} />}
       </aside>
       {detachedChat.error && <p className="chat-action-notice" role="alert">{detachedChat.error}</p>}
-      {detachedChat.target && <DetachedChatWindow target={detachedChat.target} context={{...chat.sessionContext(detachedChat.target.sessionId),onManageModels:()=>navigate(MODELS_SETTINGS_ROUTE)}} />}
+      {detachedChat.target && <DetachedChatWindow target={detachedChat.target} context={{...detachedContext,undo:detachedUndo,onManageModels:()=>navigate(MODELS_SETTINGS_ROUTE)}} />}
       {windowControls.error && <p className="chat-action-notice" role="alert">{windowControls.error}</p>}
       <TooltipLayer />
       {fileViewer.storageError && <p className="chat-action-notice" role="alert">{fileViewer.storageError}</p>}
@@ -196,8 +234,8 @@ export function MainLayout() {
       <main className="main-content">
         <div ref={pageMotion} className="workspace-main" hidden={terminalFull}>
         <div id="workspace-chat-view" className="workspace-route-view" hidden={isCodeView||isBrowserView}>
-        {!isHomePage && <header className="screen-heading-toolbar"><FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} /></header>}
-        <Outlet context={{ ...chatContext, headingActions: <>
+        {!isHomePage && !isSshPage && <header className="screen-heading-toolbar"><FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} /></header>}
+        <Outlet context={isSshPage ? { ssh, sshFiles, showSshDialog, closeSshDialog, sshFolderOpen, toggleSshFolder: handleToggleSshFolder, refreshSshFolder: sshFolderId ? sshFolder.refresh : undefined } : { ...chatContext, headingActions: <>
           {chatContext.session && <ChatActions key={chatContext.session.id} session={chatContext.session} folders={chat.folders} onRename={chat.renameSession} onPin={chat.togglePin} onBranch={chat.branchSession} onArchive={chat.archiveSession} onDelete={chat.deleteSession} onMove={chat.moveSession} onOpenWindow={detachedChat.openWindow} />}
           <FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} />
         </> }} />
@@ -205,10 +243,14 @@ export function MainLayout() {
         <div id="workspace-code-view" className="workspace-code-view" hidden={!isCodeView}>{(fileViewer.files.length > 0 || isCodeView) && <Suspense fallback={<p className="code-view-message">{t("Loading Code…")}</p>}><CodeWindow files={fileViewer.files} activeId={fileViewer.activeId} onSelect={handleSelectCodeFile} onClose={handleCloseCodeFile} onReload={fileViewer.reloadFile} onEdit={fileViewer.editFile} mode={fileViewer.mode} onMode={fileViewer.setFolderMode} onSave={fileViewer.saveFile} headingActions={<FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} />} /></Suspense>}</div>
         <div id="workspace-browser-view" className="workspace-browser-view" hidden={!isBrowserView}>{browserMounted && <BrowserWindow active={isBrowserView&&!terminalFull} browser={browser} headingActions={<FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} />} />}</div>
         </div>
-        <TerminalPanel controller={terminal} />
+        {!isSshPage && <TerminalPanel controller={terminal} />}
       </main>
       {projectRequest && <ProjectDialog initialDirectory={projectRequest.directory} onConfirm={handleConfirmProject} onClose={handleCloseProjectDialog} />}
-      <FolderWindow resizeHandle={<PanelResizeHandle handleRef={resize.folderHandleRef} side="folder" controls="folder-window" />} projectTitle={activeProject?.title} root={workspace.root} selectedPath={workspace.selectedPath} isOpen={isFolderOpen} error={folderError ?? workspace.error} onExpand={workspace.loadBranch} loading={workspace.loading} loadingPaths={workspace.loadingPaths} onSelectPath={handleSelectFile} onOpenFolder={handleOpenFolder} onError={handleFolderError} onClose={handleCloseFolder} />
+      {isSshPage ? <FolderWindow key="ssh" resizeHandle={<PanelResizeHandle handleRef={resize.folderHandleRef} side="folder" controls="folder-window" />}
+        projectTitle={ssh.active?.title ?? t('Remote folder')} root={sshFolder.root} selectedPath={sshFolder.selectedPath}
+        isOpen={sshFolderOpen} error={sshFolder.error} onExpand={sshFolder.expand} loading={sshFolder.loading}
+        loadingPaths={sshFolder.loadingPaths} onSelectPath={handleOpenSshFile} onRefresh={sshFolderId ? sshFolder.refresh : undefined}
+        onError={handleFolderError} onClose={handleCloseSshFolder} /> : <FolderWindow key="local" resizeHandle={<PanelResizeHandle handleRef={resize.folderHandleRef} side="folder" controls="folder-window" />} projectTitle={activeProject?.title} root={workspace.root} selectedPath={workspace.selectedPath} isOpen={isFolderOpen && !isSshPage} error={folderError ?? workspace.error} onExpand={workspace.loadBranch} loading={workspace.loading} loadingPaths={workspace.loadingPaths} onSelectPath={handleSelectFile} onOpenFolder={handleOpenFolder} onError={handleFolderError} onClose={handleCloseFolder} />}
     </div>
   );
 }

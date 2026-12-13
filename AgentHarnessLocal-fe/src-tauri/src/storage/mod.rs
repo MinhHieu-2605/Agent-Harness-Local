@@ -8,6 +8,7 @@ use std::{
 };
 mod sessions;
 mod models;
+pub(crate) mod ssh;
 mod chat_partial;
 #[cfg(test)]
 mod tests;
@@ -67,6 +68,7 @@ fn metadata(value: &Value) -> Value {
 
 // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Mở kho và đọc trạng thái khởi động gọn nhẹ ===
 impl Store {
+    pub(crate) fn private_directory(&self) -> &std::path::Path { &self.directory }
     // Tạo hoặc mở chỉ mục bền vững, giữ tương thích qua các lần cập nhật ứng dụng.
     pub fn open(directory: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(directory.join("sessions")).map_err(error)?;
@@ -108,6 +110,9 @@ impl Store {
                 generation INTEGER NOT NULL DEFAULT 0, revision INTEGER,
                 deleted INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS ssh_profiles (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT NOT NULL, username TEXT NOT NULL,
+                port INTEGER NOT NULL, UNIQUE(host, username, port));
             CREATE TABLE IF NOT EXISTS app_state (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
             ").map_err(error)?;
         if schema == 0 {
@@ -140,7 +145,8 @@ impl Store {
             &connection,
             "SELECT metadata FROM sessions WHERE deleted=0 ORDER BY rowid DESC",
         )?;
-        let folders = read_json_rows(&connection, "SELECT data FROM projects ORDER BY rowid")?;
+        let mut folders = read_json_rows(&connection, "SELECT data FROM projects ORDER BY rowid")?;
+        for folder in &mut folders {if let Some(object)=folder.as_object_mut() {object.remove("_permissionGeneration");}}
         let state: Option<String> = connection
             .query_row("SELECT data FROM app_state WHERE id=1", [], |r| r.get(0))
             .optional()
@@ -171,7 +177,7 @@ impl Store {
             .query_row("SELECT data FROM projects WHERE id=?1", [id], |r| r.get(0))
             .optional()
             .map_err(error)?;
-        let mut data = json!({"id": id, "title": project["title"]});
+        let mut data = json!({"id": id, "title": project["title"], "_permissionGeneration":uuid::Uuid::new_v4().to_string()});
         if let Some(root) = project.get("rootPath") {
             let root = root
                 .as_str()
@@ -249,16 +255,18 @@ impl Store {
     }
     // Chỉ trả thư mục gốc đã lưu cho dự án đã biết.
     pub fn get_project_root(&self, id: &str) -> Result<PathBuf, String> {
+        self.get_project_scope(id).map(|(root,_)|root)
+    }
+    pub(crate) fn get_project_scope(&self, id: &str) -> Result<(PathBuf,String), String> {
         valid_id(id)?;
         let data: String = self
             .lock()?
             .query_row("SELECT data FROM projects WHERE id=?1", [id], |r| r.get(0))
             .map_err(error)?;
         let data: Value = serde_json::from_str(&data).map_err(error)?;
-        data.get("rootPath")
-            .and_then(Value::as_str)
-            .map(PathBuf::from)
-            .ok_or("Project has no saved root".into())
+        let root=data.get("rootPath").and_then(Value::as_str).map(PathBuf::from).ok_or("Project has no saved root")?;
+        let generation=match data.get("_permissionGeneration") {None=>String::new(),Some(value)=>value.as_str().ok_or("Invalid project generation")?.to_owned()};
+        Ok((root,generation))
     }
 }
 fn read_json_rows(connection: &Connection, sql: &str) -> Result<Vec<Value>, String> {

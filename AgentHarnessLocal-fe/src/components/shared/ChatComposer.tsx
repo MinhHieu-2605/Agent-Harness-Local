@@ -73,7 +73,7 @@ export function ChatComposer({ draft, attachments = EMPTY_ATTACHMENTS, onAddAtta
         <div className="chat-composer-controls">
           <button type="button" className="chat-thinking-toggle" role="switch" aria-checked={thinking} disabled={sending||!selectedModel?.thinking} aria-label={t('Thinking')} data-tooltip={t(selectedModel?.thinking?'Toggle Thinking':'This model does not support Thinking.')} onClick={()=>onThinkingChange(!thinking)}><Icon name="sparkles" /><span>{t('Thinking')}</span></button>
           <ChatModelMenu disabled={sending} models={models} value={selectedModel?.id??null} onChange={onModelChange} onManageModels={onManageModels} />
-          {sending?<button className="chat-send-button" type="button" aria-label={t('Stop response')} disabled={!onStop} data-tooltip={t('Stop response')} onClick={onStop}><Icon name="stop" /></button>:<button className="chat-send-button" type="submit" aria-label={t("Send message")} disabled={!canSend} data-tooltip={sendTitle}><Icon name="send" /></button>}
+          {sending?<button className="chat-send-button ui-text-warning" type="button" aria-label={t('Stop response')} disabled={!onStop} data-tooltip={t('Stop response')} onClick={onStop}><Icon name="stop" /></button>:<button className="chat-send-button" type="submit" aria-label={t("Send message")} disabled={!canSend} data-tooltip={sendTitle}><Icon name="send" /></button>}
         </div>
       </div>
     </form>

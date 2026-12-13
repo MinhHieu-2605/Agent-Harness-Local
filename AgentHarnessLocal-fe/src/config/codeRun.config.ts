@@ -4,3 +4,8 @@ export interface CodeRunHandle {meta:TerminalSession;status:()=>Promise<Terminal
 
 export const CODE_RUN_OUTPUT_BYTES=1024*1024;
 export const CODE_RUN_READ_BYTES=64*1024;
+
+export interface CodeRunResult {id:string;output:string;exitCode:number|null;stopped:boolean;truncated:boolean;incomplete:boolean;folderId:string|null;createdAt:number;}
+export interface StoredCodeRun extends CodeRunResult {code:string;language:string;}
+export type CodeRunComplete=(result:CodeRunResult)=>void|Promise<void>;
+export const CODE_RUN_HISTORY_LIMIT=8;

@@ -11,7 +11,8 @@ import { StandaloneChatPage } from './pages/home/StandaloneChatPage';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, HashRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { NAVIGATION_ITEMS } from './config/navigation.config';
+import { SshPage } from './pages/ssh/SshPage';
+import { NAVIGATION_ITEMS, SSH_ROUTE } from './config/navigation.config';
 import { MainLayout } from './layouts/MainLayout';
 import { AppearanceLayout } from './layouts/AppearanceLayout';
 import { HomePage } from './pages/home/HomePage';
@@ -43,6 +44,7 @@ createRoot(ROOT_ELEMENT).render(
           <Route path={NAVIGATION_ITEMS[0].path} element={<HomePage />} />
           <Route path={NAVIGATION_ITEMS[1].path} element={<LibraryPage />} />
           <Route path={NAVIGATION_ITEMS[2].path} element={<SettingsPage />} />
+          <Route path={SSH_ROUTE} element={<SshPage />} />
           <Route path="*" element={<Navigate to={NAVIGATION_ITEMS[0].path} replace />} />
         </Route>
       </Routes>

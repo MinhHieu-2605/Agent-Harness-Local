@@ -9,14 +9,14 @@
     "preview": "vite preview --host 127.0.0.1",
     "test": "node --test tests/*.test.mjs",
     "desktop:dev": "node scripts/tauri.mjs dev",
-    "desktop:build": "node scripts/tauri.mjs build",
+    "desktop:build": "node scripts/tauri.mjs build --features custom-protocol",
     "desktop:check": "npm run build && node scripts/native-check.mjs",
     "desktop:electron:dev": "npm run build && electron .",
     "desktop:electron:build": "npm run build && electron-builder --linux AppImage",
     "desktop:clean": "node scripts/clean-native.mjs",
     "desktop:clean:preview": "node scripts/clean-native.mjs --dry-run",
     "desktop:smoke": "node scripts/check-native-smoke.mjs",
-    "desktop:build:appimage": "node scripts/tauri.mjs build --bundles appimage"
+    "desktop:build:appimage": "node scripts/tauri.mjs build --features custom-protocol --bundles appimage"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

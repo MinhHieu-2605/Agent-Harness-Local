@@ -1,6 +1,9 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Box Linux mỗi lần chạy: workspace sao chép, root/mạng/PID riêng ===
 use super::code_snapshot;
-use crate::config::{CODE_BOX_CACHE, CODE_BOX_ORPHAN_GRACE_SECS, TERMINAL_SHELL_GATE};
+use crate::config::{
+    CODE_BOX_CACHE, CODE_BOX_ORPHAN_GRACE_SECS, CODE_BOX_PYTHON_ALIAS, CODE_BOX_SYSTEM_PYTHON3,
+    TERMINAL_SHELL_GATE,
+};
 use portable_pty::CommandBuilder;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::{
@@ -93,6 +96,12 @@ pub fn cleanup_stale() {
 }
 impl CodeSandbox {
     pub fn prepare(project: Option<&Path>) -> Result<Self, String> {
+        Self::prepare_box(project, None)
+    }
+    pub fn prepare_agent_box(project: Option<&Path>, private: &[PathBuf]) -> Result<Self, String> {
+        Self::prepare_box(project, Some(private))
+    }
+    fn prepare_box(project: Option<&Path>, private: Option<&[PathBuf]>) -> Result<Self, String> {
         let cache = cache_root()?;
         let directory = cache.join(format!("box-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&directory).map_err(|e| e.to_string())?;
@@ -115,7 +124,11 @@ impl CodeSandbox {
                 .map_err(|e| e.to_string())?;
         }
         if let Some(project) = project {
-            code_snapshot::copy_project(project, &sandbox.workspace, &cache)?;
+            if let Some(private) = private {
+                code_snapshot::copy_agent_project(project, &sandbox.workspace, &cache, private)?;
+            } else {
+                code_snapshot::copy_project(project, &sandbox.workspace, &cache)?;
+            }
         }
         let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
         fs::write(
@@ -222,6 +235,21 @@ impl CodeSandbox {
             command.arg(&inside);
             inside
         };
+        // Bash snippets commonly use `python`; Linux distributions may only ship
+        // `python3`. Expose a name in the private box rather than rewriting code
+        // or creating any executable/alias in the host filesystem.
+        let python = if extension == "py" {
+            Some(inside.as_path())
+        } else if Path::new(CODE_BOX_SYSTEM_PYTHON3).is_file() {
+            Some(Path::new(CODE_BOX_SYSTEM_PYTHON3))
+        } else {
+            None
+        };
+        if let Some(python) = python {
+            command.arg("--symlink");
+            command.arg(python);
+            command.arg(CODE_BOX_PYTHON_ALIAS);
+        }
         for (key, value) in [
             (
                 "PATH",

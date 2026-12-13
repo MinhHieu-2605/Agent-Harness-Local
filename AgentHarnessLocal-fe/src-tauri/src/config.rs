@@ -26,6 +26,16 @@ pub const TERMINAL_WINDOW_MIN_WIDTH:f64=480.0;
 pub const TERMINAL_WINDOW_MIN_HEIGHT:f64=260.0;
 
 // Shell chỉ hiện prompt sau khi renderer gửi kích thước PTY thật.
+pub const SSH_PASSWORD_MAX_BYTES: usize = 1024;
+pub const SSH_PROMPT_TAIL_BYTES: usize = 128;
+pub const SSH_FILE_MAX_BYTES: usize = 1024 * 1024;
+pub const SSH_FILE_MAX_LINES: usize = 20_000;
+pub const SSH_FOLDER_MAX_ENTRIES: usize = 10_000;
+pub const SSH_FOLDER_MAX_REQUESTS: u32 = 4;
+pub const SSH_FOLDER_MAX_PAGES: u32 = 512;
+pub const SSH_FOLDER_MAX_PACKET: usize = 1024 * 1024;
+pub const SSH_FOLDER_TIMEOUT: &str = "10s";
+pub const SSH_NAME_MAX_CHARS: usize = 80;
 pub const TERMINAL_SHELL_GATE:&str="kill -STOP $$; exec \"$@\"";
 pub const TERMINAL_SHELL_ATTACH_TIMEOUT_MS:u64=2000;
 
@@ -69,3 +79,34 @@ pub const CODE_BOX_SNAPSHOT_ENTRIES:usize=200000;
 pub const CODE_BOX_SNAPSHOT_DEPTH:usize=128;
 
 pub const CODE_BOX_ORPHAN_GRACE_SECS:u64=86400;
+
+// Nền quyền agent: mọi mode đều giới hạn trong dự án và box offline.
+pub const AGENT_APPROVAL_MODES:[&str;3]=["ask","assisted","full"];
+pub const AGENT_PERMISSION_TICKETS:usize=128;
+pub const AGENT_PERMISSION_OWNER_BYTES:usize=128;
+pub const AGENT_PERMISSION_PATH_BYTES:usize=4096;
+pub const AGENT_PERMISSION_PATH_DEPTH:usize=128;
+pub const AGENT_PROTECTED_NAMES:[&str;10]=[".git",".ssh",".gnupg",".aws",".azure",".kube",".env","id_rsa","id_ed25519","credentials"];
+pub const AGENT_PROTECTED_SUFFIXES:[&str;2]=[".pem",".key"];
+pub const AGENT_BOX_LANGUAGES:[&str;11]=["python","py","bash","sh","shell","powershell","ps1","pwsh","javascript","js","node"];
+
+// Agent ask: giới hạn dữ liệu; không đặt timeout tổng cho lệnh người dùng.
+pub const AGENT_MAX_STEPS:usize=32;
+pub const AGENT_MAX_CALLS_PER_REPLY:usize=8;
+pub const AGENT_TOOL_CONTENT_BYTES:usize=1024*1024;
+pub const AGENT_TOOL_OUTPUT_BYTES:usize=256*1024;
+pub const AGENT_TOOL_SEARCH_FILES:usize=2000;
+pub const AGENT_TOOL_SEARCH_LINES:usize=200;
+pub const AGENT_TOOL_POLL_MS:u64=50;
+pub const AGENT_ACTIVITY_BYTES:usize=4*1024*1024;
+
+// Tên tương thích chỉ nằm trong box; không sửa alias hoặc PATH của máy người dùng.
+pub const CODE_BOX_SYSTEM_PYTHON3:&str="/usr/bin/python3";
+pub const CODE_BOX_PYTHON_ALIAS:&str="/run/apex-runtime/python";
+
+// Manual Run data included on the next model turn, independent of agent tools.
+pub const CODE_RUN_CONTEXT_RECORDS:usize=4;
+pub const CODE_RUN_CONTEXT_CODE_BYTES:usize=8192;
+pub const CODE_RUN_CONTEXT_OUTPUT_BYTES:usize=32768;
+
+pub const AGENT_DELETE_UNDO_LIMIT: usize = 32;

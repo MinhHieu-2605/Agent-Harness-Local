@@ -1,6 +1,8 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Capability gốc thư mục đến từ native, không nhận đường dẫn renderer ===
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { FOLDER_SYNC_INTERVAL_MS } from '../../config/folder.config';
 import type { CodeFileSource, DirectorySelection } from '../../config/folder.config';
+import { mergeFolderListing } from '../utils/mergeFolderListing.util';
 import { buildFileTree } from '../utils/buildFileTree.util';
 import { persistStorageMutation } from '../services/sessionPersistence.service';
 
@@ -14,7 +16,9 @@ export function useWorkspaceFolder() {
   const [loadingPaths, setLoadingPaths] = useState<string[]>([]);
   const active = useRef<string | null>(null);
   const request = useRef(0);
-  const branchRequests = useRef(new Set<string>());
+  const branchRequests = useRef(new Map<string, symbol>());
+  const selections = useRef(selectionsByProject);
+  selections.current = selectionsByProject;
   const mounted = useRef(true);
   // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Dựng cây từ các nhánh đã tải của dự án đang mở ===
   const selection = activeProjectId ? selectionsByProject[activeProjectId] : undefined;
@@ -28,6 +32,32 @@ export function useWorkspaceFolder() {
   }, []);
   useEffect(() => {
     if (request.current && window.desktop?.saveState) void persistStorageMutation('state-active-project', () => window.desktop!.saveState!({activeProjectId})).catch(reportError);
+  }, [activeProjectId]);
+
+  useEffect(() => window.desktop?.onWorkspaceChanged?.(({ projectId, relativeParent }) => {
+    const selection = selections.current[projectId];
+    if (!selection?.workspaceId) return;
+    void refreshDirectory(projectId, selection, relativeParent, 'change');
+  }), []);
+
+  useEffect(() => {
+    if (!activeProjectId || window.desktop?.runtime !== 'tauri' || !window.desktop.listDirectory) return;
+    const projectId = activeProjectId;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function sync() {
+      const selection = selections.current[projectId];
+      if (selection?.workspaceId) {
+        const loaded = selection.entries.filter(entry => entry.kind === 'directory' && entry.loaded);
+        for (const relativePath of ['', ...loaded.map(entry => entry.relativePath)]) {
+          if (stopped || active.current !== projectId || selections.current[projectId]?.workspaceId !== selection.workspaceId) break;
+          await refreshDirectory(projectId, selections.current[projectId], relativePath, 'poll');
+        }
+      }
+      if (!stopped) timer = setTimeout(() => void sync(), FOLDER_SYNC_INTERVAL_MS);
+    }
+    timer = setTimeout(() => void sync(), FOLDER_SYNC_INTERVAL_MS);
+    return () => { stopped = true; clearTimeout(timer); };
   }, [activeProjectId]);
 
   // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Mở capability và chỉ tải nhánh người dùng yêu cầu ===
@@ -77,29 +107,41 @@ export function useWorkspaceFolder() {
   async function loadBranch(nodePath: string) {
     const projectId = activeProjectId;
     const selection = projectId ? selectionsByProject[projectId] : undefined;
-    const bridge = typeof window === 'undefined' ? undefined : window.desktop;
-    if (!projectId || !root || !selection?.workspaceId || !bridge?.listDirectory || !nodePath.startsWith(`${root.name}/`)) return;
-    const key = `${projectId}:${nodePath}`;
-    if (branchRequests.current.has(key)) return;
-    const relativePath = nodePath.slice(root.name.length + 1);
-    branchRequests.current.add(key);
-    setLoadingPaths(paths => [...paths, nodePath]);
+    if (!projectId || !root || !selection || !nodePath.startsWith(`${root.name}/`)) return;
+    await refreshDirectory(projectId, selection, nodePath.slice(root.name.length + 1), 'expand');
+  }
+
+  async function refreshDirectory(projectId: string, selection: DirectorySelection, relativePath: string, source: 'expand' | 'change' | 'poll') {
+    const listDirectory = window.desktop?.listDirectory;
+    const workspaceId = selection.workspaceId;
+    if (!workspaceId || !listDirectory) return;
+    const key = JSON.stringify([projectId, workspaceId, relativePath]);
+    const nodePath = relativePath ? `${selection.name}/${relativePath}` : selection.name;
+    if (source !== 'change' && branchRequests.current.has(key)) return;
+    const listing = Symbol();
+    branchRequests.current.set(key, listing);
+    if (source === 'expand') setLoadingPaths(paths => [...paths, nodePath]);
     try {
-      const result = await bridge.listDirectory({workspaceId: selection.workspaceId, relativePath});
-      if (!mounted.current) return;
+      const listingVersion = source === 'poll'
+        ? relativePath ? selection.entries.find(entry => entry.relativePath === relativePath)?.listingVersion : selection.listingVersion
+        : undefined;
+      const result = await listDirectory({ workspaceId, relativePath, listingVersion });
+      if ('unchanged' in result) return;
+      if (!mounted.current || branchRequests.current.get(key) !== listing) return;
       setSelectionsByProject(current => {
         const latest = current[projectId];
-        if (!latest || latest.workspaceId !== selection.workspaceId) return current;
-        const children = result.entries;
-        const entries = [...latest.entries.filter(entry => !entry.relativePath.startsWith(`${relativePath}/`)).map(entry => entry.relativePath === relativePath ? {...entry, loaded:true, unreadable:false} : entry), ...children];
-        const updated = {...latest, entries};
-        return {...current, [projectId]: updated};
+        if (!latest || latest.workspaceId !== workspaceId) return current;
+        return { ...current, [projectId]: { ...latest, entries: mergeFolderListing(latest.entries, relativePath, result.entries, result.listingVersion),
+          listingVersion: relativePath ? latest.listingVersion : result.listingVersion } };
       });
-      setError(null);
-    } catch (cause) { if (active.current === projectId) reportError(cause); }
-    finally {
-      branchRequests.current.delete(key);
-      if (mounted.current) setLoadingPaths(paths => paths.filter(path => path !== nodePath));
+      if (source === 'expand' && active.current === projectId) setError(null);
+    } catch (cause) {
+      if (source === 'expand' && branchRequests.current.get(key) === listing && active.current === projectId) reportError(cause);
+    } finally {
+      if (branchRequests.current.get(key) === listing) {
+        branchRequests.current.delete(key);
+        if (mounted.current && active.current === projectId) setLoadingPaths(paths => paths.filter(path => path !== nodePath));
+      }
     }
   }
   // Tạo nguồn đọc thuộc capability của dự án đang mở, không cấp quyền đường dẫn mới.

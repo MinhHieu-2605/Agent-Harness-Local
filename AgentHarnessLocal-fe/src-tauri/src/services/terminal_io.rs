@@ -1,13 +1,76 @@
+use super::SshConnection;
 use super::buffer::{OutputBuffer,OutputChunk};
 use crate::config::*;
 use portable_pty::{Child,MasterPty,PtySize};
 use serde::Serialize;
-use std::{io::{Read,Write},path::PathBuf,sync::{Arc,Mutex,atomic::{AtomicBool,AtomicI32,AtomicU64,Ordering}},time::{Duration,Instant}};
+use std::{io::{Read,Write},path::PathBuf,sync::{Arc,Mutex,atomic::{AtomicBool,AtomicI32,AtomicU32,AtomicU64,Ordering}},time::{Duration,Instant}};
 #[derive(Clone,Serialize)]
 #[serde(rename_all="camelCase")]
-pub struct TerminalMeta {pub id:String,pub title:String,pub project_id:Option<String>,pub cwd:String,pub shell:String,pub busy:bool,pub exit_code:Option<i32>,pub sequence:u32}
+pub struct TerminalMeta {pub id:String,pub title:String,pub project_id:Option<String>,pub cwd:String,pub shell:String,pub busy:bool,pub exit_code:Option<i32>,pub sequence:u32,pub ssh:Option<SshMeta>}
 pub struct Io {pub master:Box<dyn MasterPty+Send>,pub writer:Box<dyn Write+Send>}
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshMeta {
+    #[serde(flatten)]
+    pub connection: SshConnection,
+    pub tab_number: u32,
+    authenticated: bool,
+    disconnected: bool,
+    password_prompt: Option<u32>,
+}
+
+pub struct SshSession {
+    pub connection: Mutex<SshConnection>,
+    marker: Vec<u8>,
+    socket: crate::services::ssh_folders::SshSocket,
+    tab_number: u32,
+    folder_requests: AtomicU32,
+    authenticated: AtomicBool,
+    pending_password: AtomicU32,
+    password_sequence: AtomicU32,
+    pub disconnected: AtomicBool,
+}
+
+impl SshSession {
+    pub fn new(connection: SshConnection, marker: Vec<u8>, socket: crate::services::ssh_folders::SshSocket, tab_number: u32) -> Self {
+        Self { connection: Mutex::new(connection), marker, socket, tab_number, folder_requests: 0.into(), authenticated: false.into(), pending_password: 0.into(), password_sequence: 0.into(), disconnected: false.into() }
+    }
+
+    fn observe(&self, tail: &mut Vec<u8>, bytes: &[u8], fd: i32, matched: &mut bool) {
+        if self.authenticated.load(Ordering::Acquire) { return; }
+        tail.extend_from_slice(bytes);
+        if tail.windows(self.marker.len()).any(|window| window == self.marker) {
+            self.authenticated.store(true, Ordering::Release);
+            self.pending_password.store(0, Ordering::Release);
+            tail.clear();
+            return;
+        }
+        let prompt = password_suffix(tail);
+        if prompt && (!*matched || bytes.contains(&b'\n')) && echo_disabled(fd) {
+            let id = self.password_sequence.fetch_add(1, Ordering::AcqRel) + 1;
+            self.pending_password.store(id, Ordering::Release);
+        }
+        *matched = prompt;
+        if tail.len() > SSH_PROMPT_TAIL_BYTES {
+            tail.drain(..tail.len() - SSH_PROMPT_TAIL_BYTES);
+        }
+    }
+
+}
+
+fn password_suffix(bytes: &[u8]) -> bool {
+    let end = bytes.iter().rposition(|byte| *byte != b' ' && *byte != b'\t').map_or(0, |index| index + 1);
+    bytes[..end].get(end.saturating_sub(b"password:".len())..)
+        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(b"password:"))
+}
+
+fn echo_disabled(fd: i32) -> bool {
+    let mut settings = std::mem::MaybeUninit::<libc::termios>::uninit();
+    unsafe { libc::tcgetattr(fd, settings.as_mut_ptr()) == 0 && settings.assume_init().c_lflag & libc::ECHO == 0 }
+}
+
 pub struct Session {
+    pub ssh: Option<SshSession>,
     pub id:String,pub project_id:Option<String>,pub cwd:PathBuf,pub shell:String,pub sequence:u32,pub pid:u32,
     pub io:Mutex<Option<Io>>,pub child:Mutex<Box<dyn Child+Send+Sync>>,pub output:Mutex<OutputBuffer>,pub closed:AtomicBool,pub cleanup:Mutex<Option<Box<dyn Send>>>,pub started:AtomicBool,pub exit:AtomicI32,pub delivered:AtomicU64,
 }
@@ -15,11 +78,13 @@ impl Session {
     pub fn start_reader(self:&Arc<Self>,mut reader:Box<dyn Read+Send>,fd:i32){
         let session=self.clone();std::thread::spawn(move||{
             let mut buffer=[0u8;16384];
+            let mut marker_tail = Vec::new();
+            let mut matched = false;
             while !session.closed.load(Ordering::Acquire){
                 let mut event=libc::pollfd{fd,events:libc::POLLIN,revents:0};
                 let ready=unsafe{libc::poll(&mut event,1,TERMINAL_READ_POLL_MS)};
                 if ready==0{continue;}if ready<0{if std::io::Error::last_os_error().kind()==std::io::ErrorKind::Interrupted{continue;}break;}
-                match reader.read(&mut buffer){Ok(0)=>break,Ok(size)=>{if let Ok(mut output)=session.output.lock(){output.push(&buffer[..size]);}},Err(error) if matches!(error.kind(),std::io::ErrorKind::WouldBlock|std::io::ErrorKind::Interrupted)=>continue,Err(_)=>break}
+                match reader.read(&mut buffer){Ok(0)=>break,Ok(size)=>{if let Some(ssh) = &session.ssh { ssh.observe(&mut marker_tail, &buffer[..size], fd, &mut matched); } if let Ok(mut output)=session.output.lock(){output.push(&buffer[..size]);}},Err(error) if matches!(error.kind(),std::io::ErrorKind::WouldBlock|std::io::ErrorKind::Interrupted)=>continue,Err(_)=>break}
             }
         });
         let session=self.clone();std::thread::spawn(move||{
@@ -35,12 +100,86 @@ impl Session {
             }
         });
     }
+    pub fn is_ssh(&self) -> bool { self.shell == "ssh" }
+
+    pub fn respond_ssh_password(&self, prompt: u32, password: Option<String>) -> Result<(), String> {
+        let ssh = self.ssh.as_ref().ok_or("Select an SSH server.")?;
+        if let Some(value) = &password {
+            if value.len() > SSH_PASSWORD_MAX_BYTES || value.chars().any(char::is_control) {
+                return Err("SSH password contains unsupported characters or is too long.".into());
+            }
+        }
+        let io = self.io.lock().map_err(|_| "Terminal is busy")?;
+        let hidden = io.as_ref().and_then(|io| io.master.as_raw_fd()).is_some_and(echo_disabled);
+        if prompt == 0 || ssh.authenticated.load(Ordering::Acquire) || !hidden
+            || ssh.pending_password.compare_exchange(prompt, 0, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            return Err("This SSH password prompt is no longer active.".into());
+        }
+        drop(io);
+        match password {
+            None => self.write(b"\x03"),
+            Some(password) => {
+                let mut input = password.into_bytes();
+                input.push(b'\n');
+                let result = self.write(&input);
+                input.fill(0);
+                result
+            }
+        }
+    }
+
+    pub fn list_ssh_folder(&self, path: &str) -> Result<Vec<crate::services::ssh_folders::RemoteEntry>, String> {
+        self.ssh_transfer(path, crate::services::ssh_folders::list)
+    }
+
+    pub fn read_ssh_file(&self, path: &str) -> Result<crate::services::ssh_folders::RemoteFile, String> {
+        self.ssh_transfer(path, crate::services::ssh_folders::file)
+    }
+
+    pub fn save_ssh_file(&self, path: &str, content: &str, expected: &str) -> Result<crate::services::ssh_folders::RemoteFile, String> {
+        self.ssh_transfer(path, |socket, connection, path| {
+            crate::services::ssh_folders::save(socket, connection, path, content, expected)
+        })
+    }
+
+    fn ssh_transfer<T>(
+        &self, path: &str,
+        run: impl FnOnce(&std::path::Path, &SshConnection, &str) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let ssh = self.ssh.as_ref().ok_or("Select an SSH server.")?;
+        if !ssh.authenticated.load(Ordering::Acquire) || self.closed.load(Ordering::Acquire)
+            || self.exit.load(Ordering::Acquire) >= 0 {
+            return Err("Connect to the SSH server to browse its folders.".into());
+        }
+        let connection = ssh.connection.lock().map_err(|_| "SSH is busy")?.clone();
+        let count = ssh.folder_requests.fetch_add(1, Ordering::AcqRel);
+        if count >= SSH_FOLDER_MAX_REQUESTS {
+            ssh.folder_requests.fetch_sub(1, Ordering::AcqRel);
+            return Err("SSH folder is busy. Try again.".into());
+        }
+        let result = run(&ssh.socket.path(), &connection, path);
+        ssh.folder_requests.fetch_sub(1, Ordering::AcqRel);
+        result
+    }
+
     pub fn metadata(&self)->TerminalMeta{
+        let ssh = self.ssh.as_ref().and_then(|ssh| Some(SshMeta {
+            connection: ssh.connection.lock().ok()?.clone(),
+            tab_number: ssh.tab_number,
+            authenticated: ssh.authenticated.load(Ordering::Acquire),
+            disconnected: ssh.disconnected.load(Ordering::Acquire),
+            password_prompt: match ssh.pending_password.load(Ordering::Acquire) {
+                id if id != 0 && !self.closed.load(Ordering::Acquire) && self.exit.load(Ordering::Acquire) < 0 => Some(id),
+                _ => None,
+            },
+        }));
+        let title = ssh.as_ref().map(|ssh| ssh.connection.title().to_owned())
+            .unwrap_or_else(|| format!("{} {}", if self.shell == "powershell" { "PowerShell" } else { "Bash" }, self.sequence));
         let exit=self.exit.load(Ordering::Acquire);let busy=exit<0&&!self.closed.load(Ordering::Acquire)&&self.busy();
-        TerminalMeta{id:self.id.clone(),title:format!("{} {}",if self.shell=="powershell"{"PowerShell"}else{"Bash"},self.sequence),project_id:self.project_id.clone(),cwd:self.cwd.to_string_lossy().into(),shell:self.shell.clone(),busy,exit_code:(exit>=0).then_some(exit),sequence:self.sequence}
+        TerminalMeta{id:self.id.clone(),title,ssh,project_id:self.project_id.clone(),cwd:self.cwd.to_string_lossy().into(),shell:self.shell.clone(),busy,exit_code:(exit>=0).then_some(exit),sequence:self.sequence}
     }
     fn busy(&self)->bool{
-        if self.shell=="powershell"{return true;}
+        if matches!(self.shell.as_str(), "powershell" | "ssh") {return true;}
         let foreground=self.io.lock().ok().and_then(|io|io.as_ref().and_then(|io|io.master.process_group_leader()));
         if foreground.is_some_and(|group|group as u32!=self.pid){return true;}
         std::fs::read_dir(format!("/proc/{}/task",self.pid)).ok().is_some_and(|tasks|tasks.flatten().any(|task|std::fs::read_to_string(task.path().join("children")).is_ok_and(|children|!children.trim().is_empty())))
@@ -59,7 +198,11 @@ impl Session {
     }
     pub fn resize(&self,cols:u16,rows:u16)->Result<(),String>{
         if cols<2||cols>TERMINAL_MAX_COLS||rows==0||rows>TERMINAL_MAX_ROWS{return Err("Invalid terminal size.".into());}
-        let io=self.io.lock().map_err(|_|"Terminal is busy")?;let master=&io.as_ref().ok_or("Terminal is closed")?.master;
+        let io=self.io.lock().map_err(|_|"Terminal is busy")?;
+        if self.exit.load(Ordering::Acquire) >= 0 || self.closed.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let master=&io.as_ref().ok_or("Terminal is closed")?.master;
         let size=master.get_size().map_err(|e|e.to_string())?;if size.cols!=cols||size.rows!=rows{master.resize(PtySize{cols,rows,pixel_width:0,pixel_height:0}).map_err(|e|e.to_string())?;}
         // Gate đã dừng trước khi create trả về, nên SIGCONT không bị gửi quá sớm.
         if !self.started.swap(true,Ordering::AcqRel){unsafe{libc::kill(self.pid as i32,libc::SIGCONT);}}Ok(())
