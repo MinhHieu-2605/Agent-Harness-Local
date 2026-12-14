@@ -2,7 +2,8 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import type { CodeEditorMode, CodeFileSource } from '../../config/folder.config';
 import { storageBootstrap, persistStorageMutation } from '../services/sessionPersistence.service';
-import { readFilePreview, readProjectSource, saveFilePreview } from '../../api/filePreview.api';
+import { readFilePreview, saveFilePreview } from '../../api/filePreview.api';
+import { readProjectSource } from '../services/projectSource.service';
 import type { ProjectSourceLine } from '../../config/projectAnalysis.config';
 import { fileViewerReducer, getCodeDraft, hasCodeChanges, INITIAL_FILE_VIEWER } from '../utils/fileViewer.util';
 import { createProjectSourceFile, loadingCodeFile } from '../utils/projectSource.util';

@@ -1,6 +1,8 @@
 // Dịch vụ kết nối mô hình: không có vòng lặp agent hoặc lịch sử chat.
 pub mod connections;
+pub mod preflight;
 pub mod types;
+pub(crate) mod model_timeout;
 pub(crate) mod validation;
 mod http;
 mod catalog;
@@ -25,4 +27,5 @@ pub(crate) mod stream_decoder;
 
 pub mod agent_network;
 mod agent_adapters;
+pub(crate) mod agent_colab;
 mod agent_stream;

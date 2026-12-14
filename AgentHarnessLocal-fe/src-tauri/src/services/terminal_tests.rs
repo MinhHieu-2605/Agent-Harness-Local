@@ -10,6 +10,14 @@ fn output_until(session:&Session,text:&str)->String{
     while Instant::now()<end {let part=session.read(cursor).unwrap();cursor=part.end;bytes.extend(base64::engine::general_purpose::STANDARD.decode(part.data).unwrap());if String::from_utf8_lossy(&bytes).contains(text){return String::from_utf8_lossy(&bytes).into_owned();}std::thread::sleep(Duration::from_millis(20));}
     panic!("PTY did not produce expected marker: {text}");
 }
+#[test]
+fn a_local_shell_does_not_keep_apex_in_the_background() {
+    let manager = Terminals::default();
+    let session = test_session(&manager, &std::env::temp_dir());
+    assert!(!manager.has_live_ssh());
+    manager.close(&session.id, true).unwrap();
+}
+
 #[test]fn real_shell_cwd_unicode_resize_interrupt_and_exit(){
     let root=std::env::temp_dir().join(format!("apex-pty-{} thư mục",uuid::Uuid::new_v4()));std::fs::create_dir_all(&root).unwrap();
     let manager=Terminals::default();let session=test_session(&manager,&root);
@@ -203,6 +211,9 @@ fn ssh_new_tab_keeps_the_existing_session_and_gets_its_own_pty() {
     assert_eq!(second.ssh.unwrap().tab_number, 2);
     terminals.close(&first.id, true).unwrap();
     assert_eq!(terminals.get(&second.id).unwrap().metadata().exit_code, None);
+    assert!(terminals.has_live_ssh());
+    terminals.close(&second.id, true).unwrap();
+    assert!(!terminals.has_live_ssh());
 }
 
 #[test]

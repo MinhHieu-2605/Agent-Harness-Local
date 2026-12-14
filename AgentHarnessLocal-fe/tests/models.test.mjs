@@ -44,6 +44,32 @@ test('chat model menu offers Add model with a plus for empty and populated catal
   assert.match(html,/role="menuitem"[^>]*class="ui-menu-item model-menu-settings"/);assert.match(html,/icon--plus/);assert.match(html,/>Add model</);assert.doesNotMatch(html,/Add models in Settings/);
  }
 });
+test('Colab GPU uses the Colab icon in chat and exposes connection controls in Models',async()=>{
+ const {createElement}=await import('react');
+ const {renderToStaticMarkup}=await import('react-dom/server');
+ const {ChatModelMenu}=await server.ssrLoadModule('/src/components/shared/ChatModelMenu.tsx');
+ const {ColabModelsSettings}=await server.ssrLoadModule('/src/components/shared/ColabModelsSettings.tsx');
+ const {COLAB_GPU_MODEL}=await server.ssrLoadModule('/src/config/colab.config.ts');
+ assert.equal(COLAB_GPU_MODEL.thinking,true);
+ const menu=renderToStaticMarkup(createElement(ChatModelMenu,{models:[COLAB_GPU_MODEL],value:COLAB_GPU_MODEL.id,onChange:()=>{}}));
+ assert.match(menu,/icon--colab[\s\S]*Qwen3 1\.7B · Colab GPU/);
+ const {UiLanguageContext}=await server.ssrLoadModule('/src/effects/useTranslation.effect.ts');
+ const onAction=async()=>{};
+ const render=(status,operation=null,language='en')=>renderToStaticMarkup(
+  createElement(UiLanguageContext.Provider,{value:language},createElement(ColabModelsSettings,{status,operation,error:'',onAction}))
+ );
+ const html=render({phase:'idle'});
+ assert.match(html,/Google Colab[\s\S]*<th>Connection status<\/th>[\s\S]*Qwen3 1\.7B · Colab GPU[\s\S]*Not ready[\s\S]*>Connect<\/span>/);
+ assert.match(html,/<colgroup><col class="colab-model-name-column"\/><col\/><col class="colab-model-actions-column"\/><\/colgroup>/);
+ assert.doesNotMatch(html,/Ready on Colab GPU|API key|Base URL/);
+ for(const phase of ['idle','starting','waiting','connected','disconnected','error']){
+  const row=render({phase},null,'vi');
+  assert.equal([...row.matchAll(/<button\b/g)].length,1);
+  assert.match(row,phase==='connected'?/>Kiểm tra<\/span>/:/>Kết nối<\/span>/);
+ }
+ const checking=render({phase:'connected'},'check','vi');
+ assert.match(checking,/Đang kiểm tra[\s\S]*disabled=""[\s\S]*>Kiểm tra<\/span>/);
+});
 test('Models opens the add flow even without connections and permits a handwritten API format',async()=>{
  const {createElement}=await import('react');const {renderToStaticMarkup}=await import('react-dom/server');
  const {ModelsSettings}=await server.ssrLoadModule('/src/components/shared/ModelsSettings.tsx');
@@ -51,6 +77,28 @@ test('Models opens the add flow even without connections and permits a handwritt
  assert.match(html,/<button[^>]*(?<!disabled="")>[^]*?Add model<\/button>/);
  const addButton=html.match(/<button\b[^>]*>[^]*?<\/button>/g).find(b=>b.includes('Add model'));assert.ok(!addButton.includes('disabled='));
  const {normalizeCatalog}=await server.ssrLoadModule('/src/core/utils/models.util.ts');assert.equal(normalizeCatalog({connections:[{id:'c',name:'Server',protocol:'My API format',location:'self-hosted',baseUrl:'http://localhost:1234',auth:'none',apiKey:''}]}).connections[0]?.protocol,'My API format');
+});
+test('shared model settings render together without a Colab connection',async()=>{
+ const {createElement}=await import('react');
+ const {renderToStaticMarkup}=await import('react-dom/server');
+ const {ModelsSettings}=await server.ssrLoadModule('/src/components/shared/ModelsSettings.tsx');
+ const modelTimeout={draft:'240',ready:true,saving:false,canSave:false,error:'',onChange:()=>{},onSave:async()=>{}};
+ const toolCallLimit={...modelTimeout,draft:null};
+ const html=renderToStaticMarkup(createElement(ModelsSettings,{catalog:{connections:[],models:[],defaultModelId:null},ready:true,saving:false,error:'',onChange:async()=>{},modelTimeout,toolCallLimit}));
+ const settings = html.match(/<section[^>]*aria-label="Execution settings"[\s\S]*?<\/section>/)?.[0];
+ assert.ok(settings, 'expected a labeled execution settings section');
+ assert.doesNotMatch(settings,/<table\b/);
+ const timeoutForm = settings.match(/<form[^>]*aria-label="Model wait time"[\s\S]*?<\/form>/)?.[0];
+ assert.ok(timeoutForm);
+ assert.match(timeoutForm,/<button[^>]*aria-haspopup="menu"[^>]*><span>Set a limit<\/span>/);
+ assert.match(timeoutForm,/<input[^>]*type="number"[^>]*aria-label="Seconds per call"[^>]*value="240"/);
+ const limitForm = settings.match(/<form[^>]*aria-label="Tool call limit"[\s\S]*?<\/form>/)?.[0];
+ assert.ok(limitForm);
+ assert.match(limitForm,/<button[^>]*aria-haspopup="menu"[^>]*><span>Unlimited<\/span>/);
+ assert.match(limitForm,/role="menuitemradio"[^>]*>[\s\S]*Set a limit/);
+ assert.doesNotMatch(limitForm,/type="(?:number|checkbox)"|>Save<\/button>/);
+ assert.doesNotMatch(html,/Seconds per model call/);
+ assert.doesNotMatch(html,/Colab model wait time|colab-models-table/);
 });
 test('model forms use app dropdowns and keep provider, API format and model IDs as text inputs',async()=>{
  const {createElement}=await import('react');const {renderToStaticMarkup}=await import('react-dom/server');

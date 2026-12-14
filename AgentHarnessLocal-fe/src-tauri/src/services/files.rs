@@ -202,13 +202,55 @@ impl FileAccess {
         let id = Uuid::new_v4().to_string();
         self.workspaces.insert(id.clone(), root.clone());
         match self.list_directory(&id, "") {
-            Ok(list) => Ok(
-                json!({"workspaceId":id,"name":root.file_name().unwrap_or(root.as_os_str()).to_string_lossy(),"rootPath":root,"entries":list["entries"],"listingVersion":list["listingVersion"]}),
-            ),
+            Ok(mut list) => {
+                let mut entries = Vec::new();
+                self.collect_workspace_entries(&id, &root, &mut vec![root.clone()], &mut list, &mut entries);
+                Ok(json!({
+                    "workspaceId": id,
+                    "name": root.file_name().unwrap_or(root.as_os_str()).to_string_lossy(),
+                    "rootPath": root,
+                    "entries": entries,
+                    "listingVersion": list["listingVersion"],
+                }))
+            }
             Err(error) => {
                 self.workspaces.remove(&id);
                 Err(error)
             }
+        }
+    }
+    fn collect_workspace_entries(
+        &self,
+        workspace_id: &str,
+        root: &Path,
+        ancestors: &mut Vec<PathBuf>,
+        listing: &mut Value,
+        entries: &mut Vec<Value>,
+    ) {
+        let Some(children) = listing["entries"].as_array_mut() else {
+            return;
+        };
+        for mut entry in children.drain(..) {
+            if entry["kind"] == "directory" {
+                let branch = entry["relativePath"].as_str().and_then(|relative| {
+                    let path = fs::canonicalize(root.join(relative)).ok()?;
+                    if ancestors.contains(&path) || !within(root, &path) {
+                        return None;
+                    }
+                    self.list_directory(workspace_id, relative).ok().map(|listing| (path, listing))
+                });
+                entry["loaded"] = json!(true);
+                if let Some((path, mut branch)) = branch {
+                    entry["listingVersion"] = branch["listingVersion"].take();
+                    ancestors.push(path);
+                    entries.push(entry);
+                    self.collect_workspace_entries(workspace_id, root, ancestors, &mut branch, entries);
+                    ancestors.pop();
+                    continue;
+                }
+                entry["unreadable"] = json!(true);
+            }
+            entries.push(entry);
         }
     }
     pub fn grant_file(&mut self, path: PathBuf) -> Result<Value> {

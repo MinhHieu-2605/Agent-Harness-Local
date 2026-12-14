@@ -1,7 +1,6 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Native bridge hoặc File/handle đã được người dùng chọn ===
 import type { CodeFileContent, CodeFileSource } from '../config/folder.config';
 import { IMAGE_MIME_TYPES, MAX_IMAGE_PREVIEW_BYTES, MAX_FILE_PREVIEW_BYTES, MAX_FILE_PREVIEW_LINES } from '../config/file-preview.config';
-import { createProjectSourceFile } from '../core/utils/projectSource.util';
 
 // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Không gọi network, không ghi file ===
 export async function readFilePreview(source: CodeFileSource): Promise<CodeFileContent> {
@@ -30,12 +29,12 @@ export async function readFilePreview(source: CodeFileSource): Promise<CodeFileC
   return { content, size: bytes.length, encoding, image };
 }
 
-export async function readProjectSource(source: CodeFileSource): Promise<CodeFileContent> {
-  const scopedSource = source.projectId && source.citation ? createProjectSourceFile(source.projectId, source.citation) : null;
-  if (!scopedSource?.projectId || !window.desktop?.reopenProject) throw new Error('Could not open project source.');
-  const { workspaceId } = await window.desktop.reopenProject(scopedSource.projectId);
+// Mở lại workspace dự án để lấy capability đọc file hiện hành.
+export async function reopenFileWorkspace(projectId: string): Promise<string> {
+  if (!window.desktop?.reopenProject) throw new Error('Could not open project source.');
+  const { workspaceId } = await window.desktop.reopenProject(projectId);
   if (!workspaceId) throw new Error('Could not open project source.');
-  return readFilePreview({ ...scopedSource, workspaceId });
+  return workspaceId;
 }
 
 // Save chỉ ghi qua capability native đã được cấp, không nhận đường dẫn tùy ý.

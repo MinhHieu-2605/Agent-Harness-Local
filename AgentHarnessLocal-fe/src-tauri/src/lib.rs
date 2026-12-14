@@ -1,3 +1,4 @@
+mod background;
 mod commands;
 mod config;
 pub mod services;
@@ -47,7 +48,18 @@ pub fn run() {
     }
     #[cfg(target_os="linux")]
     std::env::set_var("GTK_OVERLAY_SCROLLING",config::NATIVE_OVERLAY_SCROLLING);
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "linux")]
+    let builder = {
+        let single = tauri_plugin_single_instance::Builder::new().callback(|app, _, _| {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || background::reopen(&handle));
+        });
+        #[cfg(feature = "native-smoke")]
+        let single = single.dbus_id("local.agentharness.desktop.NativeSmoke");
+        builder.plugin(single.build())
+    };
+    builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             #[cfg(feature = "native-smoke")]
@@ -61,9 +73,16 @@ pub fn run() {
             };
             #[cfg(feature = "native-smoke")]
             smoke::seed(&state).map_err(std::io::Error::other)?;
+            let settings = state.store.ui_settings().map_err(std::io::Error::other)?;
             let browser=commands::browser::BrowserSession::default();
-            browser.restore_bookmarks(state.store.ui_settings().map_err(std::io::Error::other)?.get("browserBookmarks").cloned().unwrap_or_else(||serde_json::json!([])));
+            browser.restore_bookmarks(settings.get("browserBookmarks").cloned().unwrap_or_else(||serde_json::json!([])));
             app.manage(state);
+            let colab = services::colab_mcp::ColabMcp::default();
+            #[cfg(feature = "native-smoke")]
+            if std::env::var_os("AGENT_HARNESS_SMOKE_BACKGROUND").is_some() {
+                colab.smoke_set_connected();
+            }
+            app.manage(colab);
             app.manage(services::permissions::PermissionGate::default());
             app.manage(services::agent::runtime::AgentRuntime::default());
             tauri::async_runtime::spawn_blocking(services::code_sandbox::cleanup_stale);
@@ -72,6 +91,9 @@ pub fn run() {
             app.manage(commands::code_window::CodeWindowState::default());
             app.manage(commands::terminal_run::CodeRuns::default());
             app.manage(services::models::chat_runtime::ChatRuntime::default());
+            if let Err(error) = background::install(app.handle(), settings["language"].as_str() == Some("vi")) {
+                eprintln!("Could not install the Apex Local tray menu: {error}");
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -107,7 +129,8 @@ pub fn run() {
             {
                 let _ = webview.eval(include_str!("../../tests/code-window-smoke.js"));
             } else if webview.label()=="main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
-                if std::env::var_os("AGENT_HARNESS_SMOKE_MODELS").is_some(){let _=webview.eval(include_str!("../../tests/models-smoke.js"));}
+                if std::env::var_os("AGENT_HARNESS_SMOKE_BACKGROUND").is_some(){let _=webview.eval(include_str!("../../tests/background-native-smoke.js"));}
+                else if std::env::var_os("AGENT_HARNESS_SMOKE_MODELS").is_some(){let _=webview.eval(include_str!("../../tests/models-smoke.js"));}
                 else if std::env::var_os("AGENT_HARNESS_SMOKE_MOTION").is_some(){let _=webview.eval(include_str!("../../tests/motion-smoke.js"));}
                 else if std::env::var_os("AGENT_HARNESS_SMOKE_FPS").is_some(){let _=webview.eval(include_str!("../../tests/frame-rate-smoke.js"));}
                 else if std::env::var_os("AGENT_HARNESS_SMOKE_RENDERING").is_some(){let _=webview.eval(include_str!("../../tests/terminal-rendering-smoke.js"));}
@@ -119,5 +142,5 @@ pub fn run() {
         .invoke_handler(commands::handlers())
         .build(context)
         .expect("Unable to start Apex Local")
-        .run(|app,event|{if matches!(event,tauri::RunEvent::Exit){commands::chat::shutdown(app);app.state::<commands::terminal::TerminalRuntime>().sessions.shutdown();app.state::<commands::terminal_run::CodeRuns>().shutdown();}});
+        .run(|app,event|{if matches!(event,tauri::RunEvent::Exit){app.state::<services::colab_mcp::ColabMcp>().shutdown();commands::chat::shutdown(app);app.state::<commands::terminal::TerminalRuntime>().sessions.shutdown();app.state::<commands::terminal_run::CodeRuns>().shutdown();}});
 }

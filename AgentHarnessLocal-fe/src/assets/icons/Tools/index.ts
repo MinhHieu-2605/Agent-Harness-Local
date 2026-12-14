@@ -1,3 +1,5 @@
+import { WebLayoutIcon } from './WebLayoutIcon';
+import { ServerStackIcon } from './ServerStackIcon';
 import {PlayIcon} from './PlayIcon';
 import {StopIcon} from './StopIcon';
 import {EyeIcon} from './EyeIcon';
@@ -54,6 +56,7 @@ import { KeyboardIcon } from './KeyboardIcon';
 import { SunIcon } from './SunIcon';
 import { PaletteIcon } from './PaletteIcon';
 import { ChipIcon } from './ChipIcon';
+import { NotebookIcon } from './NotebookIcon';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: ID ổn định để giao diện tra đúng component ===
 export const TOOL_ICONS = {
@@ -63,6 +66,7 @@ export const TOOL_ICONS = {
   'sun': { id: 'sun', component: SunIcon },
   'palette': { id: 'palette', component: PaletteIcon },
   'chip': { id: 'chip', component: ChipIcon },
+  'notebook': { id: 'notebook', component: NotebookIcon },
   'stop': {id:'stop',component:StopIcon},
   'eye': {id:'eye',component:EyeIcon},
   'eye-off': {id:'eye-off',component:EyeOffIcon},
@@ -97,6 +101,8 @@ export const TOOL_ICONS = {
   'close': { id: 'close', component: CloseIcon },
   'sort': { id: 'sort', component: SortIcon },
   'file': { id: 'file', component: FileIcon },
+  'web-layout': { id: 'web-layout', component: WebLayoutIcon },
+  'server-stack': { id: 'server-stack', component: ServerStackIcon },
   'file-code': { id: 'file-code', component: CodeFileIcon },
   'language': { id: 'language', component: LanguageIcon },
   'check': { id: 'check', component: CheckIcon },

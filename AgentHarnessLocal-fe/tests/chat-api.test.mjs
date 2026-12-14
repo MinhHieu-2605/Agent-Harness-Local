@@ -36,10 +36,35 @@ test('stream previews arrive before completion, reject stale requests and Stop p
  await controller.cancel('s');complete({content:'Late complete must be ignored',modelId:'m',modelName:'Model'});assert.equal(await pending,false);
  assert.equal(session.messages.at(-1).content,'Xin chào 🌍');assert.equal(session.messages.at(-1).thinking,'Reasoning');assert.equal(session.messages.at(-1).interrupted,true);
  controller.acceptDelta(partial(100));assert.equal(controller.getState('s').partial,undefined);
- assert.equal(await controller.send('s',true),true);assert.equal(session.messages.length,2);assert.equal(session.messages[0].role,'user');assert.equal(session.messages.at(-1).content,'Complete answer');assert.equal(session.messages.at(-1).interrupted,false);
+ assert.equal(await controller.send('s',true),true);assert.equal(session.messages.length,3);assert.equal(session.messages[0].role,'user');assert.equal(session.messages[1].content,'Xin chào 🌍');assert.equal(session.messages.at(-1).content,'Complete answer');assert.equal(session.messages.at(-1).interrupted,false);
 });
 test('regenerate preserves the old answer on failure, replaces it on success and saves message times',async()=>{
  const {ChatCoordinator}=await server.ssrLoadModule('/src/core/services/chatCoordinator.service.ts');let session={id:'s',draft:'Hello',modelId:'m',messages:[],attachments:[]},fail=false,regenerateId;
  const api={begin:async()=>{},generate:async(_s,_r,id)=>{regenerateId=id;if(fail)throw {code:'network'};return {content:id?'New answer':'Original',modelId:'m',modelName:'Model'};},cancel:async()=>{},release:async()=>{}};
  const controller=new ChatCoordinator(api,{get:()=>session,model:()=>({id:'m'}),flush:async()=>{},commit:async value=>{session=value;}});await controller.send('s');assert.ok(session.messages.every(m=>Number.isFinite(m.createdAt)));const original=session.messages.at(-1);fail=true;assert.equal(await controller.send('s',true),false);assert.equal(session.messages.at(-1),original);assert.equal(regenerateId,original.id);fail=false;assert.equal(await controller.send('s',true),true);assert.equal(session.messages.length,2);assert.equal(session.messages.at(-1).content,'New answer');
+});
+
+test('Continue releases the stalled request and keeps its partial before starting a new request', async()=>{
+ const {ChatCoordinator}=await server.ssrLoadModule('/src/core/services/chatCoordinator.service.ts');
+ let session={id:'s',draft:'Hello',modelId:'m',thinking:true,messages:[],attachments:[]}, endStalled, ready;
+ const firstRequest=new Promise(resolve=>{ready=resolve;});
+ const events=[], requests=[];
+ const api={
+  begin:async request=>{requests.push(request);events.push('begin');},
+  generate:async()=>requests.length===1?new Promise(resolve=>{endStalled=resolve;ready();}):{content:'Second half',modelId:'m',modelName:'Model'},
+  cancel:async()=>{events.push('cancel');endStalled({content:'Late answer',modelId:'m',modelName:'Model'});return {sessionId:'s',requestId:requests[0].requestId,sequence:4,content:'First half',modelId:'m',modelName:'Model'};},
+  release:async()=>{events.push('release');},
+ };
+ const controller=new ChatCoordinator(api,{get:()=>session,model:()=>({id:'m',name:'Model',thinking:true}),flush:async()=>{},commit:async value=>{session=value;}});
+ const original=controller.send('s');await firstRequest;
+ const continued=controller.resume('s');
+ assert.equal(await controller.resume('s'),false);
+ assert.equal(await original,false);
+ assert.equal(await continued,true);
+ assert.deepEqual(events,['begin','cancel','release','begin','release']);
+ assert.notEqual(requests[0].requestId,requests[1].requestId);
+ assert.deepEqual(requests.map(request=>request.thinking),[true,false]);
+ assert.equal(session.thinking,true);
+ assert.deepEqual(session.messages.map(message=>message.content),['Hello','First half','Second half']);
+ assert.equal(session.messages[1].interrupted,true);
 });

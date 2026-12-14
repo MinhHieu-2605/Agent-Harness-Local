@@ -1,20 +1,45 @@
 /* === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Models dùng token chung của Settings, dialog và toolbar === */
 .models-settings {display:grid;gap:var(--space-dialog);margin-top:var(--space-dialog);}
-.models-section {min-width:0;border:var(--size-border) solid var(--color-border);border-radius:var(--radius-dialog);overflow:hidden;}
-.models-section-actions {display:flex;justify-content:flex-end;padding:var(--space-2) var(--space-3);}
+.models-section {display:grid;min-width:0;gap:var(--space-2);}
+.models-section-frame {min-width:0;border:var(--size-border) solid var(--color-border);border-radius:var(--radius-dialog);overflow:hidden;}
+.models-section-actions {display:flex;justify-content:flex-end;}
 .models-table-scroll {overflow-x:auto;}
 .models-table {width:100%;border-collapse:collapse;text-align:left;font-size:var(--font-body);}
 .models-table th {color:var(--color-secondary);font-size:var(--font-caption);font-weight:500;background:var(--color-sidebar);}
-.models-table :is(td,th) {padding:var(--space-3) var(--space-4);border-top:var(--size-border) solid var(--color-border);vertical-align:middle;}
+.models-table :is(td,th) {padding:var(--space-3) var(--space-4);vertical-align:middle;}
+.models-table td {border-top:var(--size-border) solid var(--color-border);}
 .models-table td:first-child {overflow-wrap:anywhere;}
 .models-table td>strong {display:block;font-weight:500;}
 .models-table td>span,.models-table td>small {display:block;color:var(--color-secondary);margin-top:var(--space-2);}
 .models-table td>span {font-family:var(--font-code);font-size:var(--font-caption);}
-.model-row-actions {display:flex;align-items:center;justify-content:flex-end;gap:var(--space-2);}
+.model-row-actions {display:flex;align-items:center;justify-content:flex-start;gap:var(--space-2);}
 .model-row-actions [aria-pressed="true"] {color:var(--color-accent-text);}
+.colab-models-title {display:flex;align-items:center;gap:var(--space-2);font-size:var(--font-body);font-weight:600;}
+.colab-models-table {table-layout:fixed;}
+.model-execution-settings {min-width:0;}
+.model-setting-row {display:flex;align-items:start;justify-content:space-between;flex-wrap:wrap;gap:var(--space-3);padding-block:var(--space-4);border-top:var(--size-border) solid var(--color-border);}
+.model-setting-row > label {font-weight:500;margin-block-start:var(--space-3);}
+.model-limit-controls {display:grid;gap:var(--space-3);inline-size:var(--size-approval-picker);max-inline-size:100%;}
+.model-limit-controls > .ui-input {inline-size:100%;min-inline-size:0;}
+.model-limit-controls > input {appearance:textfield;}
+.model-limit-controls > input::-webkit-inner-spin-button {appearance:none;}
+.model-limit-controls > .ui-button {justify-self:end;}
+@media (max-width:600px) {
+  .model-setting-row {align-items:flex-start;flex-direction:column;}
+  .model-setting-row > label {margin-block-start:0;}
+}
+.colab-model-name-column {width:28%;}
+.colab-model-actions-column {width:34%;}
+.colab-model-actions > .ui-button {inline-size:10rem;max-inline-size:100%;min-inline-size:0;}
+.colab-model-actions > .ui-button > span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.models-table td > .colab-model-status {display:flex;align-items:center;gap:var(--space-2);margin:0;font-family:inherit;}
+.colab-model-status[data-state="ready"] {color:var(--color-success);}
+.colab-model-status[data-state="error"] {color:var(--color-danger);}
+.colab-model-status > .icon {flex:none;width:var(--size-icon-small);height:var(--size-icon-small);}
+.colab-model-status-label {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .model-delete,.model-delete:hover {color:var(--color-danger);}
 .model-default {display:inline-block;margin-inline-start:var(--space-2);padding:0 var(--space-2);border-radius:var(--radius-small);background:var(--color-active-bg);color:var(--color-accent-text);font-weight:400;}
-.models-empty {display:grid;justify-items:center;text-align:center;gap:var(--space-2);padding:var(--space-dialog);border-top:var(--size-border) solid var(--color-border);}
+.models-empty {display:grid;justify-items:center;text-align:center;gap:var(--space-2);padding:var(--space-dialog);}
 .models-empty>.icon {width:var(--size-icon);height:var(--size-icon);color:var(--color-secondary);margin-bottom:var(--space-2);}
 .models-empty>span {color:var(--color-secondary);font-size:var(--font-caption);}
 .models-dialog-fields {display:grid;gap:var(--space-4);margin:0;padding-inline:0;min-width:0;border:0;}

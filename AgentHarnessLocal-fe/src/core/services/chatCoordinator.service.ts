@@ -5,7 +5,7 @@ import type {ChatSession,ChatModel,ChatMessage} from '../../config/chat.config';
 import {chatApiError} from '../utils/chatApi.util';
 interface Port {get:(id:string)=>ChatSession|undefined;model:(id:string|null)=>ChatModel|undefined;flush:(session:ChatSession)=>Promise<void>;commit:(session:ChatSession)=>Promise<void>;}
 interface Status {pending:boolean;error:string;partial?:ChatPartial;}
-interface Job {previousId?:string;requestId:string;cancelled:boolean;finished:boolean;partial?:ChatPartial;abort?:Promise<void>;decisions?:Set<string>;}
+interface Job {previousId?:string;requestId:string;cancelled:boolean;finished:boolean;settled:Promise<boolean>;partial?:ChatPartial;abort?:Promise<void>;decisions?:Set<string>;}
 const IDLE:Status={pending:false,error:''};
 export class ChatCoordinator {
  private jobs=new Map<string,Job>();private states=new Map<string,Status>();private listeners=new Set<()=>void>();
@@ -26,28 +26,47 @@ export class ChatCoordinator {
   try{await this.api.respondApproval(id,requestId,activityId,allow);}catch(error){job.decisions.delete(activityId);throw error;}
  }
  // Lease trước khi dùng bản nháp; mọi lần retry giữ nguyên tin người dùng.
- async send(id:string,retry=false):Promise<boolean>{
+ send(id:string,retry=false):Promise<boolean>{return this.run(id,retry?'retry':'send');}
+ private async run(id:string,mode:'send'|'retry'|'resume'):Promise<boolean>{
+  const retry=mode!=='send';
   if(this.jobs.has(id))return false;let session=this.port.get(id);const model=session&&this.port.model(session.modelId);
   if(!session||!model)return false;const last=session.messages.at(-1);if(retry?last?.role!=='user'&&last?.role!=='assistant':!session.draft.trim()&&!session.attachments.length)return false;
-  const job:Job={previousId:retry&&last?.role==='assistant'&&!last.interrupted?last.id:undefined,requestId:crypto.randomUUID(),cancelled:false,finished:false};this.jobs.set(id,job);this.publish(id,{pending:true,error:''});let leased=false;
+  let settle!: (resumable:boolean)=>void;
+  const settled=new Promise<boolean>(resolve=>{settle=resolve;});
+  const job:Job={previousId:retry&&last?.role==='assistant'&&!last.interrupted?last.id:undefined,requestId:crypto.randomUUID(),cancelled:false,finished:false,settled};
+  this.jobs.set(id,job);
+  this.publish(id,{pending:true,error:''});
+  let leased=false,resumable=true;
   try{
    if(!retry)await validateAttachments(session);await this.port.flush(session);if(job.cancelled)throw {code:'cancelled'};
-   await this.api.begin({sessionId:id,requestId:job.requestId,modelId:model.id,thinking:!!(model.thinking&&session.thinking)});leased=true;if(job.cancelled)throw {code:'cancelled'};
+   await this.api.begin({sessionId:id,requestId:job.requestId,modelId:model.id,thinking:mode!=='resume'&&!!(model.thinking&&session.thinking)});leased=true;if(job.cancelled)throw {code:'cancelled'};
    if(!retry){const latest=this.port.get(id);if(!latest)throw {code:'session'};const message={id:crypto.randomUUID(),role:'user' as const,createdAt:Date.now(),content:session.draft.trim(),codeMode:Boolean(session.codeMode),attachments:session.attachments};session={...latest,modelId:model.id,thinking:!!(model.thinking&&session.thinking),draft:'',attachments:[],messages:[...latest.messages,message]};await this.port.commit(session);}
    if(retry&&(session.modelId!==model.id||session.thinking!==!!(model.thinking&&session.thinking))){const latest=this.port.get(id);if(!latest)throw {code:'session'};await this.port.commit({...latest,modelId:model.id,thinking:!!(model.thinking&&session.thinking)});}
    if(job.cancelled)throw {code:'cancelled'};const reply=await this.api.generate(id,job.requestId,job.previousId);if(job.cancelled)throw {code:'cancelled'};job.finished=true;
    this.publish(id,{pending:true,error:''});await this.commitReply(id,job,reply,false);this.publish(id,IDLE);return true;
   }catch(error){
-   if(leased&&!job.finished){await this.capturePartial(id,job);if(job.partial&&(job.partial.content||job.partial.thinking||job.partial.activities?.length||job.partial.projectAnalysis)&&this.port.get(id)){this.publish(id,{pending:true,error:''});try{await this.commitReply(id,job,job.partial,true);}catch{error={code:'storage'};}}}
-   this.publish(id,{pending:false,error:chatApiError(job.cancelled?{code:'cancelled'}:error)});return false;
+   if(leased&&!job.finished){await this.capturePartial(id,job);if(job.partial&&(job.partial.content||job.partial.thinking||job.partial.activities?.length||job.partial.projectAnalysis)&&this.port.get(id)){this.publish(id,{pending:true,error:''});try{await this.commitReply(id,job,job.partial,true);}catch{resumable=false;error={code:'storage'};}}}
+   this.publish(id,{pending:false,error:chatApiError(job.cancelled&&resumable?{code:'cancelled'}:error)});return false;
   }finally{
-   if(leased)try{await this.api.release(id,job.requestId);}catch{/* Native owner cleanup/expiry releases abandoned jobs. */}
-   if(this.jobs.get(id)===job)this.jobs.delete(id);for(const listener of this.listeners)listener();
+   if(leased)try{await this.api.release(id,job.requestId);}catch{resumable=false;}
+   if(this.jobs.get(id)===job)this.jobs.delete(id);settle(resumable);for(const listener of this.listeners)listener();
   }
  }
  // Abort lấy phần cuối đã nhận từ Rust trước khi giải phóng lease/lưu đoạn dở dang.
  private capturePartial(id:string,job:Job){if(!job.abort)job.abort=this.api.cancel(id,job.requestId).then(partial=>{if(partial&&partial.requestId===job.requestId&&partial.sessionId===id&&partial.sequence>=(job.partial?.sequence??0))job.partial=partial;}).catch(()=>{});return job.abort;}
- private async commitReply(id:string,job:Job,reply:ChatReply,interrupted:boolean){if(job.previousId&&interrupted&&!reply.activities?.length&&!reply.projectAnalysis)return;const latest=this.port.get(id);if(!latest)throw {code:'session'};if(job.previousId&&latest.messages.at(-1)?.id!==job.previousId)throw {code:'session'};const last=latest.messages.at(-1);const replace=!last?.activities?.length&&(job.previousId&&!interrupted||last?.interrupted);const rows=replace?latest.messages.slice(0,-1):latest.messages;const message:ChatMessage={id:crypto.randomUUID(),role:'assistant',createdAt:Date.now(),content:reply.content,modelId:reply.modelId,modelName:reply.modelName,thinking:reply.thinking,thinkingMs:reply.thinkingMs,activities:reply.activities,projectAnalysis:reply.projectAnalysis,interrupted,requestId:job.requestId,streamSequence:job.partial?.sequence};await this.port.commit({...latest,messages:[...rows,message]});}
+ private async commitReply(id:string,job:Job,reply:ChatReply,interrupted:boolean){if(job.previousId&&interrupted&&!reply.activities?.length&&!reply.projectAnalysis)return;const latest=this.port.get(id);if(!latest)throw {code:'session'};if(job.previousId&&latest.messages.at(-1)?.id!==job.previousId)throw {code:'session'};const last=latest.messages.at(-1);const replace=Boolean(last&&!last.activities?.length&&(job.previousId&&!interrupted||last.interrupted&&!last.content.trim()&&!last.projectAnalysis));const rows=replace?latest.messages.slice(0,-1):latest.messages;const message:ChatMessage={id:crypto.randomUUID(),role:'assistant',createdAt:Date.now(),content:reply.content,modelId:reply.modelId,modelName:reply.modelName,thinking:reply.thinking,thinkingMs:reply.thinkingMs,activities:reply.activities,projectAnalysis:reply.projectAnalysis,interrupted,requestId:job.requestId,streamSequence:job.partial?.sequence};await this.port.commit({...latest,messages:[...rows,message]});}
+ // Chỉ mở request mới sau khi đã lưu kết quả và giải phóng request cũ.
+ async resume(id:string):Promise<boolean>{
+  const job=this.jobs.get(id);
+  if(job){
+   if(job.cancelled||job.finished||job.partial?.activities?.some(item=>item.status==='pending'||item.status==='running'))return false;
+   await this.cancel(id);
+   if(!await job.settled)return false;
+  }
+  const last=this.port.get(id)?.messages.at(-1);
+  if(last?.role!=='user'&&!last?.interrupted)return false;
+  return this.run(id,'resume');
+ }
  async cancel(id:string){const job=this.jobs.get(id);if(!job||job.finished||job.cancelled)return;job.cancelled=true;for(const listener of this.listeners)listener();await this.capturePartial(id,job);}
  stopAll(){for(const id of this.jobs.keys())void this.cancel(id);}
 }

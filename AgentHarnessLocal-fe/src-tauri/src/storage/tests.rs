@@ -187,6 +187,22 @@ fn default_approval_is_persisted_without_rewriting_sessions() {
     assert_eq!(store.load_session("existing").unwrap()["approvalMode"], "assisted");
 }
 #[test]
+fn model_timeout_uses_legacy_colab_value_until_global_preference_is_saved() {
+    let temp = Temp::new();
+    let store = temp.store();
+    assert_eq!(store.model_timeout_seconds().unwrap(), None);
+    store.save_state(json!({"settings":{"colabModelTimeoutSeconds":180}})).unwrap();
+    assert_eq!(store.model_timeout_seconds().unwrap(), Some(180));
+    store.save_state(json!({"settings":{"modelTimeoutSeconds":240}})).unwrap();
+    for invalid in [json!(0), json!(1.5), json!("180"), json!(u64::MAX)] {
+        assert!(store.save_state(json!({"settings":{"modelTimeoutSeconds":invalid}})).is_err());
+    }
+    assert_eq!(store.model_timeout_seconds().unwrap(), Some(240));
+    store.save_state(json!({"settings":{"modelTimeoutSeconds":null}})).unwrap();
+    assert_eq!(store.model_timeout_seconds().unwrap(), None);
+}
+
+#[test]
 fn revision_compare_and_swap_rejects_concurrent_stale_base_even_with_revision_jump() {
     let temp = Temp::new();
     let first = temp.store();

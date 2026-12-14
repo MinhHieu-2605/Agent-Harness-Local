@@ -1,7 +1,7 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Một yêu cầu mỗi phiên, có hủy HTTP và giữ lease đến khi FE lưu xong ===
 use super::stream_decoder::StreamChunk;
 use super::{
-    chat_types::{ChatEndpoint, ChatJob, ChatPartial},
+    chat_types::{ChatTarget, ChatJob, ChatPartial},
     types::ProbeError,
 };
 use crate::config::MODEL_CHAT_MAX_JOBS;
@@ -15,7 +15,7 @@ use std::{
 use tokio::sync::oneshot;
 struct Active {
     job: ChatJob,
-    endpoint: ChatEndpoint,
+    target: ChatTarget,
     thinking: bool,
     sender: Option<oneshot::Sender<()>>,
     receiver: Option<oneshot::Receiver<()>>,
@@ -43,7 +43,7 @@ impl ChatRuntime {
         owner: &str,
         session_id: &str,
         request_id: &str,
-        endpoint: ChatEndpoint,
+        target: impl Into<ChatTarget>,
         thinking: bool,
     ) -> Result<(), ProbeError> {
         let mut jobs = self.jobs.lock().map_err(|_| internal())?;
@@ -57,6 +57,8 @@ impl ChatRuntime {
             ));
         }
         let (sender, receiver) = oneshot::channel();
+        let target = target.into();
+        let (model_id, model_name) = target.identity();
         jobs.insert(
             session_id.into(),
             Active {
@@ -74,13 +76,13 @@ impl ChatRuntime {
                     thinking: String::new(),
                     thinking_active: false,
                     thinking_ms: None,
-                    model_id: endpoint.model_id.clone(),
-                    model_name: endpoint.model_name.clone(),
+                    model_id: model_id.into(),
+                    model_name: model_name.into(),
                     parent_message_id: None,
                 },
                 emitted: None,
                 thinking_clock: None,
-                endpoint,
+                target,
                 thinking,
                 sender: Some(sender),
                 receiver: Some(receiver),
@@ -94,7 +96,7 @@ impl ChatRuntime {
         owner: &str,
         session_id: &str,
         request_id: &str,
-    ) -> Result<(ChatEndpoint, bool, oneshot::Receiver<()>), ProbeError> {
+    ) -> Result<(ChatTarget, bool, oneshot::Receiver<()>), ProbeError> {
         let mut jobs = self.jobs.lock().map_err(|_| internal())?;
         let active = jobs
             .get_mut(session_id)
@@ -105,7 +107,7 @@ impl ChatRuntime {
             })
             .ok_or_else(cancelled)?;
         let receiver = active.receiver.take().ok_or_else(busy)?;
-        Ok((active.endpoint.clone(), active.thinking, receiver))
+        Ok((active.target.clone(), active.thinking, receiver))
     }
     // Gắn câu trả lời vào đúng tin người dùng trước khi bắt đầu nhận delta.
     pub fn set_parent(

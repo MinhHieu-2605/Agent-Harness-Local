@@ -25,7 +25,7 @@ export function InlineCodeResult({run,label,onExit,onCopyText}:Props){
  return <details className="chat-code-result ui-result-branch" open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
   <summary><Icon name="terminal"/><span>{t('Box')} · {label}</span>{exit===null&&<button className="ui-icon-button ui-text-warning" type="button" aria-label={t('Stop code')} data-tooltip={t('Stop code')} onClick={event=>{event.preventDefault();event.stopPropagation();void stop();}}><Icon name="stop"/></button>}<Icon name="chevron" className="chat-code-chevron"/></summary>
   <div ref={ref} className="terminal-surface is-output chat-code-output" role="region" aria-label={t('Code output')}/>
-  {error&&<p className="ui-field-error" role="alert">{t(error)}</p>}
+  {error&&<pre className="agent-activity-source ui-field-error" role="alert" tabIndex={0}>{error}</pre>}
   <footer className={exit!==null&&exit!==0&&!stopped?'is-error':''}><Icon name={exit===null?'history':exit===0?'check':stopped?'stop':'warning'}/><span>{t(stopped?'Stopped':exit===null?'Running…':exit===0?'Succeeded':'Process exited')}{exit!==null&&exit!==0?` · ${exit}`:''}</span></footer>
  </details>;
 }

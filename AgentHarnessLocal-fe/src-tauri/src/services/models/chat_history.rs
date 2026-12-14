@@ -22,32 +22,12 @@ pub fn messages(session: &Value) -> Result<Vec<ChatTurn>, ProbeError> {
         .get("messages")
         .and_then(Value::as_array)
         .ok_or_else(invalid)?;
-    let rows: Vec<&Value> = rows
-        .iter()
-        .enumerate()
-        .filter_map(|(index, row)| {
-            let interrupted = row.get("role").and_then(Value::as_str) == Some("assistant")
-                && row.get("interrupted").and_then(Value::as_bool) == Some(true);
-            let has_activities = row
-                .get("activities")
-                .and_then(Value::as_array)
-                .is_some_and(|items| !items.is_empty());
-            if interrupted
-                && !has_activities
-                && (index + 1 == rows.len()
-                    || row
-                        .get("content")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim()
-                        .is_empty())
-            {
-                None
-            } else {
-                Some(row)
-            }
-        })
-        .collect();
+    let rows: Vec<&Value> = rows.iter().filter(|row| {
+        let interrupted = row["role"] == "assistant" && row["interrupted"] == true;
+        let has_text = row["content"].as_str().is_some_and(|text| !text.trim().is_empty());
+        let has_activities = row["activities"].as_array().is_some_and(|items| !items.is_empty());
+        !interrupted || has_text || has_activities
+    }).collect();
     if rows.is_empty() || rows.len() > MODEL_CHAT_MESSAGES {
         return Err(limit());
     }
@@ -70,16 +50,31 @@ pub fn messages(session: &Value) -> Result<Vec<ChatTurn>, ProbeError> {
             .and_then(Value::as_array)
             .filter(|items| !items.is_empty())
         {
-            let compact: Vec<_> = activities.iter().map(|activity| {
+            let mut empty_box_runs = 0;
+            let mut compact: Vec<_> = activities.iter().filter_map(|activity| {
                 if activity["preview"]["name"] == "code_mode" {
-                    Cow::Owned(serde_json::json!({
+                    if row["interrupted"] == true && activity["status"] == "succeeded"
+                        && activity["output"].as_str().is_some_and(|output| output.trim().is_empty())
+                    {
+                        empty_box_runs += 1;
+                        return None;
+                    }
+                    Some(Cow::Owned(serde_json::json!({
                         "preview":{"name":"code_mode"}, "status":activity["status"],
                         "output":activity["output"], "error":activity["error"]
-                    }))
+                    })))
                 } else {
-                    Cow::Borrowed(activity)
+                    Some(Cow::Borrowed(activity))
                 }
             }).collect();
+            if empty_box_runs > 0 {
+                compact.push(Cow::Owned(serde_json::json!({
+                    "preview":{"name":"code_mode"},
+                    "status":"no_output",
+                    "runs":empty_box_runs,
+                    "projectFilesChanged":false
+                })));
+            }
             let data = serde_json::to_string(&compact).map_err(|_| invalid())?;
             if data.len() > MODEL_CHAT_CONTEXT_BYTES {
                 return Err(limit());
@@ -137,11 +132,7 @@ pub fn messages(session: &Value) -> Result<Vec<ChatTurn>, ProbeError> {
     }
     if turns.last().map(|turn| turn.role.as_str()) != Some("user") {
         let retry = rows.last().is_some_and(|row| {
-            row.get("interrupted").and_then(Value::as_bool) == Some(true)
-                && row
-                    .get("activities")
-                    .and_then(Value::as_array)
-                    .is_some_and(|items| !items.is_empty())
+            row["role"] == "assistant" && row["interrupted"] == true
         });
         if !retry {
             return Err(invalid());
@@ -149,7 +140,7 @@ pub fn messages(session: &Value) -> Result<Vec<ChatTurn>, ProbeError> {
         let code_mode = turns.iter().rev().find(|turn| turn.role == "user").is_some_and(|turn| turn.code_mode);
         turns.push(ChatTurn {
             role: "user".into(),
-            content: "Continue my previous request using the recorded tool results. Check current state before proposing further changes; do not repeat operations that already succeeded.".into(),
+            content: "Continue my previous request from the last incomplete point. Use the partial answer and recorded tool results. Do not repeat text already provided or operations that already succeeded. A read-only box run without output made no progress on the project. Skip those scripts. If the next unfinished step needs a project change, call the appropriate native tool now with the known relative path. If essential information is missing, make a focused read or ask for it. Use the current approval policy for every new action.".into(),
             code_mode,
         });
     }
@@ -300,4 +291,33 @@ fn code_mode_history_keeps_results_and_preserves_mode_on_follow_ups() {
     let literal = messages(&serde_json::json!({"messages":[{"role":"user","content":"/code sample","codeMode":false}]})).unwrap();
     assert!(!literal[0].code_mode);
     assert_eq!(literal[0].content, "/code sample");
+}
+
+#[cfg(test)]
+#[test]
+fn continuation_sends_partial_text_and_tool_results_without_mutating_history() {
+    let session = serde_json::json!({"messages":[
+        {"id":"u","role":"user","content":"Implement the form","codeMode":true},
+        {"id":"a","role":"assistant","content":"The form is in src/form.ts.","interrupted":true},
+        {"id":"b","role":"assistant","content":"","interrupted":true,
+         "activities":[
+           {"preview":{"name":"code_mode","command":"draft = 'old script'"},"status":"succeeded","output":""},
+           {"preview":{"name":"code_mode"},"status":"succeeded","output":"  "},
+           {"preview":{"name":"code_mode"},"status":"succeeded","output":"Verified read"},
+           {"preview":{"name":"write_file","path":"src/form.ts"},"status":"succeeded","output":"File written."}
+         ]}
+    ]});
+    let turns = for_generation(&session, None).unwrap();
+    assert_eq!(turns[1].content, "The form is in src/form.ts.");
+    assert!(turns[2].content.contains("File written."));
+    assert!(turns[2].content.contains("Verified read"));
+    assert!(turns[2].content.contains(r#""runs":2"#));
+    assert!(turns[2].content.contains(r#""projectFilesChanged":false"#));
+    assert!(!turns[2].content.contains("old script"));
+    assert_eq!(turns[3].role, "user");
+    assert!(turns[3].code_mode);
+    assert!(turns[3].content.contains("Do not repeat text already provided or operations that already succeeded"));
+    assert!(turns[3].content.contains("call the appropriate native tool now"));
+    assert_eq!(session["messages"].as_array().unwrap().len(), 3);
+    assert_eq!(session["messages"][2]["activities"].as_array().unwrap().len(), 4);
 }

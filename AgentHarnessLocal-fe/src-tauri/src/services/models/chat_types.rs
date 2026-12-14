@@ -8,6 +8,27 @@ pub struct ChatEndpoint {
     pub model_name: String,
     pub supports_thinking: bool,
 }
+
+#[derive(Clone)]
+pub enum ChatTarget {
+    Endpoint(ChatEndpoint),
+    Colab(u64),
+}
+
+impl From<ChatEndpoint> for ChatTarget {
+    fn from(endpoint: ChatEndpoint) -> Self {
+        Self::Endpoint(endpoint)
+    }
+}
+
+impl ChatTarget {
+    pub fn identity(&self) -> (&str, &str) {
+        match self {
+            Self::Endpoint(endpoint) => (&endpoint.model_id, &endpoint.model_name),
+            Self::Colab(_) => (crate::services::colab_mcp::MODEL_ID, crate::services::colab_mcp::MODEL_NAME),
+        }
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ChatTurn {
     pub role: String,

@@ -4,7 +4,7 @@ use super::{
     types::{ConnectionConfig, ModelProbeRequest, ProbeError, ProbeResult, Protocol},
     validation,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Chỉ chạy khi người dùng bấm kiểm tra, không gọi API khi mở app/lưu cấu hình ===
 // Kiểm tra endpoint metadata; không tự chọn hoặc nhập danh sách model vào ứng dụng.
 pub fn check_connection(config: &ConnectionConfig) -> Result<ProbeResult, ProbeError> {
@@ -27,11 +27,11 @@ pub fn check_connection(config: &ConnectionConfig) -> Result<ProbeResult, ProbeE
     })
 }
 // Gửi một phép thử ngắn với đúng Model ID; không đọc/ghi lịch sử chat và không kích hoạt công cụ.
-pub fn check_model(request: &ModelProbeRequest) -> Result<ProbeResult, ProbeError> {
+pub fn check_model(request: &ModelProbeRequest, timeout_seconds: Option<u32>) -> Result<ProbeResult, ProbeError> {
     let config = &request.connection;
     let (protocol, base) = validation::connection(config)?;
     let model = validation::model_id(&request.model_id)?;
-    let client = http::client()?;
+    let client = http::client_with_timeout(timeout_seconds.map(|seconds| Duration::from_secs(seconds.into())))?;
     let start = Instant::now();
     let endpoint = http::endpoint(&base, protocol, true);
     let mut result = http::request(

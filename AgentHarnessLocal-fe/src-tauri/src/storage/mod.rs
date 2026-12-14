@@ -144,6 +144,29 @@ impl Store {
         for key in ["theme","language","dayStart","nightStart","frameRate","motion","uiFont","uiFontSize","browserBookmarks"] {if let Some(item)=value.get("settings").and_then(|settings|settings.get(key)){settings.insert(key.into(),item.clone());}}
         Ok(Value::Object(settings))
     }
+    pub(crate) fn model_timeout_seconds(&self) -> Result<Option<u32>, String> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                "SELECT CASE WHEN json_type(data, '$.settings.modelTimeoutSeconds') IS NULL
+                    THEN json_extract(data, '$.settings.colabModelTimeoutSeconds')
+                    ELSE json_extract(data, '$.settings.modelTimeoutSeconds')
+                 END FROM app_state WHERE id=1",
+                [],
+                |row| row.get::<_, Option<u32>>(0),
+            )
+            .optional()
+            .map_err(error)?
+            .flatten())
+    }
+    pub(crate) fn tool_call_limit(&self) -> Result<Option<u32>, String> {
+        Ok(self.lock()?.query_row(
+            "SELECT json_extract(data, '$.settings.toolCallLimit') FROM app_state WHERE id=1",
+            [],
+            |row| row.get::<_, Option<u32>>(0),
+        ).optional().map_err(error)?.flatten())
+    }
+
     // Chỉ đọc metadata từ SQLite; không mở bất kỳ nội dung phiên nào khi khởi động.
     pub fn bootstrap(&self) -> Result<Value, String> {
         let connection = self.lock()?;
@@ -220,6 +243,16 @@ impl Store {
                 .map_err(|_| "Invalid default approval mode".to_string())?;
         }
         if let Some(settings) = state.get("settings") {
+            if ["modelTimeoutSeconds", "colabModelTimeoutSeconds"].into_iter().filter_map(|key| settings.get(key)).any(|value| {
+                !value.is_null() && !value.as_u64().is_some_and(|n| n > 0 && u32::try_from(n).is_ok())
+            }) {
+                return Err("Invalid model wait time".into());
+            }
+            if settings.get("toolCallLimit").is_some_and(|value| {
+                !value.is_null() && !value.as_u64().is_some_and(|n| n > 0 && u32::try_from(n).is_ok())
+            }) {
+                return Err("Invalid tool call limit".into());
+            }
             if settings.get("uiFont").is_some_and(|value| {
                 !matches!(value.as_str(), Some("inter" | "system" | "noto-sans" | "liberation-sans" | "dejavu-serif"))
             }) {

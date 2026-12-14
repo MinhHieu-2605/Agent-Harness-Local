@@ -1,6 +1,6 @@
 // Native commands: validate the calling window before entering services/storage.
 use super::allowed;
-use crate::NativeState;
+use crate::{config::COLAB_MCP_CACHE, services::{colab_mcp::{self, ColabMcp}, models::model_timeout}, NativeState};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, Webview, WebviewWindowBuilder};
 
@@ -40,6 +40,27 @@ pub(super) fn window_action(
     match action.as_str(){"minimize"=>view.minimize(),"maximize"=>if view.is_maximized().map_err(|e|e.to_string())? {view.unmaximize()} else {view.maximize()},"close"=>view.close(),"state"=>return Ok(json!({"target":target,"isMaximized":view.is_maximized().map_err(|e|e.to_string())?})),_=>return Err("Invalid window action".into())}.map_err(|e|e.to_string())?;
     Ok(Value::Null)
 }
+#[tauri::command]
+pub(super) fn has_background_connections(window: Webview, app: AppHandle) -> Result<bool, String> {
+    allowed(&window)?;
+    if window.label() != "main" {
+        return Err("Run Apex Local in the background from the main window.".into());
+    }
+    Ok(app.tray_by_id(crate::background::TRAY_ID).is_some()
+        && (app.state::<ColabMcp>().has_live_connection()
+            || app.state::<super::terminal::TerminalRuntime>().sessions.has_live_ssh()))
+}
+
+#[tauri::command]
+pub(super) fn exit_apex(window: Webview, app: AppHandle) -> Result<(), String> {
+    allowed(&window)?;
+    if window.label() != "main" {
+        return Err("Quit Apex Local from the main window.".into());
+    }
+    app.exit(0);
+    Ok(())
+}
+
 #[tauri::command]
 pub(super) fn chat_exists(window: Webview, app: AppHandle) -> Result<bool, String> {
     allowed(&window)?;
@@ -89,4 +110,64 @@ pub(super) fn open_model_settings(window:Webview,app:AppHandle)->Result<(),Strin
     main.unminimize().map_err(|error|error.to_string())?;
     main.show().map_err(|error|error.to_string())?;
     main.set_focus().map_err(|error|error.to_string())
+}
+
+#[tauri::command]
+pub(super) fn open_colab(window: Webview, notebook_id: Option<String>) -> Result<(), String> {
+    allow_colab(&window)?;
+    let url = colab_mcp::notebook_url(notebook_id.as_deref())?;
+    open_colab_url(&url).map_err(str::to_owned)
+}
+
+fn open_colab_url(url: &str) -> Result<(), &'static str> {
+    #[cfg(target_os = "linux")]
+    {
+        gtk::gio::AppInfo::launch_default_for_uri(
+            url,
+            None::<&gtk::gio::AppLaunchContext>,
+        )
+        .map_err(|_| "Could not open Google Colab in the default browser.")
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = url;
+        Err("Could not open Google Colab in the default browser.")
+    }
+}
+
+fn allow_colab(window: &Webview) -> Result<(), String> {
+    allowed(window)?;
+    if window.label() != "main" {
+        return Err("Open Google Colab from the main window.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(super) fn connect_colab(window: Webview, app: AppHandle, notebook_id: Option<String>, reconnect: Option<bool>) -> Result<colab_mcp::Status, String> {
+    allow_colab(&window)?;
+    let cache = app.path().cache_dir().map_err(|_| "Could not start Colab MCP.")?.join(COLAB_MCP_CACHE);
+    let launcher = app.clone();
+    app.state::<ColabMcp>().start(cache, notebook_id.as_deref(), reconnect.unwrap_or_default(), move |url| async move {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        launcher.run_on_main_thread(move || {
+            let _ = send.send(open_colab_url(&url));
+        }).map_err(|_| "Could not open Google Colab in the default browser.")?;
+        receive.await.map_err(|_| "Could not open Google Colab in the default browser.")?
+    })
+}
+
+#[tauri::command]
+pub(super) async fn colab_check_model(window: Webview, app: AppHandle) -> Result<colab_mcp::Status, crate::services::models::types::ProbeError> {
+    allow_colab(&window).map_err(|_| crate::services::models::types::ProbeError::new("permission", "This window cannot send model requests."))?;
+    let colab = app.state::<ColabMcp>();
+    let timeout_seconds = model_timeout::configured(&app.state::<NativeState>().store)?;
+    let _ = colab.model_request(None, Value::Null, timeout_seconds).await;
+    Ok(colab.status())
+}
+
+#[tauri::command]
+pub(super) fn colab_status(window: Webview, state: State<'_, ColabMcp>) -> Result<colab_mcp::Status, String> {
+    allow_colab(&window)?;
+    Ok(state.status())
 }

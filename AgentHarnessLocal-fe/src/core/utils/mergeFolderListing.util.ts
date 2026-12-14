@@ -15,7 +15,7 @@ export function mergeFolderListing(entries: DirectoryEntry[], parent: string, ch
   return [...retained, ...children.map(entry => {
     const existing = previous.get(entry.relativePath);
     return entry.kind === 'directory' && existing?.kind === 'directory' && existing.loaded
-      ? { ...entry, loaded: true, ...(existing.listingVersion ? {listingVersion: existing.listingVersion} : {}) }
+      ? { ...entry, loaded: true, ...(existing.unreadable ? { unreadable: true } : {}), ...(existing.listingVersion ? {listingVersion: existing.listingVersion} : {}) }
       : entry;
   })];
 }

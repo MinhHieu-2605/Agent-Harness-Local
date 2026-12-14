@@ -14,7 +14,7 @@ pub(super) struct Baseline {
     dev: u64,
     ino: u64,
     pub(super) mode: u32,
-    hash: Option<String>,
+    pub(super) hash: Option<String>,
     directory: bool,
 }
 #[derive(PartialEq, Eq)]
@@ -196,11 +196,14 @@ impl Target {
         }
         Ok(())
     }
-    pub fn require_missing(&self) -> Result<(), String> {
+    pub fn require_missing(&self) -> Result<(), PrepareError> {
         self.attached()?;
         match fs::symlink_metadata(self.path()) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(error.to_string().into()),
+            Ok(entry) if entry.file_type().is_symlink() => Err(PrepareError::Blocked(
+                "This path is protected and cannot be used by the agent.".into(),
+            )),
             Ok(_) => Err("Directory target already exists".into()),
         }
     }
@@ -318,9 +321,10 @@ impl Target {
     fn directory(&self) -> Result<File, String> {
         openat(&self.parent, &self.name, true)
     }
-    pub fn listing(&self, private: &[PathBuf], cancel: &AtomicBool) -> Result<String, String> {
+    pub fn listing(&self, private: &[PathBuf], cancel: &AtomicBool) -> Result<(String, Vec<String>), String> {
         let dir = self.directory()?;
         let mut out = String::new();
+        let mut directories = Vec::new();
         for entry in fs::read_dir(fdpath(&dir))
             .map_err(|e| e.to_string())?
             .take(AGENT_TOOL_SEARCH_FILES)
@@ -337,6 +341,11 @@ impl Target {
                 continue;
             };
             let meta = f.metadata().map_err(|e| e.to_string())?;
+            if meta.is_dir() {
+                if let Some(path) = relative.to_str() {
+                    directories.push(path.to_owned());
+                }
+            }
             let line = format!(
                 "{}{}\n",
                 relative.display(),
@@ -350,7 +359,8 @@ impl Target {
                 break;
             }
         }
-        Ok(out)
+        directories.sort_unstable();
+        Ok((out, directories))
     }
     pub fn search(
         &self,

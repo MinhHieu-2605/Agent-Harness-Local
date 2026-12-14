@@ -7,6 +7,7 @@ import {messageTime} from '../../core/utils/messageTime.util';
 import {UiLanguageContext,useTranslation} from '../../effects/useTranslation.effect';
 import {Icon} from '../ui/Icon';
 import {AgentActivityCard} from './AgentActivityCard';
+import {AgentActivityGroup} from './AgentActivityGroup';
 import {ChatThinking} from './ChatThinking';
 import {ChatMarkdown} from './ChatMarkdown';
 import {ChatAttachmentList} from './ChatAttachmentList';
@@ -24,8 +25,10 @@ export function ChatMessageItem({message,undo,streaming=false,thinkingActive=fal
  const canReview=message.role==='assistant'&&!streaming&&Boolean(onReviewChanges);
  const changes=useMemo(()=>canReview?collectChatChanges(message.activities):[],[message.activities,canReview]);
  const reviewed=new Set(changes.flatMap(file=>file.operations.map(({activity})=>activity.id)));
+ const activities=message.activities??[];
+ const pendingId=streaming?activities.find(activity=>activity.status==='pending')?.id:undefined;
  function renderActivity(activity:AgentActivity) {
-  return <AgentActivityCard key={activity.id} activity={activity} restored={undo?.restored.has(activity.id)} undoDisabled={disabled||streaming} onUndo={undo?.available.has(activity.id)?undo.restore:undefined} onRespondApproval={streaming&&activity.sessionId===approvalSessionId&&activity.requestId===message.id?onRespondApproval:undefined}/>;
+  return <AgentActivityCard key={activity.id} activity={activity} summaryOnly={reviewed.has(activity.id)} restored={undo?.restored.has(activity.id)} undoDisabled={disabled||streaming} onUndo={undo?.available.has(activity.id)?undo.restore:undefined} onRespondApproval={streaming&&activity.sessionId===approvalSessionId&&activity.requestId===message.id?onRespondApproval:undefined}/>;
  }
  // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Không cập nhật trạng thái clipboard sau khi rời phiên ===
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
@@ -38,7 +41,9 @@ export function ChatMessageItem({message,undo,streaming=false,thinkingActive=fal
   {message.role==='assistant'&&message.projectAnalysis&&<ProjectAnalysisCard analysis={message.projectAnalysis} onOpen={onOpenProjectSource} />}
   {message.role==='assistant'&&message.projectAnalysis&&message.content&&<p className="project-analysis-model-note">{t('Model notes · Independently unverified')}</p>}
   {message.content&&(message.role==='assistant'?<ChatMarkdown content={message.content} onCopyCode={onCopyCode} onRunCode={onRunCode} runDisabledReason={streaming?'Code is still being generated.':undefined}/>:<div className="chat-message-content">{message.content}</div>)}
-  {message.activities?.filter(activity=>!reviewed.has(activity.id)).map(renderActivity)}
+  {activities.length>1
+    ? <AgentActivityGroup count={activities.length} active={streaming} pendingId={pendingId}>{activities.map(renderActivity)}</AgentActivityGroup>
+    : activities.filter(activity=>!reviewed.has(activity.id)).map(renderActivity)}
   {changes.length>0&&onReviewChanges&&<ChatChangesSummary files={changes} undo={undo} undoDisabled={disabled} onOpen={() => onReviewChanges({messageId:message.id})} />}
   {message.attachments&&<ChatAttachmentList attachments={message.attachments}/>}
   {(time||onCopy&&message.content||onRegenerate)&&<footer className="chat-message-footer">

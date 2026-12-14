@@ -53,7 +53,7 @@ pub fn endpoint(base: &Url, protocol: Protocol, model: bool) -> Url {
 pub fn client() -> Result<Client, ProbeError> {
     client_with_timeout(Duration::from_secs(MODEL_REQUEST_TIMEOUT_SECS))
 }
-pub(super) fn client_with_timeout(timeout: Duration) -> Result<Client, ProbeError> {
+pub(super) fn client_with_timeout(timeout: impl Into<Option<Duration>>) -> Result<Client, ProbeError> {
     Client::builder()
         .connect_timeout(Duration::from_secs(MODEL_CONNECT_TIMEOUT_SECS))
         .timeout(timeout)

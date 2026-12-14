@@ -74,6 +74,7 @@ export interface ChatPageContext {
   requestError?:string;
   onStop?:()=>void;
   onRetry?:()=>void;
+  onContinue?:()=>void;
   onRunCode?:(code:string,language:string)=>Promise<CodeRunHandle>;
   onCopyCode?:(text:string)=>Promise<void>;
   onCopyMessage?:(messageId:string)=>Promise<void>;

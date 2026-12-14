@@ -19,7 +19,12 @@ export function createTauriDesktop(flushStorage: () => Promise<void>): DesktopBr
       respondApproval:(sessionId,requestId,activityId,allow)=>invoke('agent_respond',{sessionId,requestId,activityId,allow}),begin:request=>invoke('chat_begin',{request}),generate:(sessionId,requestId,regenerateMessageId)=>invoke('chat_generate',{sessionId,requestId,regenerateMessageId:regenerateMessageId??null}),cancel:(sessionId,requestId)=>invoke('chat_cancel',{sessionId,requestId}),release:(sessionId,requestId)=>invoke('chat_release',{sessionId,requestId}),onDelta(callback){let disposed=false;const stop=listen<import('../config/chatApi.config').ChatPartial>('chat-stream',({payload})=>{if(!disposed)callback(payload);});return()=>{disposed=true;void stop.then(unlisten=>unlisten());};},state:()=>invoke('chat_state'),onChanged(callback){let disposed=false;const stop=listen<import('../config/chatApi.config').ChatJob[]>('chat-jobs-changed',({payload})=>{if(!disposed)callback(payload);});return()=>{disposed=true;void stop.then(unlisten=>unlisten());};}},
     testModelConnection:connection=>invoke('model_connection_test',{connection}),
     testModel:request=>invoke('model_test',{request}),
+    testModelPreflight:modelId=>invoke('model_preflight',{modelId}),
     openModelSettings:()=>invoke('open_model_settings'),
+    openColab:notebookId=>invoke('open_colab',{notebookId}),
+    connectColab:(notebookId,reconnect)=>invoke('connect_colab',{notebookId,reconnect}),
+    colabStatus:()=>invoke('colab_status'),
+    checkColabModel:()=>invoke('colab_check_model'),
     onOpenModelSettings(callback){let disposed=false;const stop=listen('open-model-settings',()=>{if(!disposed)callback();});return()=>{disposed=true;void stop.then(unlisten=>unlisten());};},
     setUiFrameRate:frameRate=>invoke('ui_frame_rate',{frameRate}),
     terminal:{

@@ -1,0 +1,67 @@
+/* Màn Thư viện dùng chung điều khiển, màu và khoảng cách của ứng dụng. */
+.library-groups { display: grid; align-content: start; gap: var(--space-1); padding: var(--space-2); }
+.library-groups .settings-item[aria-pressed="true"] {
+  background: var(--color-active-bg);
+  color: var(--color-active-text);
+}
+.library-groups .settings-item[aria-pressed="true"] > .icon { color: var(--color-accent-text); }
+.library-page { min-width: 0; width: 100%; }
+.library-heading {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2);
+  min-height: var(--size-control); padding: var(--space-3) var(--space-4);
+  border-bottom: var(--size-border) solid var(--color-border);
+}
+.library-heading h1 { flex: 1; min-width: 0; margin: 0; font-size: var(--font-chat-title); overflow-wrap: anywhere; }
+.library-search { flex: 0 1 18rem; }
+.library-back .icon { transform: rotate(180deg); }
+.library-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17.5rem), 1fr));
+  gap: var(--space-3); max-width: 76rem; margin: 0; padding: var(--space-4); list-style: none;
+}
+.library-grid > li { min-width: 0; }
+.library-card.ui-button {
+  display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start;
+  gap: var(--space-2); width: 100%; height: 100%; min-width: 0;
+  padding: var(--space-4); text-align: start; background: var(--color-sidebar);
+}
+.library-card.ui-button:hover { background: var(--color-surface-raised); }
+.library-card-top { display: flex; align-items: center; gap: var(--space-2); }
+.library-card-icon {
+  display: grid; place-items: center; flex: none;
+  width: var(--size-control); height: var(--size-control); border-radius: var(--radius-medium);
+  background: var(--color-active-bg); color: var(--color-accent-text);
+}
+.library-card-top > .library-card-arrow { margin-inline-start: auto; color: var(--color-secondary); }
+.library-card:hover .library-card-arrow, .library-card:focus-visible .library-card-arrow { color: var(--color-accent-text); }
+.library-card-group { font-size: var(--font-caption); color: var(--color-secondary); }
+.library-card-title {
+  margin-top: var(--space-1); font-size: var(--font-panel-heading); font-weight: 600; overflow-wrap: anywhere;
+}
+.library-card-description, .library-empty { color: var(--color-secondary); }
+.library-card-description { line-height: 1.55; overflow-wrap: anywhere; }
+.library-reader {
+  max-width: 58rem; margin-inline: auto; padding: var(--space-dialog);
+  line-height: 1.65; overflow-wrap: anywhere;
+}
+.library-reader > :first-child { margin-block-start: 0; }
+.library-reader h1 { font-size: var(--font-chat-title); }
+.library-reader :is(h2, h3) { font-size: var(--font-panel-heading); }
+.library-reader :is(h1, h2, h3) { margin-block: var(--space-dialog) var(--space-2); line-height: 1.35; }
+.library-reader :is(p, ul, ol, pre, table) { margin-block: var(--space-3); }
+.library-reader :is(ul, ol) { padding-inline-start: var(--space-dialog); }
+.library-reader li + li { margin-block-start: var(--space-2); }
+.library-reader hr { margin-block: var(--space-dialog); border: 0; border-top: var(--size-border) solid var(--color-border); }
+.library-reader pre {
+  padding: var(--space-3); overflow-x: auto; border: var(--size-border) solid var(--color-border);
+  border-radius: var(--radius-medium); background: var(--color-sidebar);
+}
+.library-reader code { font: var(--font-code-size) var(--font-code); }
+.library-reader :not(pre) > code { padding: .15em .35em; border-radius: var(--radius-small); background: var(--color-sidebar); }
+.library-reader pre code { white-space: pre; }
+.library-reader table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+.library-reader :is(th, td) {
+  padding: var(--space-2) var(--space-3); border: var(--size-border) solid var(--color-border); text-align: start;
+}
+.library-reader th { background: var(--color-sidebar); }
+.library-reader a { color: var(--color-accent-text); text-decoration: underline; }
+.library-empty { padding: var(--space-4); }

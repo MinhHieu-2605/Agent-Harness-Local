@@ -38,6 +38,7 @@ impl Fixture {
                 arguments: args,
             },
         )
+        .map_err(|error| error.message().to_owned())
     }
     fn permit(&self, p: &ToolPlan) -> Permit {
         let preview = self
@@ -60,6 +61,34 @@ impl Drop for Fixture {
         let _ = fs::remove_dir_all(&self.base);
     }
 }
+#[test]
+fn read_file_returns_requested_numbered_lines() {
+    let f = Fixture::new();
+    fs::write(f.root.join("a.txt"), "one\r\ntwo\r\nthree").unwrap();
+    let read = f.plan("read_file", json!({"path":"a.txt","offset":2,"limit":1})).unwrap();
+    assert_eq!(f.run(read).unwrap().output, "2\ttwo\n[Partial view: lines 2–2 of 3.]");
+}
+
+#[test]
+fn edit_file_requires_unique_match_and_uses_the_existing_write_approval() {
+    let f = Fixture::new();
+    let path = f.root.join("a.txt");
+    fs::write(&path, "prefix\r\nold\r\nold\r\nsuffix").unwrap();
+    for old in ["", "missing", "old"] {
+        assert!(f.plan("edit_file", json!({"path":"a.txt","old_string":old,"new_string":"new"})).is_err());
+    }
+    let plan = f.plan("edit_file", json!({"path":"a.txt","old_string":"old","new_string":"new","replace_all":true})).unwrap();
+    let diff = plan.preview().diff.unwrap();
+    assert!(diff.contains("-old\r\n") && diff.contains("+new\r\n"));
+    assert!(!diff.contains("-prefix") && !diff.contains("+suffix"));
+    let ticket = f.gate.prepare(&f.store, "o", "s", plan.action().clone()).unwrap();
+    assert_eq!(ticket.decision, Decision::ApprovalRequired);
+    assert!(f.gate.consume(&f.store, "o", ticket.request_id.as_deref().unwrap()).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "prefix\r\nold\r\nold\r\nsuffix");
+    f.run(plan).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "prefix\r\nnew\r\nnew\r\nsuffix");
+}
+
 #[test]
 fn preparation_has_no_write_and_execution_applies_exact_payload() {
     let f = Fixture::new();
@@ -268,11 +297,11 @@ fn real_agent_command_is_filtered_and_box_is_cleaned_on_exit_and_stop() {
 }
 
 #[test]
-fn terminal_sanitizer_handles_sequences_split_between_chunks() {
-    let mut plain = PlainOutput::default();
-    assert_eq!(plain.feed("a\x1b[3"), "a");
-    assert_eq!(plain.feed("1mred\x1b[0m\x1b]0;secret"), "red");
-    assert_eq!(plain.feed(" title\x07\r\n\tend"), "\n\tend");
+fn terminal_log_keeps_control_bytes_whitespace_and_split_unicode() {
+    let mut log = LogDecoder::default();
+    assert_eq!(log.feed(b"  \x1b[31m\xe1", false), "  \x1b[31m");
+    assert_eq!(log.feed(b"\xba", false), "");
+    assert_eq!(log.feed(b"\xa3\x1b[0m\r\n\t", true), "ả\x1b[0m\r\n\t");
 }
 #[test]
 fn symlink_replacement_after_consumption_cannot_redirect_write() {
@@ -341,6 +370,7 @@ fn undo_restores_original_content_without_overwriting_recreated_file() {
         },
         |_| {},
         |_| {},
+        |_| {},
     )
     .unwrap();
     let backup = backup.unwrap();
@@ -365,8 +395,8 @@ fn project_lookup_output_is_bounded_and_reports_truncation() {
     let plan = fixture.plan("read_file", json!({"path":"a.txt"})).unwrap();
     let output = fixture.run(plan).unwrap().output;
     assert!(output.len() <= AGENT_LOOKUP_OUTPUT_BYTES);
-    assert!(output.starts_with("ắắ"));
-    assert!(output.contains("[Output shortened."));
+    assert!(output.starts_with("1\tắắ"));
+    assert!(output.contains("Use offset and limit"));
 }
 
 #[test]

@@ -51,6 +51,7 @@ pub const MODEL_FIELD_LIMIT:usize=200;
 pub const MODEL_URL_LIMIT:usize=2048;
 pub const MODEL_API_KEY_LIMIT:usize=8192;
 pub const MODEL_PROBE_TOKENS:u32=32;
+pub const MODEL_TOOL_PROBE_TOKENS:u32=96;
 pub const MODEL_PROBE_PROMPT:&str="Reply with OK only.";
 pub const MODEL_ANTHROPIC_VERSION:&str="2023-06-01";
 pub const MODEL_MAX_PROBES:usize=2;
@@ -59,6 +60,7 @@ pub const MODEL_MAX_PROBES:usize=2;
 pub const MODEL_CHAT_CONTEXT_BYTES:usize=512*1024;
 pub const MODEL_CHAT_MESSAGES:usize=200;
 pub const CHAT_COMPACT_TRIGGER_BYTES: usize = 20 * 1024;
+pub const COLAB_CHAT_COMPACT_TRIGGER_BYTES: usize = 12 * 1024;
 pub const CHAT_COMPACT_TRIGGER_MESSAGES: usize = 48;
 pub const CHAT_COMPACT_RECENT_BYTES: usize = 8 * 1024;
 pub const CHAT_COMPACT_RECENT_MESSAGES: usize = 12;
@@ -82,6 +84,16 @@ pub const NATIVE_OVERLAY_SCROLLING:&str="1";
 
 // Box mới cho mỗi lần Run; nguồn dự án chỉ được đọc để tạo bản sao riêng.
 pub const CODE_BOX_CACHE:&str=".cache/agent-harness-local/code-boxes";
+pub const COLAB_MCP_CACHE: &str = "agent-harness-local/colab-mcp";
+pub const COLAB_MCP_PACKAGE: &str =
+    "git+https://github.com/googlecolab/colab-mcp@b9ab3899e0f1fa493390b1fd6d54aa2e464ecdf1";
+pub const COLAB_MCP_CONNECT_SECS: u64 = 60;
+pub const COLAB_AGENT_PAYLOAD_BYTES: usize = 192 * 1024;
+pub const COLAB_AGENT_INPUT_TOKENS: u32 = 12_288;
+pub const COLAB_AGENT_TOOL_TEXT_BYTES: usize = 8 * 1024;
+pub const COLAB_PROJECT_SURVEY_DIRECTORIES: usize = 8;
+pub const COLAB_PROJECT_SURVEY_DEPTH: usize = 2;
+pub const COLAB_PROJECT_SURVEY_RESULT_BYTES: usize = 2048;
 pub const CODE_BOX_SNAPSHOT_BYTES:u64=2*1024*1024*1024;
 pub const CODE_BOX_SNAPSHOT_ENTRIES:usize=200000;
 pub const CODE_BOX_SNAPSHOT_DEPTH:usize=128;
@@ -99,8 +111,6 @@ pub const AGENT_PROTECTED_SUFFIXES:[&str;2]=[".pem",".key"];
 pub const AGENT_BOX_LANGUAGES:[&str;11]=["python","py","bash","sh","shell","powershell","ps1","pwsh","javascript","js","node"];
 
 // Agent ask: giới hạn dữ liệu; không đặt timeout tổng cho lệnh người dùng.
-pub const AGENT_MAX_STEPS:usize=32;
-pub const AGENT_MAX_CALLS_PER_REPLY:usize=8;
 pub const AGENT_TOOL_CONTENT_BYTES:usize=1024*1024;
 pub const AGENT_TOOL_OUTPUT_BYTES:usize=256*1024;
 pub const AGENT_LOOKUP_OUTPUT_BYTES: usize = 8 * 1024;
@@ -110,6 +120,13 @@ pub const CODE_MODE_TRACE_LIMIT: u16 = 48;
 pub const CODE_MODE_TRACE_BYTES: u64 = 96 * 1024;
 pub const CODE_MODE_TIMEOUT_SECS: u64 = 12;
 pub const CODE_MODE_MEMORY_BYTES: u64 = 512 * 1024 * 1024;
+pub const CODE_MODE_JAVA_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
+pub const CODE_MODE_LOCAL_JDK: &str = ".local/lib/agent-harness-local/jdk";
+pub const CODE_MODE_JAVA_OPTIONS: &[&str] = &[
+    "-Xmx128m", "-Xss512k", "-XX:+UseSerialGC", "-XX:-UseCompressedClassPointers",
+    "-XX:MaxMetaspaceSize=96m", "-XX:ReservedCodeCacheSize=32m", "-XX:ActiveProcessorCount=2",
+    "-XX:-UsePerfData", "--class-path", "/run/apex-runtime", "--source", "17",
+];
 pub const CODE_MODE_TEMP_BYTES: u64 = 16 * 1024 * 1024;
 pub const AGENT_TOOL_SEARCH_FILES:usize=2000;
 pub const AGENT_TOOL_SEARCH_LINES:usize=200;

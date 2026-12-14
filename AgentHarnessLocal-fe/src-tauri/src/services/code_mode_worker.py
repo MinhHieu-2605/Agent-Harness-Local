@@ -293,6 +293,19 @@ if __name__ == "__main__":
 
     try:
         exec(compiled, scope)
+    except NameError as error:
+        if error.name in ("write_file", "replace_text"):
+            sys.exit(
+                "Code Mode Python is read-only. No project files were changed. "
+                "Call the native write_file tool directly with path and content. "
+                "The app applies the chat approval policy."
+            )
+        if error.name == "create_directory":
+            sys.exit(
+                "Code Mode Python is read-only. No project folders were changed. "
+                "Call the native create_directory tool directly with path and wait for its result."
+            )
+        raise
     except SystemExit as error:
         if error.code is not None and not (isinstance(error.code, int) and error.code == 0):
             raise

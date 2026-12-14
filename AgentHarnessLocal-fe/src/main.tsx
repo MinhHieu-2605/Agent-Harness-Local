@@ -3,7 +3,8 @@ import { installUiMotion } from './effects/uiMotion.effect';
 import { installUiFrameRate } from './effects/uiFrameRate.effect';
 import { isTauri } from '@tauri-apps/api/core';
 import { createTauriDesktop } from './api/tauriDesktop.api';
-import { installTauriLifecycle, flushOtherChatWindow } from './effects/tauriLifecycle.effect';
+import { installTauriLifecycle, flushOtherChatWindow } from './core/services/tauriLifecycle.service';
+import { installNativeWindowDrag } from './effects/nativeWindowDrag.effect';
 import { flushPendingStorage } from './core/services/sessionPersistence.service';
 import { StandaloneTerminalPage } from './pages/terminal/StandaloneTerminalPage';
 import { StandaloneBrowserPage } from './pages/browser/StandaloneBrowserPage';
@@ -12,11 +13,12 @@ import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { SshPage } from './pages/ssh/SshPage';
-import { NAVIGATION_ITEMS, SSH_ROUTE } from './config/navigation.config';
+import { COLAB_ROUTE, NAVIGATION_ITEMS, SSH_ROUTE } from './config/navigation.config';
 import { MainLayout } from './layouts/MainLayout';
 import { AppearanceLayout } from './layouts/AppearanceLayout';
 import { HomePage } from './pages/home/HomePage';
 import { LibraryPage } from './pages/library/LibraryPage';
+import { ColabPage } from './pages/colab/ColabPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
 import './styles/global.css';
 
@@ -25,7 +27,7 @@ installUiFrameRate();installUiMotion();
 const ROOT_ELEMENT = document.getElementById('root');
 if (isTauri()) {
   window.desktop = createTauriDesktop(async () => { await flushPendingStorage(); await flushOtherChatWindow(); });
-  void installTauriLifecycle(flushPendingStorage).catch((error) => console.error('Native lifecycle setup failed', error));
+  void installTauriLifecycle(flushPendingStorage, installNativeWindowDrag).catch((error) => console.error('Native lifecycle setup failed', error));
 }
 const AppRouter = window.desktop ? HashRouter : BrowserRouter;
 const TERMINAL_WINDOW = new URLSearchParams(window.location.search).get('terminal')==='1';
@@ -46,6 +48,7 @@ createRoot(ROOT_ELEMENT).render(
           <Route path={NAVIGATION_ITEMS[0].path} element={<HomePage />} />
           <Route path={NAVIGATION_ITEMS[1].path} element={<LibraryPage />} />
           <Route path={NAVIGATION_ITEMS[2].path} element={<SettingsPage />} />
+          <Route path={COLAB_ROUTE} element={<ColabPage />} />
           <Route path={SSH_ROUTE} element={<SshPage />} />
           <Route path="*" element={<Navigate to={NAVIGATION_ITEMS[0].path} replace />} />
         </Route>

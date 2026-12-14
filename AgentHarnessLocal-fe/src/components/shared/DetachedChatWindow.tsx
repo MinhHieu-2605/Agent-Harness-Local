@@ -1,15 +1,15 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Portal chia sẻ đúng context và state với cửa sổ chính ===
 import { useTranslation } from '../../effects/useTranslation.effect';
 import { createPortal } from 'react-dom';
-import type { ChatPageContext } from '../../config/chat.config';
 import type { DetachedChatTarget } from '../../effects/useDetachedChatWindow.effect';
 import { useDesktopWindowControls } from '../../effects/useDesktopWindowControls.effect';
 import { TooltipLayer } from '../ui/TooltipLayer';
 import { WindowControls } from './WindowControls';
+import type { ChatWindowProps } from './ChatWindow';
 import { ChatWindow } from './ChatWindow';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Container do effect quản lý vòng đời ===
-interface DetachedChatWindowProps { target: DetachedChatTarget; context: ChatPageContext; }
+interface DetachedChatWindowProps { target: DetachedChatTarget; context: ChatWindowProps; }
 
 export function DetachedChatWindow({ target, context }: DetachedChatWindowProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===

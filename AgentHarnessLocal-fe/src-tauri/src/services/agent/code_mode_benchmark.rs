@@ -245,10 +245,13 @@ print(hit["path"], hit["line"])
     let output = crate::services::code_mode::run(
         &root,
         &[],
+        crate::services::code_mode::Language::Python,
         program,
         &std::sync::atomic::AtomicBool::new(false),
         |_| {},
+        |_| {},
     )
     .unwrap();
-    assert!(output.starts_with(ROUTE_FILE));
+    assert_eq!(output.exit_code, Some(0));
+    assert!(output.output.starts_with(ROUTE_FILE));
 }

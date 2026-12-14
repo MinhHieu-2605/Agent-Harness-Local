@@ -1,10 +1,12 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Chat và agent chỉ từ UI tin cậy ===
 use super::allowed;
 use crate::{
+    services::agent::AgentModel,
+    services::colab_mcp::{self, ColabMcp},
     services::models::{
-        chat_compaction,
+        chat_compaction, model_timeout,
         chat_runtime::{wait_for_reply, ChatRuntime},
-        chat_types::{ChatBegin, ChatJob, ChatPartial, ChatReply},
+        chat_types::{ChatBegin, ChatJob, ChatPartial, ChatReply, ChatTarget},
         types::ProbeError,
         validation,
     },
@@ -41,7 +43,7 @@ pub(super) async fn chat_begin(
     let worker = app.clone();
     let session = request.session_id.clone();
     let model = request.model_id.clone();
-    let endpoint = tauri::async_runtime::spawn_blocking(move || {
+    let target = tauri::async_runtime::spawn_blocking(move || {
         let state = worker.state::<NativeState>();
         state.store.load_session(&session).map_err(|_| {
             ProbeError::new(
@@ -49,12 +51,18 @@ pub(super) async fn chat_begin(
                 "Could not load this chat. Reopen it and try again.",
             )
         })?;
-        state.store.model_endpoint(&model)
+        if model == colab_mcp::MODEL_ID {
+            worker.state::<ColabMcp>().connection_generation().map(ChatTarget::Colab)
+        } else {
+            state.store.model_endpoint(&model).map(ChatTarget::Endpoint)
+        }
     })
     .await
     .map_err(|_| internal())??;
-    validation::connection(&endpoint.connection)?;
-    if request.thinking && !endpoint.supports_thinking {
+    if let ChatTarget::Endpoint(endpoint) = &target {
+        validation::connection(&endpoint.connection)?;
+    }
+    if request.thinking && matches!(&target, ChatTarget::Endpoint(endpoint) if !endpoint.supports_thinking) {
         return Err(ProbeError::new(
             "thinking",
             "This model does not support the selected Thinking setting.",
@@ -64,7 +72,7 @@ pub(super) async fn chat_begin(
         window.label(),
         &request.session_id,
         &request.request_id,
-        endpoint,
+        target,
         request.thinking,
     )?;
     notify(&app);
@@ -79,7 +87,7 @@ pub(super) async fn chat_generate(
     regenerate_message_id: Option<String>,
 ) -> Result<ChatReply, ProbeError> {
     permit(&window)?;
-    let (endpoint, thinking, cancel) =
+    let (target, thinking, cancel) =
         app.state::<ChatRuntime>()
             .take(window.label(), &session_id, &request_id)?;
     let source_session = session_id.clone();
@@ -115,11 +123,17 @@ pub(super) async fn chat_generate(
     });
     let mut result = wait_for_reply(cancel, async {
         let state = app.state::<NativeState>();
-        let prepared = chat_compaction::prepare(
-            &state.store, &source_session, &endpoint, regenerate_message_id.as_deref(),
+        let colab = app.state::<ColabMcp>();
+        let timeout_seconds = model_timeout::configured(&state.store)?;
+        let model = match &target {
+            ChatTarget::Endpoint(endpoint) => AgentModel::Endpoint(endpoint, timeout_seconds),
+            ChatTarget::Colab(generation) => AgentModel::Colab(&colab, *generation, timeout_seconds),
+        };
+        let chat_compaction::PreparedChat { parent, turns } = chat_compaction::prepare(
+            &state.store, &source_session, model, regenerate_message_id.as_deref(),
         ).await?;
         app.state::<ChatRuntime>()
-            .set_parent(&owner, &source_session, &request_id, prepared.parent)?;
+            .set_parent(&owner, &source_session, &request_id, parent)?;
         let gate = app.state::<crate::services::permissions::PermissionGate>();
         let runtime = app.state::<crate::services::agent::runtime::AgentRuntime>();
         crate::services::agent::run(
@@ -129,8 +143,8 @@ pub(super) async fn chat_generate(
             &owner,
             &source_session,
             &request_id,
-            &endpoint,
-            &prepared.turns,
+            model,
+            &turns,
             thinking,
             updates,
         )
@@ -148,6 +162,7 @@ pub(super) async fn chat_generate(
     }
     result
 }
+
 #[tauri::command]
 pub(super) async fn chat_cancel(
     window: Webview,

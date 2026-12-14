@@ -15,7 +15,7 @@ export interface ChatFileChange {
 export function isChatFileChange(activity: AgentActivity) {
   const { name, path, diff } = activity.preview;
   return activity.status === 'succeeded' && !activity.error && !!path && typeof diff === 'string'
-    && (name === 'write_file' || name === 'copy_file' || name === 'delete_file');
+    && (name === 'write_file' || name === 'edit_file' || name === 'copy_file' || name === 'delete_file');
 }
 
 function sameLine(before?: AgentDiffRow, after?: AgentDiffRow) {

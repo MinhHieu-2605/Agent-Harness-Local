@@ -17,7 +17,7 @@ fn openai_connection_uses_api_prefix_and_bearer_auth(){
 fn each_adapter_calls_the_exact_manual_model_id(){
  for(protocol,path,response)in [("openai","/v1/chat/completions",json!({"choices":[{"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]})),("ollama","/api/chat",json!({"message":{"role":"assistant","content":"OK"},"done":true})),("anthropic","/v1/messages",json!({"type":"message","role":"assistant","content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn"}))]{
   let(base,request,server)=fixture("200 OK",response);let mut config=connection(base,protocol);if protocol=="anthropic"{config.auth="api-key".into();config.api_key="fixture-token".into();}
-  let result=check_model(&ModelProbeRequest{connection:config,model_id:"Other publisher / arbitrary-ID:8b".into()}).unwrap();assert_eq!(result.model_id.as_deref(),Some("Other publisher / arbitrary-ID:8b"));let text=request.recv_timeout(Duration::from_secs(4)).unwrap();assert!(text.starts_with(&format!("POST {path} ")));let value:Value=serde_json::from_str(text.split("\r\n\r\n").nth(1).unwrap()).unwrap();assert_eq!(value["model"],"Other publisher / arbitrary-ID:8b");assert_eq!(value["stream"],false);assert!(!text.contains("tool_calls"));if protocol=="anthropic"{assert!(text.to_lowercase().contains("x-api-key: fixture-token"));assert!(text.to_lowercase().contains("anthropic-version:"));}server.join().unwrap();
+  let result=check_model(&ModelProbeRequest{connection:config,model_id:"Other publisher / arbitrary-ID:8b".into()},None).unwrap();assert_eq!(result.model_id.as_deref(),Some("Other publisher / arbitrary-ID:8b"));let text=request.recv_timeout(Duration::from_secs(4)).unwrap();assert!(text.starts_with(&format!("POST {path} ")));let value:Value=serde_json::from_str(text.split("\r\n\r\n").nth(1).unwrap()).unwrap();assert_eq!(value["model"],"Other publisher / arbitrary-ID:8b");assert_eq!(value["stream"],false);assert!(!text.contains("tool_calls"));if protocol=="anthropic"{assert!(text.to_lowercase().contains("x-api-key: fixture-token"));assert!(text.to_lowercase().contains("anthropic-version:"));}server.join().unwrap();
  }
 }
 #[test]
@@ -31,7 +31,7 @@ fn unknown_format_and_unsafe_urls_fail_without_network(){
 #[test]
 fn redirect_is_not_followed_and_model_errors_do_not_report_success(){
  let(base,request,server)=fixture("302 Found",json!({}));assert_eq!(check_connection(&connection(base,"openai")).unwrap_err().code,"redirect");request.recv_timeout(Duration::from_secs(4)).unwrap();server.join().unwrap();
- let(base,request,server)=fixture("200 OK",json!({"choices":[]}));let error=check_model(&ModelProbeRequest{connection:connection(base,"openai"),model_id:"missing".into()}).unwrap_err();assert_eq!(error.code,"invalid_response");request.recv_timeout(Duration::from_secs(4)).unwrap();server.join().unwrap();
+ let(base,request,server)=fixture("200 OK",json!({"choices":[]}));let error=check_model(&ModelProbeRequest{connection:connection(base,"openai"),model_id:"missing".into()},None).unwrap_err();assert_eq!(error.code,"invalid_response");request.recv_timeout(Duration::from_secs(4)).unwrap();server.join().unwrap();
 }
 #[test]
 fn response_size_and_read_timeout_are_bounded(){
@@ -45,14 +45,14 @@ fn response_size_and_read_timeout_are_bounded(){
 }
 #[test]
 fn empty_model_and_header_injection_are_rejected_before_network(){
- let request=ModelProbeRequest{connection:connection("http://127.0.0.1:1".into(),"ollama"),model_id:" \n ".into()};assert_eq!(check_model(&request).unwrap_err().code,"invalid_model");
+ let request=ModelProbeRequest{connection:connection("http://127.0.0.1:1".into(),"ollama"),model_id:" \n ".into()};assert_eq!(check_model(&request,None).unwrap_err().code,"invalid_model");
  let mut config=connection("http://127.0.0.1:1".into(),"openai");config.auth="bearer".into();config.api_key="secret\r\nx-injected: yes".into();assert_eq!(check_connection(&config).unwrap_err().code,"invalid_auth");
 }
 
 #[test]
 fn token_parameter_fallback_only_retries_an_explicit_rejection(){
  let(base,requests,server)=fixtures(vec![("400 Bad Request".into(),json!({"error":{"param":"max_tokens","code":"unsupported_parameter","message":"Use max_completion_tokens"}})),("200 OK".into(),json!({"choices":[{"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}))]);
- let request=ModelProbeRequest{connection:connection(base,"openai"),model_id:"manual-id".into()};assert!(check_model(&request).is_ok());
+ let request=ModelProbeRequest{connection:connection(base,"openai"),model_id:"manual-id".into()};assert!(check_model(&request,None).is_ok());
  let first=requests.recv_timeout(Duration::from_secs(4)).unwrap();let second=requests.recv_timeout(Duration::from_secs(4)).unwrap();let parse=|text:&str|serde_json::from_str::<Value>(text.split("\r\n\r\n").nth(1).unwrap()).unwrap();
  assert_eq!(parse(&first)["max_tokens"],crate::config::MODEL_PROBE_TOKENS);assert!(parse(&first).get("max_completion_tokens").is_none());assert_eq!(parse(&second)["max_completion_tokens"],crate::config::MODEL_PROBE_TOKENS);assert!(parse(&second).get("max_tokens").is_none());server.join().unwrap();
 }

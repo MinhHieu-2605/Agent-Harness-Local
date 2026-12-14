@@ -4,6 +4,7 @@ pub(crate) mod ssh_folders;
 
 #[cfg(target_os="linux")]
 pub mod ui_rendering;
+pub mod colab_mcp;
 
 pub mod models;
 

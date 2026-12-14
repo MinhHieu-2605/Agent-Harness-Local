@@ -13,6 +13,7 @@ export function useWorkspaceFolder() {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [expandedPaths, setExpandedPaths] = useState<ReadonlySet<string>>(() => new Set());
   const [loadingPaths, setLoadingPaths] = useState<string[]>([]);
   const active = useRef<string | null>(null);
   const request = useRef(0);
@@ -48,8 +49,11 @@ export function useWorkspaceFolder() {
     async function sync() {
       const selection = selections.current[projectId];
       if (selection?.workspaceId) {
-        const loaded = selection.entries.filter(entry => entry.kind === 'directory' && entry.loaded);
-        for (const relativePath of ['', ...loaded.map(entry => entry.relativePath)]) {
+        const prefix = `${selection.name}/`;
+        const openPaths = Array.from(expandedPaths)
+          .filter(path => path.startsWith(prefix))
+          .map(path => path.slice(prefix.length));
+        for (const relativePath of ['', ...openPaths]) {
           if (stopped || active.current !== projectId || selections.current[projectId]?.workspaceId !== selection.workspaceId) break;
           await refreshDirectory(projectId, selections.current[projectId], relativePath, 'poll');
         }
@@ -58,9 +62,9 @@ export function useWorkspaceFolder() {
     }
     timer = setTimeout(() => void sync(), FOLDER_SYNC_INTERVAL_MS);
     return () => { stopped = true; clearTimeout(timer); };
-  }, [activeProjectId]);
+  }, [activeProjectId, expandedPaths]);
 
-  // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Mở capability và chỉ tải nhánh người dùng yêu cầu ===
+  // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Mở cây dự án và theo dõi các nhánh đang hiển thị ===
   // Gắn lựa chọn đã được native xác thực vào đúng dự án.
   function install(projectId: string, selection: DirectorySelection) {
     setSelectionsByProject(current => ({ ...current, [projectId]: selection }));
@@ -75,11 +79,13 @@ export function useWorkspaceFolder() {
     setLoading(false);
     setError(null);
     setLoadingPaths([]);
+    setExpandedPaths(new Set());
   }
   // Mở gốc thư mục mới chọn và vô hiệu hóa kết quả mở cũ còn đang chạy.
   function openFolder(projectId: string, selection: DirectorySelection) {
     request.current++;
     install(projectId, selection);
+    setExpandedPaths(new Set());
     active.current = projectId;
     setActiveProjectId(projectId);
     setError(null);
@@ -103,7 +109,16 @@ export function useWorkspaceFolder() {
     });
     return true;
   }
-  // Tải một cấp con và đánh dấu nhánh hoàn tất, không quét đệ quy.
+  // Theo dõi các nhánh đang hiển thị để chỉ kiểm tra thay đổi ở những nhánh này.
+  function toggleBranch(path: string, open: boolean) {
+    setExpandedPaths(current => {
+      if (current.has(path) === open) return current;
+      if (open) return new Set([...current, path]);
+      return new Set([...current].filter(candidate => candidate !== path && !candidate.startsWith(`${path}/`)));
+    });
+  }
+
+  // Đọc nhánh vừa được tạo trên ổ đĩa sau khi cây dự án đã mở.
   async function loadBranch(nodePath: string) {
     const projectId = activeProjectId;
     const selection = projectId ? selectionsByProject[projectId] : undefined;
@@ -115,6 +130,8 @@ export function useWorkspaceFolder() {
     const listDirectory = window.desktop?.listDirectory;
     const workspaceId = selection.workspaceId;
     if (!workspaceId || !listDirectory) return;
+    const directory = relativePath ? selection.entries.find(entry => entry.relativePath === relativePath) : undefined;
+    if (source === 'poll' && relativePath && (!directory?.loaded || directory.unreadable)) return;
     const key = JSON.stringify([projectId, workspaceId, relativePath]);
     const nodePath = relativePath ? `${selection.name}/${relativePath}` : selection.name;
     if (source !== 'change' && branchRequests.current.has(key)) return;
@@ -123,7 +140,7 @@ export function useWorkspaceFolder() {
     if (source === 'expand') setLoadingPaths(paths => [...paths, nodePath]);
     try {
       const listingVersion = source === 'poll'
-        ? relativePath ? selection.entries.find(entry => entry.relativePath === relativePath)?.listingVersion : selection.listingVersion
+        ? relativePath ? directory?.listingVersion : selection.listingVersion
         : undefined;
       const result = await listDirectory({ workspaceId, relativePath, listingVersion });
       if ('unchanged' in result) return;
@@ -155,5 +172,5 @@ export function useWorkspaceFolder() {
     return {projectId: activeProjectId, id:`${activeProjectId}:${nodePath}`, name:relativePath.split('/').pop() ?? relativePath, path:nodePath, workspaceId:selection.workspaceId, relativePath,
       ...(readable && 'arrayBuffer' in readable ? {browserFile:readable as File} : readable ? {browserHandle:readable} : {})};
   }
-  return {getFileSource, root, activeProjectId, selectedPath, openFolder, openProject, closeProject, loadBranch, loading, error, loadingPaths, selectPath:setSelectedPath};
+  return {getFileSource, root, activeProjectId, selectedPath, openFolder, openProject, closeProject, loadBranch, loading, error, loadingPaths, expandedPaths, toggleBranch, selectPath:setSelectedPath};
 }

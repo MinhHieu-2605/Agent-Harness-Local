@@ -6,8 +6,8 @@ use super::{
 };
 use crate::{
     config::{
-        AGENT_MAX_CALLS_PER_REPLY, AGENT_TOOL_CONTENT_BYTES, MODEL_CHAT_CONTEXT_BYTES,
-        MODEL_CHAT_MESSAGES, MODEL_CHAT_RESPONSE_BYTES, MODEL_CHAT_TOKENS, MODEL_FIELD_LIMIT,
+        AGENT_TOOL_CONTENT_BYTES, MODEL_CHAT_CONTEXT_BYTES,
+        MODEL_CHAT_RESPONSE_BYTES, MODEL_CHAT_TOKENS, MODEL_FIELD_LIMIT,
     },
     services::{agent_types::{ModelToolReply, ModelTurn, ToolCall}, code_mode},
 };
@@ -23,6 +23,9 @@ pub fn invalid() -> ProbeError {
         "The model returned an invalid native tool response.",
     )
 }
+pub(super) fn incomplete_tool_batch() -> ProbeError {
+    ProbeError::new("incomplete_tool_batch", "The model stopped before completing its tool calls. None in this batch ran.")
+}
 pub fn large() -> ProbeError {
     ProbeError::new(
         "response_too_large",
@@ -33,15 +36,16 @@ pub fn tool_id() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     format!("ollama_{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
-fn definitions(code_mode: bool) -> Vec<Value> {
+pub(super) fn definitions(code_mode: bool) -> Vec<Value> {
     let script = code_mode.then(|| json!({
-            "name":"code_mode", "description":"Run Python in an offline project box. Use list_files, search_files, read_file and parallel to inspect the read-only snapshot. Return compact results using print. For project changes, call write_file or create_directory as separate native tools under the chat approval policy.",
-            "strict":true, "parameters":{"type":"object","properties":{"code":{"type":"string"}},"required":["code"],"additionalProperties":false}
+            "name":"code_mode", "description":"Run Python or Java in an offline, read-only project box. Python exposes list_files, search_files, read_file and parallel. Java expects one source file with a public static void main(String[] args) method and uses java.nio.file to inspect /workspace. Return compact results on stdout. Call native edit_file for targeted changes, write_file for new files, or create_directory under the chat approval policy.",
+            "strict":true, "parameters":{"type":"object","properties":{"language":{"type":"string","enum":["python","java"]},"code":{"type":"string"}},"required":["language","code"],"additionalProperties":false}
     }));
     let native = [("list_files", r#"List only the immediate entries of a project directory. Pass path "." for the project root, or a relative subdirectory such as "src"."#, vec!["path"]),
-     ("read_file", "Read one UTF-8 project file at its relative path. Use a path found by list_files or search_files.", vec!["path"]),
+     ("read_file", "Read numbered lines from one UTF-8 file at its project-relative path. Optional offset is the first line (1-based); optional limit is the number of lines. Read the relevant lines before editing.", vec!["path"]),
      ("search_files", r#"Find matching lines in project files under a relative directory path. Pass a literal query and use path "." for the project root."#, vec!["path", "query"]),
      ("write_file", "Create or replace a project file, subject to the current approval mode", vec!["path", "content"]),
+     ("edit_file", "Replace exact text in an existing project file under the current approval mode. Read first. Pass text without displayed line numbers. old_string must be unique unless replace_all is explicitly true. Use an empty new_string to remove the matched text.", vec!["path", "old_string", "new_string"]),
      ("copy_file", "Copy one regular file directly within the project to a new destination. Use project-relative source and destination paths. Does not overwrite and requires no file contents in the request.", vec!["source", "destination"]),
      ("create_directory", "Create a project directory whose parent already exists, subject to the current approval mode", vec!["path"]),
      ("delete_file", "Delete a regular project file, subject to the current approval mode", vec!["path"]),
@@ -49,16 +53,21 @@ fn definitions(code_mode: bool) -> Vec<Value> {
     .into_iter()
     .filter(|(name, _, _)| !code_mode || code_mode::allows_tool(name))
     .map(|(name, description, required)| {
-        let properties: serde_json::Map<String,Value> = required.iter().map(|key| (key.to_string(), if *key == "shell" {json!({"type":"string","enum":["bash","powershell"]})} else {json!({"type":"string"})})).collect();
-        json!({"name":name,"description":description,"strict":true,"parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
+        let mut properties: serde_json::Map<String,Value> = required.iter().map(|key| (key.to_string(), if *key == "shell" {json!({"type":"string","enum":["bash","powershell"]})} else {json!({"type":"string"})})).collect();
+        if name == "read_file" {
+            for key in ["offset", "limit"] {
+                properties.insert(key.into(), json!({"type":"integer","minimum":1}));
+            }
+        } else if name == "edit_file" {
+            properties.insert("replace_all".into(), json!({"type":"boolean"}));
+        }
+        let strict = !matches!(name, "read_file" | "edit_file");
+        json!({"name":name,"description":description,"strict":strict,"parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
     });
     script.into_iter().chain(native).collect()
 }
 // Validate again after assembly: streaming syntax is not an execution authority.
 pub fn validate_calls(calls: &[ToolCall]) -> Result<(), ProbeError> {
-    if calls.len() > AGENT_MAX_CALLS_PER_REPLY {
-        return Err(invalid());
-    }
     let mut ids = HashSet::new();
     for call in calls {
         if call.id.is_empty()
@@ -72,16 +81,32 @@ pub fn validate_calls(calls: &[ToolCall]) -> Result<(), ProbeError> {
             "list_files" | "read_file" | "delete_file" | "create_directory" => &["path"],
             "search_files" => &["path", "query"],
             "write_file" => &["path", "content"],
+            "edit_file" => &["path", "old_string", "new_string"],
             "copy_file" => &["source", "destination"],
+            "code_mode" if call.arguments.get("language").is_some() => &["language", "code"],
             "code_mode" => &["code"],
             "run_command" => &["command", "shell"],
             _ => return Err(invalid()),
         };
         let args = call.arguments.as_object().ok_or_else(invalid)?;
-        if args.len() != keys.len()
-            || keys
+        if keys
                 .iter()
                 .any(|key| !args.get(*key).is_some_and(Value::is_string))
+            || args.iter().any(|(key, value)| {
+                if keys.contains(&key.as_str()) {
+                    return false;
+                }
+                match (call.name.as_str(), key.as_str()) {
+                    ("read_file", "offset" | "limit") => !value.as_u64().is_some_and(|n| n > 0 && usize::try_from(n).is_ok()),
+                    ("edit_file", "replace_all") => !value.is_boolean(),
+                    _ => true,
+                }
+            })
+        {
+            return Err(invalid());
+        }
+        if call.name == "code_mode"
+            && args.get("language").is_some_and(|language| !matches!(language.as_str(), Some("python" | "java")))
         {
             return Err(invalid());
         }
@@ -161,7 +186,7 @@ pub fn validate_reply(
         return Err(large());
     }
     if reply.content.trim().is_empty() && reply.calls.is_empty() {
-        if protocol == Protocol::Ollama
+        if matches!(protocol, Protocol::Ollama | Protocol::OpenAi)
             && reply
                 .thinking
                 .as_ref()
@@ -192,12 +217,6 @@ pub(super) fn body_for_mode(
     thinking: bool,
     code_mode: bool,
 ) -> Result<Value, ProbeError> {
-    if messages.len() > MODEL_CHAT_MESSAGES {
-        return Err(ProbeError::new(
-            "context_too_large",
-            "The agent conversation exceeds the context limit.",
-        ));
-    }
     let mut total = 0usize;
     for turn in messages {
         if !matches!(turn.role.as_str(), "system" | "user" | "assistant" | "tool")
@@ -322,7 +341,7 @@ pub(super) fn body_for_mode(
                 tool
             })
             .collect::<Vec<_>>());
-        value["tool_choice"] = json!({"type":"auto","disable_parallel_tool_use":true});
+        value["tool_choice"] = json!({"type":"auto"});
         value["max_tokens"] = json!(MODEL_CHAT_TOKENS);
         if thinking {
             value["thinking"] = json!({"type":"adaptive"});
@@ -338,7 +357,6 @@ pub(super) fn body_for_mode(
             })
             .collect::<Vec<_>>());
         if protocol == Protocol::OpenAi {
-            value["parallel_tool_calls"] = json!(false);
             value["tool_choice"] = json!("auto");
             value["max_tokens"] = json!(MODEL_CHAT_TOKENS);
             chat_adapters::apply_openai_thinking(&mut value, endpoint, thinking);
@@ -414,23 +432,16 @@ pub fn reply(protocol: Protocol, value: &Value) -> Result<ModelToolReply, ProbeE
             if message["role"] != "assistant" {
                 return Err(invalid());
             }
-            result.content = message
-                .get("content")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .into();
-            result.thinking = if protocol == Protocol::OpenAi {
-                chat_adapters::openai_thought(message)
+            if protocol == Protocol::OpenAi {
+                let text = chat_adapters::openai_stream_text(message);
+                result.content = text.content;
+                result.thinking = (!text.thinking.is_empty()).then_some(text.thinking);
             } else {
-                message.get("thinking").and_then(Value::as_str)
+                result.content = message["content"].as_str().unwrap_or_default().into();
+                result.thinking = message["thinking"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
             }
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
             if let Some(calls) = message.get("tool_calls").filter(|v| !v.is_null()) {
                 let calls = calls.as_array().ok_or_else(invalid)?;
-                if calls.len() > AGENT_MAX_CALLS_PER_REPLY {
-                    return Err(invalid());
-                }
                 for call in calls {
                     if protocol == Protocol::OpenAi && call["type"] != "function" {
                         return Err(invalid());
@@ -482,9 +493,6 @@ pub fn reply(protocol: Protocol, value: &Value) -> Result<ModelToolReply, ProbeE
                         .get_or_insert_with(String::new)
                         .push_str(block["thinking"].as_str().ok_or_else(invalid)?),
                     Some("tool_use") => {
-                        if result.calls.len() >= AGENT_MAX_CALLS_PER_REPLY {
-                            return Err(invalid());
-                        }
                         result.calls.push(ToolCall {
                             id: block["id"].as_str().ok_or_else(invalid)?.into(),
                             name: block["name"].as_str().ok_or_else(invalid)?.into(),
@@ -496,10 +504,12 @@ pub fn reply(protocol: Protocol, value: &Value) -> Result<ModelToolReply, ProbeE
             }
         }
     }
+    if protocol == Protocol::Ollama && value["done_reason"] == "length" && !result.calls.is_empty() {
+        return Err(incomplete_tool_batch());
+    }
     if protocol == Protocol::Ollama
         && value["done_reason"] == "length"
-        && (!result.calls.is_empty()
-            || !result.content.trim().is_empty()
+        && (!result.content.trim().is_empty()
             || result
                 .thinking
                 .as_ref()

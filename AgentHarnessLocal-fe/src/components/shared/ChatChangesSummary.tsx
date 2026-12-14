@@ -100,7 +100,7 @@ export function ChatChangesSummary({ files, undo, undoDisabled, onOpen }: Props)
         </div>
         <div id={filePreviewId} className="chat-change-inline" hidden={!open}>
           {open && file.operations.map(operation => <div key={operation.activity.id} className="chat-change-revision">
-            {file.operations.length > 1 && <p className="chat-change-note">{operation.activity.preview.name === 'copy_file' ? AGENT_TOOL_PRESENTATION.copy_file.label : operation.activity.preview.name === 'delete_file' ? AGENT_TOOL_PRESENTATION.delete_file.label : AGENT_TOOL_PRESENTATION.write_file.label}</p>}
+            {file.operations.length > 1 && <p className="chat-change-note">{AGENT_TOOL_PRESENTATION[operation.activity.preview.name as keyof typeof AGENT_TOOL_PRESENTATION].label}</p>}
             {operation.activity.preview.name === 'copy_file' && <CopyFileDetails activity={operation.activity} />}
             <InlineChange operation={operation} path={file.path} />
           </div>)}

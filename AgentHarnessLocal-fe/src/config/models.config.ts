@@ -1,4 +1,9 @@
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Kết nối server độc lập với vị trí chạy ứng dụng ===
+export const MODEL_TIMEOUT_KEY = 'modelTimeoutSeconds';
+export const LEGACY_COLAB_MODEL_TIMEOUT_KEY = 'colabModelTimeoutSeconds';
+export const TOOL_CALL_LIMIT_KEY = 'toolCallLimit';
+export const MAX_MODEL_SETTING_VALUE = 0xffff_ffff;
+
 export type ModelProtocol=string;
 export type ModelAuth='none'|'bearer'|'api-key';
 export interface ModelConnection {id:string;name:string;location:'self-hosted'|'cloud';protocol:ModelProtocol;baseUrl:string;auth:ModelAuth;apiKey:string;}
@@ -21,7 +26,25 @@ export interface ModelProbeRequest {connection:ModelConnection;modelId:string;}
 export interface ModelProbeResult {latencyMs:number;modelId?:string;}
 export type TestConnection=(connection:ModelConnection)=>Promise<ModelProbeResult>;
 export type TestModel=(request:ModelProbeRequest)=>Promise<ModelProbeResult>;
+export const MODEL_PREFLIGHT_STAGES=[
+ {id:'catalog',label:'Model ID'},
+ {id:'stream',label:'Streaming response'},
+ {id:'tools',label:'Tool calling'},
+] as const;
+export interface ModelPreflightCheck {
+ stage:typeof MODEL_PREFLIGHT_STAGES[number]['id'];
+ latencyMs?:number;
+ error?:{code:string};
+}
+export type TestModelPreflight=(modelId:string)=>Promise<ModelPreflightCheck[]>;
 export const MODEL_PROBE_ERRORS:Readonly<Record<string,string>>={
+ configuration:'Configure a valid model and API connection in Settings → Models.',
+ preflight_ollama:'This check requires a configured Ollama model.',
+ model_not_listed:'Ollama does not list this Model ID.',
+ stream_expected:'The model API did not return a response stream.',
+ stream_no_text:'The model did not stream any text.',
+ stream_incomplete:'The response stream ended unexpectedly. The received text has been kept.',
+ tool_not_returned:'The model did not return the expected test tool call.',
  unsupported_format:'Unsupported API format. Use openai, openai-compatible, ollama or anthropic.',
  invalid_config:'Enter a valid HTTP or HTTPS base URL without credentials, query or fragment.',
  invalid_auth:'Enter a valid API key or token.',
@@ -30,6 +53,8 @@ export const MODEL_PROBE_ERRORS:Readonly<Record<string,string>>={
  not_found:'The API endpoint or model was not found. Check the base URL, API format and model ID.',
  rate_limit:'The server rejected the request due to a rate or quota limit.',
  timeout:'The model connection test timed out.',
+ model_timeout:'The model request exceeded the configured wait time.',
+ model_timeout_settings:'Could not load the model wait time.',
  network:'Could not reach the model server. Check the address, network and TLS certificate.',
  redirect:'The server redirected the request. Enter the final API base URL.',
  invalid_response:'The server did not return a valid model API response.',

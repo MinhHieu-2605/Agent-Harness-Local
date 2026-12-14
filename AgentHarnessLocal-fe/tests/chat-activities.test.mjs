@@ -69,6 +69,28 @@ test('activity card renders command, cwd, real output and exit status safely',as
  const {AgentActivityCard}=await server.ssrLoadModule('/src/components/shared/AgentActivityCard.tsx');const html=renderToStaticMarkup(createElement(AgentActivityCard,{activity:activity({status:'succeeded',preview:{name:'run_command',command:'printf "<unsafe>"',shell:'bash',workingDirectory:'/workspace'},output:'<img src=x onerror=alert(1)>',exitCode:7,error:'<failure>'})}));
  for(const text of ['Run command','bash','/workspace','&lt;unsafe&gt;','&lt;img','Exit code','7','&lt;failure&gt;'])assert.ok(html.includes(text),text);assert.doesNotMatch(html,/<img|aria-label="Approve once"/);
 });
+test('Vietnamese activity cards keep tool output and diagnostics verbatim',async()=>{
+ const {AgentActivityCard}=await server.ssrLoadModule('/src/components/shared/AgentActivityCard.tsx');
+ const {UiLanguageContext}=await server.ssrLoadModule('/src/effects/useTranslation.effect.ts');
+ const render=record=>renderToStaticMarkup(createElement(UiLanguageContext.Provider,{value:'vi'},
+  createElement(AgentActivityCard,{activity:activity(record)})));
+ const folder=render({status:'succeeded',preview:{name:'create_directory'},output:'Folder already exists.'});
+ assert.match(folder,/<pre[^>]*>Folder already exists\.<\/pre>/);
+ const failed=render({status:'error',preview:{name:'edit_file'},output:'  stdout\n\n',error:'old_string does not match any text in the file.'});
+ assert.match(failed,/>Thất bại</);
+ assert.match(failed,/old_string does not match any text in the file\./);
+ assert.doesNotMatch(failed,/Không tìm thấy đoạn văn bản cũ/);
+ assert.match(failed,/<pre[^>]*>  stdout\n\n<\/pre>/);
+ const message='Read the current file before changing it again. Use edit_file for a targeted change.';
+ const readRequired=render({status:'blocked',preview:{name:'write_file'},error:message});
+ assert.match(readRequired,/data-status="error"/);
+ assert.ok(readRequired.includes(message));
+ const accessDenied=render({status:'blocked',preview:{name:'write_file'},error:'outside_or_protected_scope'});
+ assert.match(accessDenied,/data-status="blocked"/);
+ const exited=render({status:'succeeded',preview:{name:'run_command'},exitCode:7,output:'failed command\n'});
+ assert.match(exited,/data-status="error"/);
+ assert.match(exited,/>Thất bại</);
+});
 test('Code Mode activity keeps its English label and highlights Python', async () => {
  const {AgentActivityCard} = await server.ssrLoadModule('/src/components/shared/AgentActivityCard.tsx');
  const {UiLanguageContext} = await server.ssrLoadModule('/src/effects/useTranslation.effect.ts');
@@ -76,6 +98,8 @@ test('Code Mode activity keeps its English label and highlights Python', async (
  const html = renderToStaticMarkup(createElement(UiLanguageContext.Provider, {value:'vi'},
   createElement(AgentActivityCard, {activity:activity({status:'succeeded',preview})})));
  assert.match(html, /class="agent-activity-label">Code Mode<\/span>/);
+ assert.match(html, /Đã chạy box chỉ đọc/);
+ assert.doesNotMatch(html, /Đã lưu tệp/);
  assert.match(html, /class="hljs-keyword">def<\/span>/);
  assert.match(html, /class="hljs-keyword">return<\/span>/);
  assert.match(html, /&lt;done&gt;/);
@@ -150,7 +174,7 @@ test('approval diff renders shared syntax colors and hides standalone newline no
 test('file confirmations stay on the operation header while command output retains its own panel',async()=>{
  const {AgentActivityCard}=await server.ssrLoadModule('/src/components/shared/AgentActivityCard.tsx');
  const render=(name,output,exitCode)=>renderToStaticMarkup(createElement(AgentActivityCard,{activity:activity({status:'succeeded',preview:{name,path:'file.py'},output,exitCode})}));
- for(const [name,output,label] of [['write_file','File written.','File saved'],['delete_file','File deleted.','File deleted']]){
+ for(const [name,output,label] of [['write_file','File written.','File saved'],['edit_file','File written.','File saved'],['delete_file','File deleted.','File deleted']]){
   const html=render(name,output);
   assert.match(html,new RegExp('role="status">.*'+label+'</span>'));
   assert.doesNotMatch(html,/aria-label="Output"/);
@@ -165,7 +189,7 @@ test('each deleted-file card keeps undo on the frame and enables it only with a 
  const deleted = activity({status:'succeeded', preview:{name:'delete_file', path:'a.txt'}, output:'File deleted.'});
  const render = props => renderToStaticMarkup(createElement(AgentActivityCard, {activity:deleted, ...props}));
  const historical = render({});
- assert.match(historical, /<\/details><\/div><button[^>]*class="agent-undo-button"[^>]*aria-disabled="true"[^>]*data-tooltip="The backup for this deletion is unavailable\."/);
+ assert.match(historical, /<div class="agent-activity-row">[\s\S]*<\/div><\/div><button[^>]*class="agent-undo-button"[^>]*aria-disabled="true"[^>]*data-tooltip="The backup for this deletion is unavailable\."/);
  assert.doesNotMatch(historical, /agent-activity-footer|class="ui-button agent-undo-button"/);
  assert.match(render({onUndo:async()=>{}}), /agent-undo-button[^>]*>.*Undo/);
  assert.match(render({onUndo:async()=>{}, undoDisabled:true}), /agent-undo-button[^>]*aria-disabled="true"/);
@@ -221,12 +245,49 @@ test('assistant shows a change summary beside non-file tool history, with a read
  const fileDisclosure=/<button[^>]*class="chat-change-file"[^>]*aria-expanded="false"[^>]*aria-controls="([^"]+)"/.exec(markup);
  assert.ok(fileDisclosure,'The file row expands the inline code');
  assert.ok(markup.includes(`id="${fileDisclosure[1]}"`),'The code container belongs to the same card');
- assert.doesNotMatch(markup,/File operations|chat-change-operations|agent-activity-path[^>]*>src\/file.ts/);
+ assert.doesNotMatch(markup,/File operations|chat-change-operations/);
+ assert.match(markup,/class="agent-activity-row"[^>]*>[\s\S]*Write file[\s\S]*src\/file.ts/);
  const panel=renderToStaticMarkup(createElement(ChatChangesPanel,{messages:[message],selection:{messageId:'r',path:'src/file.ts'},onSelect:()=>{},onClose:()=>{}}));
  assert.match(panel,/Before/);
  assert.match(panel,/After/);
  assert.match(panel,/&lt;script&gt;/);
  assert.doesNotMatch(panel,/<script>|Approve once/);
+});
+
+test('tool calls share one disclosure, show write paths and keep script source in its own block', async () => {
+ const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
+ const activities=[
+  activity({id:'inspection',status:'succeeded',preview:{name:'code_mode',shell:'python',command:"print('one')\nprint('two')",steps:[{sequence:1,tool:'list_files',status:'succeeded',path:'.',count:2}]}}),
+  activity({id:'create',status:'succeeded',output:'Folder created.',preview:{name:'create_directory',path:'src'}}),
+  activity({id:'write'}),
+ ];
+ const live=renderToStaticMarkup(createElement(ChatMessageItem,{message:{id:'r',role:'assistant',content:'',activities},streaming:true,approvalSessionId:'s',onRespondApproval:async()=>{}}));
+ assert.equal((live.match(/<details[^>]*class="agent-activity-group"/g)??[]).length,1);
+ assert.match(live,/<details[^>]*class="agent-activity-group"[^>]*open/);
+ assert.match(live,/Tool activity/);
+ assert.match(live,/<details[^>]*class="agent-code-source"[^>]*><summary>/);
+ assert.match(live,/Tool steps[\s\S]*agent-code-source/);
+ assert.match(live,/class="agent-activity-row"[^>]*>[\s\S]*Create folder/);
+ assert.match(live,/Write file[\s\S]*src\/file.ts[\s\S]*Approve once/);
+ const saved=renderToStaticMarkup(createElement(ChatMessageItem,{message:{id:'r',role:'assistant',content:'Done',activities:activities.map(a=>({...a,status:'succeeded'}))},onReviewChanges:()=>{}}));
+ assert.match(saved,/<details class="agent-activity-group">/);
+ assert.match(saved,/class="agent-activity-row"[^>]*>[\s\S]*Write file[\s\S]*src\/file.ts/);
+ assert.match(saved,/View changes/);
+ assert.doesNotMatch(saved,/aria-label="Approve once"/);
+});
+
+test('existing folders display their result instead of a permission block', async () => {
+ const {AgentActivityCard}=await server.ssrLoadModule('/src/components/shared/AgentActivityCard.tsx');
+ const preview={name:'create_directory',path:'frontend/layouts'};
+ const render=(fields)=>renderToStaticMarkup(createElement(AgentActivityCard,{activity:activity({...fields,preview})}));
+ const existing=render({status:'succeeded',output:'Folder already exists.'});
+ assert.match(existing,/Folder already exists[\s\S]*Output/);
+ assert.match(existing,/agent-activity-source[^>]*>Folder already exists\./);
+ assert.doesNotMatch(existing,/Blocked/);
+ const saved=render({status:'blocked',error:'Directory target already exists'});
+ assert.match(saved,/Target already exists[\s\S]*Directory target already exists/);
+ assert.doesNotMatch(saved,/>Blocked</);
+ assert.match(render({status:'blocked',error:'outside_or_protected_scope'}),/Blocked/);
 });
 
 test('a reviewed deletion exposes undo on its file row only when its backup is available',async()=>{

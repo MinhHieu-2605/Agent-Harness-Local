@@ -121,7 +121,7 @@ export function ChatChangesPanel({ messages, selection, restored, onSelect, onCl
         <h3><Icon name={getFileIcon(file.path)} className={getFileIcon(file.path) === 'file' ? undefined : 'file-type-icon'} /><span data-tooltip={file.path}>{file.path}</span><ChangeCounts {...file} /></h3>
         {file.operations.map(({ activity, rows, coarse }) => <div key={activity.id} className="chat-change-revision">
           {(file.operations.length > 1 || restored?.has(activity.id) || coarse) && <p className="chat-change-note">
-            {restored?.has(activity.id) ? t('File restored') : t(activity.preview.name === 'copy_file' ? AGENT_TOOL_PRESENTATION.copy_file.label : activity.preview.name === 'delete_file' ? AGENT_TOOL_PRESENTATION.delete_file.label : AGENT_TOOL_PRESENTATION.write_file.label)}
+            {restored?.has(activity.id) ? t('File restored') : AGENT_TOOL_PRESENTATION[activity.preview.name as keyof typeof AGENT_TOOL_PRESENTATION].label}
             {coarse && <> · {t('Partial comparison')}</>}
           </p>}
           {activity.preview.name === 'copy_file' && <CopyFileDetails activity={activity} />}

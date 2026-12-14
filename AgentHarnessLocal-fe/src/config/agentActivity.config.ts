@@ -2,7 +2,7 @@
 export const AGENT_TOOL_PRESENTATION = {
  list_files:{label:'List files',icon:'folder'},read_file:{label:'Read file',icon:'file'},search_files:{label:'Search files',icon:'search'},
  create_directory:{label:'Create folder',icon:'folder-plus'},write_file:{label:'Write file',icon:'edit'},copy_file:{label:'Copy file',icon:'copy'},delete_file:{label:'Delete file',icon:'trash'},run_command:{label:'Run command',icon:'terminal'},
- code_mode:{label:'Code Mode',icon:'terminal'},replace_text:{label:'Replace text',icon:'edit'},
+ code_mode:{label:'Code Mode',icon:'terminal'},replace_text:{label:'Replace text',icon:'edit'},edit_file:{label:'Edit file',icon:'edit'},
 } as const;
 export const AGENT_STATUS_PRESENTATION = {
  pending:{label:'Awaiting approval',icon:'shield'},running:{label:'Running',icon:'history'},succeeded:{label:'Succeeded',icon:'check'},

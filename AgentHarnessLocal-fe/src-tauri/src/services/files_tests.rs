@@ -18,24 +18,32 @@ impl Drop for Sandbox {
     }
 }
 #[test]
-fn shallow_listing_and_capability_scope() {
+fn workspace_grant_loads_full_tree_and_keeps_capability_scope() {
     let root = Sandbox::new();
     let outside = Sandbox::new();
     fs::create_dir(root.0.join("nested")).unwrap();
     fs::write(root.0.join("nested/deep.txt"), "deep").unwrap();
+    fs::create_dir_all(root.0.join("nested/inner/empty")).unwrap();
+    fs::write(root.0.join("nested/inner/leaf.txt"), "leaf").unwrap();
+    symlink(root.0.join("nested"), root.0.join("nested/loop")).unwrap();
     fs::write(root.0.join("hello.txt"), "hello").unwrap();
     fs::write(outside.0.join("secret"), "secret").unwrap();
     symlink(&outside.0, root.0.join("escape")).unwrap();
     let mut access = FileAccess::default();
     let grant = access.grant_workspace(root.0.clone()).unwrap();
     let id = grant["workspaceId"].as_str().unwrap();
-    assert_eq!(grant["entries"].as_array().unwrap().len(), 2);
-    let nested = grant["entries"].as_array().unwrap().iter().find(|entry| entry["relativePath"] == "nested").unwrap();
-    assert_eq!(nested["loaded"], json!(false), "Frontend must know that this branch still needs loading");
-    assert_eq!(
-        access.list_directory(id, "nested").unwrap()["entries"][0]["relativePath"],
-        "nested/deep.txt"
-    );
+    let entries = grant["entries"].as_array().unwrap();
+    for path in ["nested", "nested/inner", "nested/inner/empty", "nested/inner/leaf.txt"] {
+        assert!(entries.iter().any(|entry| entry["relativePath"] == path), "{path}");
+    }
+    let nested = entries.iter().find(|entry| entry["relativePath"] == "nested").unwrap();
+    assert_eq!(nested["loaded"], true);
+    assert!(nested["listingVersion"].is_string());
+    assert!(!entries.iter().any(|entry| entry["relativePath"].as_str().unwrap().starts_with("nested/loop/")));
+    let shallow = access.list_directory(id, "nested").unwrap();
+    assert!(shallow["entries"].as_array().unwrap().iter().all(|entry| {
+        entry["relativePath"].as_str().unwrap().matches('/').count() == 1
+    }));
     for relative in [
         "../secret",
         "/etc/passwd",

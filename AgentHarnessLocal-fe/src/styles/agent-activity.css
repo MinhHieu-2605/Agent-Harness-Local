@@ -1,7 +1,8 @@
 /* Thẻ công cụ dùng bố cục riêng; không kế thừa summary/code của khối Markdown. */
 .agent-activity {min-width:0;margin-block:var(--space-3);}
 .agent-activity-main {min-width:0;border:var(--size-border) solid var(--color-border);border-radius:var(--radius-dialog);background:var(--color-bg);overflow:hidden;}
-.agent-activity-panel>summary {display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);padding:var(--space-3);list-style:none;cursor:pointer;font-size:var(--font-caption);background:var(--color-sidebar);}
+.agent-activity-panel>summary,.agent-activity-row {display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);padding:var(--space-3);list-style:none;font-size:var(--font-caption);background:var(--color-sidebar);}
+.agent-activity-panel>summary {cursor:pointer;}
 .agent-activity-panel[open]>summary {border-bottom:var(--size-border) solid var(--color-border);}
 .agent-activity-panel>summary::-webkit-details-marker {display:none;}
 .agent-activity-title,.agent-activity-heading-end,.agent-activity-status {display:flex;align-items:center;gap:var(--space-2);min-width:0;}
@@ -22,7 +23,7 @@
 .agent-activity-body {min-width:0;}
 .agent-activity-context {display:flex;align-items:center;gap:var(--space-3);padding:var(--space-2) var(--space-3);color:var(--color-secondary);font-size:var(--font-caption);border-bottom:var(--size-border) solid var(--color-border);}
 .agent-activity-context>code {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:inherit;}
-.agent-code-steps {padding:var(--space-2) var(--space-3);border-top:var(--size-border) solid var(--color-border);font-size:var(--font-caption);}
+.agent-code-steps {padding:var(--space-2) var(--space-3);font-size:var(--font-caption);}
 .agent-code-steps>p {margin:0 0 var(--space-2);color:var(--color-secondary);}
 .agent-code-steps>ol {list-style:none;margin:0;padding:0;}
 .agent-code-steps li {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:var(--space-2);padding-block:var(--space-menu-row-block);}
@@ -64,7 +65,7 @@
 .agent-activity-result .icon {width:var(--size-icon-small);height:var(--size-icon-small);flex-shrink:0;}
 .agent-result-chevron {margin-inline-start:auto;}
 .agent-activity-result[open]>summary .agent-result-chevron {transform:rotate(90deg);}
-.agent-activity-result>.ui-field-error {margin:0;padding:var(--space-2) var(--space-3);font-size:var(--font-body);white-space:pre-wrap;overflow-wrap:anywhere;}
+.agent-activity-result>.ui-field-error {padding-block:var(--space-2);}
 .agent-activity-result>footer {display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--space-3);padding:var(--space-2) var(--space-3);color:var(--color-secondary);font-size:var(--font-caption);}
 .agent-result-status {display:flex;align-items:center;gap:var(--space-2);}
 .agent-activity-result>footer code {font:inherit;}
@@ -84,3 +85,17 @@
 .agent-undo-button .icon {width:var(--size-icon-small);height:var(--size-icon-small);}
 .agent-undo-button[aria-disabled="true"] {color:var(--color-secondary);cursor:default;}
 .agent-undo-button:not([aria-disabled="true"]):is(:hover,:focus-visible) {color:var(--color-accent-text);}
+
+.agent-activity-group {min-width:0;margin-block:var(--space-3);border:var(--size-border) solid var(--color-border);border-radius:var(--radius-dialog);overflow:hidden;}
+.agent-activity-group>summary,.agent-code-source>summary {display:flex;align-items:center;gap:var(--space-2);list-style:none;cursor:pointer;color:var(--color-secondary);font-size:var(--font-caption);}
+.agent-activity-group>summary {padding:var(--space-3);background:var(--color-sidebar);}
+.agent-activity-group>summary::-webkit-details-marker,.agent-code-source>summary::-webkit-details-marker {display:none;}
+.agent-activity-group>summary>.icon,.agent-code-source>summary>.icon {width:var(--size-icon-small);height:var(--size-icon-small);flex-shrink:0;}
+.agent-activity-group-count {margin-inline-start:auto;font-variant-numeric:tabular-nums;}
+.agent-activity-group[open]>summary .agent-activity-chevron,.agent-code-source[open]>summary .agent-activity-chevron {transform:rotate(90deg);}
+.agent-activity-group-list>.agent-activity {margin:0;border-top:var(--size-border) solid var(--color-border);}
+.agent-activity-group-list>.agent-activity:has(.agent-undo-button) {padding-block-end:var(--space-3);}
+.agent-activity-group-list .agent-activity-main {border:0;border-radius:0;}
+.agent-activity-group-list :is(.agent-activity-panel>summary,.agent-activity-row) {padding-block:var(--space-2);background:var(--color-bg);}
+.agent-code-source>summary {padding:var(--space-2) var(--space-3);border-top:var(--size-border) solid var(--color-border);}
+.agent-code-source>pre {border-top:var(--size-border) solid var(--color-border);}

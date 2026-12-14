@@ -9,6 +9,7 @@ use crate::{
     storage::Store,
 };
 use scope::{Scope, Stamp};
+pub(crate) use scope::DirectoryTarget;
 use std::{collections::HashMap, sync::Mutex};
 pub use types::{Action, ApprovalMode, Decision, ExecutionBoundary, Permit, Preview};
 struct Ticket {
@@ -34,6 +35,14 @@ pub struct PermissionGate {
     tickets: Mutex<HashMap<String, Ticket>>,
 }
 impl PermissionGate {
+    pub(crate) fn existing_directory_target(&self, store: &Store, session: &str, path: &str) -> Result<Option<DirectoryTarget>, String> {
+        Ok(Scope::load(store, session)?.existing_directory_target(path))
+    }
+
+    pub(crate) fn first_missing_directory_parent(&self, store: &Store, session: &str, path: &str) -> Result<Option<String>, String> {
+        Ok(Scope::load(store, session)?.first_missing_directory_parent(path))
+    }
+
     /// Read-only preparation metadata; this never issues an execution capability.
     pub(crate) fn context(&self,store:&Store,session_id:&str)->Result<(Option<std::path::PathBuf>,Vec<std::path::PathBuf>),String> {
         let scope=Scope::load(store,session_id)?;Ok((scope.root,scope.private))

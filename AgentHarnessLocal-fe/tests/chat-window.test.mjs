@@ -292,3 +292,145 @@ test('permission settings render the selected default and a comparison of all th
   const outside = html.match(/<tr><th scope="row">Access outside the project, host shell or network<\/th>(.*?)<\/tr>/)?.[1];
   assert.equal([...outside.matchAll(/data-tone="blocked"/g)].length, 3);
 });
+
+test('Composer shows one action for a draft, a running response, or a resumable task', () => {
+ const props={draft:'',codeMode:false,onCodeModeChange:noop,onAddAttachments:noop,onRemoveAttachment:noop,approvalMode:'ask',modelId:'m',models:[{id:'m',name:'Model'}],thinking:false,onThinkingChange:noop,onDraftChange:noop,onApprovalChange:noop,onModelChange:noop,onSend:noop,onContinue:noop};
+ const render=overrides=>renderToStaticMarkup(createElement(ChatComposer,{...props,...overrides}));
+ const idle=render({});
+ assert.match(idle,/class="chat-send-button chat-continue-button" type="button" aria-label="Continue task"/);
+ assert.match(idle,/icon--play/);
+ assert.doesNotMatch(idle,/aria-label="Send message"/);
+ const draft=render({draft:'New question'});
+ assert.match(draft,/aria-label="Send message"/);
+ assert.doesNotMatch(draft,/aria-label="Continue task"/);
+ const running=render({sending:true,onContinue:undefined,onStop:noop});
+ assert.match(running,/aria-label="Stop response"/);
+ assert.doesNotMatch(running,/aria-label="Continue task"|aria-label="Send message"/);
+ const stalled=render({sending:true,onStop:noop});
+ assert.match(stalled,/aria-label="Continue task"/);
+ assert.doesNotMatch(stalled,/aria-label="Stop response"|aria-label="Send message"/);
+});
+
+test('Google Colab is a main navigation destination with links to Colab and model settings', async()=>{
+ const {ColabPage}=await server.ssrLoadModule('/src/pages/colab/ColabPage.tsx');
+ const html=renderToStaticMarkup(createElement(MemoryRouter,{initialEntries:['/colab']},
+   createElement(Routes,null,createElement(Route,{element:createElement(MainLayout)},
+     createElement(Route,{path:'/colab',element:createElement(ColabPage)})))));
+ assert.match(html, /aria-label="Google Colab"[^>]*aria-current="page"[^>]*href="\/colab"/);
+ assert.match(html, /icon--colab/);
+ assert.match(html, /<h1[^>]*>Google Colab<\/h1>/);
+ assert.match(html, /href="https:\/\/colab\.research\.google\.com\//);
+ assert.match(html, /href="\/settings\?section=models"/);
+ assert.match(html, /<header class="colab-heading">[\s\S]*?Open Google Colab[\s\S]*?<\/header><section class="colab-notebook"/);
+ const notebook = html.match(/<section class="colab-notebook"[^>]*>[\s\S]*?<\/section>/)?.[0];
+ assert.match(notebook, /Download notebook<\/a><button[^>]*class="ui-button"[^>]*>Use my own notebook<\/button>/);
+ assert.doesNotMatch(notebook, /Open Google Colab/);
+ assert.doesNotMatch(html, /class="colab-mcp-status"/);
+ assert.doesNotMatch(html, /class="colab-actions"/);
+ assert.doesNotMatch(html, /aria-label="Open Google Colab panel"/);
+});
+
+test('Colab connection panel shows progress, success time and a distinct timeout icon', async()=>{
+ const {ColabConnectionStatus}=await server.ssrLoadModule('/src/components/shared/ColabNotebook.tsx');
+ const render=status=>renderToStaticMarkup(createElement(ColabConnectionStatus,{status}));
+ assert.equal(render({phase:'idle'}),'');
+ assert.match(render({phase:'waiting'}),/icon--refresh[\s\S]*Connecting to Colab…/);
+ assert.match(render({phase:'connected',connectedAt:0}),/icon--check[\s\S]*datetime="1970-01-01T00:00:00.000Z"/i);
+ assert.match(render({phase:'error',error:'Colab did not connect within 60 seconds.'}),/icon--close[\s\S]*60 seconds/);
+});
+
+test('Colab lists the three Ollama checks and links to configure a model', async()=>{
+ const {ColabModelCheck}=await server.ssrLoadModule('/src/components/shared/ColabModelCheck.tsx');
+ const html=renderToStaticMarkup(createElement(MemoryRouter,null,
+   createElement(ColabModelCheck,{models:[{id:'qwen',name:'Qwen3 8B · Ollama'}],ready:true,onTest:async()=>[]})));
+ assert.match(html,/Check model connection/);
+ assert.match(html,/Qwen3 8B · Ollama/);
+ assert.match(html,/Model ID/);
+ assert.match(html,/Streaming response/);
+ assert.match(html,/Tool calling/);
+ assert.match(html,/href="\/settings\?section=models"/);
+ assert.doesNotMatch(html,/Passed/);
+});
+
+test('Colab previews all three notebook cells and offers the same notebook as a download', async()=>{
+ const {ColabNotebook}=await server.ssrLoadModule('/src/components/shared/ColabNotebook.tsx');
+ const html=renderToStaticMarkup(createElement(ColabNotebook,{status:null,url:'https://colab.research.google.com/',onOpen:()=>undefined,onSaveLink:()=>'',onCopyCode:async()=>{}}));
+ assert.match(html,/Check GPU/);
+ assert.match(html,/Load the model/);
+ assert.match(html,/Test a response/);
+ assert.match(html,/torch.*cuda.*is_available/);
+ assert.match(html,/Qwen\/Qwen3-1\.7B/);
+ assert.match(html,/transformers.*5\.21/);
+ assert.match(html,/huggingface-hub.*1\.32/);
+ assert.doesNotMatch(html,/torch_dtype/);
+ assert.match(html,/max_new_tokens/);
+ assert.match(html,/download="apex-colab-qwen3\.ipynb"/);
+ assert.match(html,/icon--notebook/);
+ assert.equal([...html.matchAll(/<details class="colab-cell" open=""/g)].length,3);
+ assert.equal([...html.matchAll(/aria-label="Copy code"/g)].length,3);
+});
+
+test('Open Google Colab invokes the desktop launcher and leaves the browser link usable', async()=>{
+ const {ColabNotebook}=await server.ssrLoadModule('/src/components/shared/ColabNotebook.tsx');
+ const {useColabNotebook}=await server.ssrLoadModule('/src/core/hooks/useColabConnection.hook.ts');
+ let click;
+ function Capture(){
+  const notebook=ColabNotebook({...useColabNotebook(),onCopyCode:async()=>{}});
+  const header=notebook.props.children[0];
+  click=header.props.children[2].props.onClick;
+  return notebook;
+ }
+ renderToStaticMarkup(createElement(Capture));
+ assert.equal(typeof click,'function');
+ const originalWindow=globalThis.window;
+ let launches=0, prevented=0;
+ const event={preventDefault(){prevented++;}};
+ try {
+  globalThis.window={};
+  await click(event);
+  assert.equal(prevented,0);
+  globalThis.window={desktop:{openColab:async()=>{launches++;}}};
+  await click(event);
+  assert.equal(launches,1);
+  assert.equal(prevented,1);
+ } finally {
+  if(originalWindow===undefined) delete globalThis.window;
+  else globalThis.window=originalWindow;
+ }
+});
+
+test('A saved private Colab notebook opens directly via its validated Drive ID', async()=>{
+ const {COLAB_NOTEBOOK_KEY}=await server.ssrLoadModule('/src/config/colab.config.ts');
+ const {parseColabNotebookLink, colabUrl}=await server.ssrLoadModule('/src/core/utils/colab.util.ts');
+ const {ColabNotebook}=await server.ssrLoadModule('/src/components/shared/ColabNotebook.tsx');
+ const {useColabNotebook}=await server.ssrLoadModule('/src/core/hooks/useColabConnection.hook.ts');
+ const id='1Notebook_ID-42';
+ const url=`https://colab.research.google.com/drive/${id}`;
+ assert.equal(parseColabNotebookLink(`${url}?usp=sharing#scrollTo=first`),id);
+ assert.equal(colabUrl(id),url);
+ for(const invalid of ['http://colab.research.google.com/drive/123','https://colab.research.google.com.evil.test/drive/x','https://alice@colab.research.google.com/drive/x','https://colab.research.google.com/drive/x%2Fy','https://colab.research.google.com/']){
+  assert.equal(parseColabNotebookLink(invalid),null);
+ }
+ let click, opened;
+ function Capture(){
+  const notebook=ColabNotebook({...useColabNotebook(),onCopyCode:async()=>{}});
+  click=notebook.props.children[0].props.children[2].props.onClick;
+  return notebook;
+ }
+ const original=globalThis.window;
+ try{
+  globalThis.window={
+   localStorage:{getItem:key=>key===COLAB_NOTEBOOK_KEY?id:null},
+   desktop:{
+    openColab:async()=>{assert.fail('The plain launcher bypasses MCP pairing');},
+    connectColab:async notebookId=>{opened=notebookId;return {phase:'starting'};},
+   },
+  };
+  assert.ok(renderToStaticMarkup(createElement(Capture)).includes(`href="${url}"`));
+  await click({preventDefault(){}});
+  assert.equal(opened,id);
+ }finally{
+  if(original===undefined)delete globalThis.window;
+  else globalThis.window=original;
+ }
+});

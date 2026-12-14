@@ -3,7 +3,7 @@ mod project_analysis;
 pub(crate) mod project_evidence;
 mod runner;
 pub mod runtime;
-pub use runner::{run, AgentUpdate, Publisher};
+pub use runner::{run, AgentModel, AgentUpdate, Publisher};
 #[cfg(test)]
 mod tests;
 

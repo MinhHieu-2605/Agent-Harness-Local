@@ -130,6 +130,8 @@
   --color-button-primary-bg: var(--color-accent);
   --color-button-primary-text: #FFFFFF;
   --color-button-primary-hover: #2774D0;
+  --color-chat-continue-bg: #FFFFFF;
+  --color-chat-continue-text: #171717;
   --space-control-icon: 12px;
   --space-control-inline: 12px;
   --space-menu-inset: 6px;

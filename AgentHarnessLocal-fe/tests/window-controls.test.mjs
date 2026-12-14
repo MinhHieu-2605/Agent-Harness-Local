@@ -18,7 +18,8 @@ test('window IPC điều khiển đúng main/chat, chặn sender và target sai'
   static getAllWindows(){return windows;}
  }
  const app=new EventEmitter();app.whenReady=()=>Promise.resolve();app.quit=()=>{};
- const electron={app,BrowserWindow:FakeWindow,dialog:{showMessageBoxSync:()=>electron.discard ? 1 : 0},ipcMain:{handle:(channel,handler)=>handlers.set(channel,handler)},Menu:{setApplicationMenu(){}}};
+ const opened=[];
+ const electron={app,BrowserWindow:FakeWindow,dialog:{showMessageBoxSync:()=>electron.discard ? 1 : 0},ipcMain:{handle:(channel,handler)=>handlers.set(channel,handler)},Menu:{setApplicationMenu(){}},shell:{openExternal:async url=>opened.push(url)}};
  vm.runInNewContext(await readFile('desktop/main.cjs','utf8'),{require:id=>id==='electron'?electron:id==='node:path'?path:id==='node:url'?{fileURLToPath}:{},__dirname:path.resolve('desktop'),process,console});
  await Promise.resolve();
  const main=windows[0],event={sender:main.webContents,senderFrame:{url:pathToFileURL(path.resolve('dist/index.html')).href}};
@@ -34,6 +35,11 @@ test('window IPC điều khiển đúng main/chat, chặn sender và target sai'
  await assert.rejects(async()=>handlers.get('window:close')({...event,sender:{}},'main'));
  await assert.rejects(async()=>handlers.get('window:close')(event,'invalid'));
  await assert.rejects(async()=>handlers.get('window:close')({...event,senderFrame:{url:'https://example.com'}},'main'));
+ await handlers.get('window:open-colab')(event);
+ await handlers.get('window:open-colab')(event,'1Notebook_ID-42');
+ assert.deepEqual(opened,['https://colab.research.google.com/','https://colab.research.google.com/drive/1Notebook_ID-42']);
+ await assert.rejects(async()=>handlers.get('window:open-colab')(event,'https://example.com/'));
+ await assert.rejects(async()=>handlers.get('window:open-colab')({...event,sender:{}}));
  for(const channel of ['workspace:read-file','workspace:pick-file','workspace:write-file']) await assert.rejects(async()=>handlers.get(channel)({...event,sender:{}},{}),/This page cannot control app windows/);
  await handlers.get('window:close')(event,'chat');assert.equal(child.closed,true);assert.equal(main.closed,undefined);
 });
@@ -63,4 +69,5 @@ test('preload chỉ truyền channel cố định và hủy subscribe không l�
  await bridge.writeFile({fileId:'chosen',content:'edited',expectedVersion:'v1'});assert.deepEqual(calls.at(-1),['workspace:write-file',{fileId:'chosen',content:'edited',expectedVersion:'v1'}]);
  await bridge.pickFile();await bridge.readFile({workspaceId:'chosen',relativePath:'src/main.ts'});
  assert.equal(calls.at(-2)[0],'workspace:pick-file');assert.deepEqual(calls.at(-1),['workspace:read-file',{workspaceId:'chosen',relativePath:'src/main.ts'}]);
+ await bridge.openColab('1Notebook_ID-42');assert.deepEqual(calls.at(-1),['window:open-colab','1Notebook_ID-42']);
 });

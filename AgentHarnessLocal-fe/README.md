@@ -6,6 +6,8 @@
 
 Phần native nằm trong `src-tauri/`, cạnh `src/`; 9 thư mục frontend giữ nguyên. Rust quản lý file, cửa sổ, lưu trữ, clipboard Terminal, HTTP chat và vòng lặp công cụ theo chế độ quyền của phiên.
 
+Khi có phiên SSH hoặc Colab còn hoạt động, nút **×** trên cửa sổ chính ẩn cửa sổ và giữ kết nối. Mở bằng shortcut hoặc chọn **Mở Apex Local** trong khay hệ thống sẽ đưa cùng cửa sổ trở lại. Giao diện của bản vừa cài xuất hiện khi tiến trình mới khởi động. Chọn **Thoát hẳn** trong khay để lưu trạng thái rồi đóng tiến trình và các kết nối. Nếu máy chủ SSH hoặc Colab đã ngắt phiên, cần kết nối lại.
+
 Linux cần Rust stable, Node.js và GTK3/WebKitGTK4.1. Ubuntu/Debian:
 
 ```bash
@@ -33,7 +35,7 @@ index.sqlite                   # Metadata, dự án/root path, selection/setting
 sessions/<id>-<generation>.json # Nội dung riêng từng phiên, thế hệ cũ được dọn
 ```
 
-Khởi động chỉ đọc metadata và hydrate phiên đang chọn, các phiên khác đọc khi chọn. Rust mở lại root dự án đã lưu; cây chỉ đọc top-level, mở nhánh mới đọc nhánh đó. File code gốc không bị sao chép vào database. Attachments được lưu nội dung trong phiên với giới hạn24MiB. App đọc toàn bộ nội dung khi mở một phiên. Phân trang tin nhắn là phần mở rộng.
+Khởi động chỉ đọc metadata và hydrate phiên đang chọn, các phiên khác đọc khi chọn. Rust đọc danh sách toàn bộ cây khi mở thư mục dự án. Giao diện chỉ hiển thị và kiểm tra thay đổi ở gốc và các nhánh đang bung. File code gốc không bị sao chép vào database. Attachments được lưu nội dung trong phiên với giới hạn24MiB. App đọc toàn bộ nội dung khi mở một phiên. Phân trang tin nhắn là phần mở rộng.
 
 Bản nháp/session được debounce và flush trước khi đóng; SQLite transactions, JSON ghi nguyên tử, tombstone chống hồi sinh sau xóa, revision CAS chống ghi đè giữa hai cửa sổ. Nếu xung đột, `Save as new chat` giữ bản riêng. Cập nhật cùng application identifier giữ dữ liệu; dữ liệu không nằm trong binary hoặc Cargo cache. Xóa AppImage đơn thuần không xóa dữ liệu người dùng; muốn dọn hoàn toàn cần xóa riêng app_data_dir, không xóa folder code.
 
@@ -113,9 +115,17 @@ AppImage chạy trực tiếp bằng Electron, không mở trình duyệt. Cửa
 
 ## Thanh điều khiển cửa sổ
 
-Góc phải thanh File/Folder là bộ nút Minimize / Maximize hoặc Restore / Close. Icon cây thư mục và menu phiên nằm trên cùng hàng tiêu đề New chat, nền trong suốt, đứng yên khi lịch sử chat cuộn. Màn Thư viện có nút cây trên thanh riêng. Màn Cài đặt không hiển thị cây thư mục dự án hoặc nút mở cây.
+Góc phải thanh File/Folder là bộ nút Minimize / Maximize hoặc Restore / Close. Icon cây thư mục và menu phiên nằm trên cùng hàng tiêu đề New chat, nền trong suốt, đứng yên khi lịch sử chat cuộn. Màn Thư viện dùng nút panel chung để thu gọn danh sách nhóm bên trái. Cây thư mục dự án hiển thị theo màn Trò chuyện hoặc Mã nguồn.
 
 WindowControls nhận props; useDesktopWindowControls.effect đồng bộ trạng thái phóng to với OS và dọn subscribe. Bridge chỉ điều khiển main hoặc chat do app mở; kiểm tra sender, URL và target trước khi thực hiện. Cửa sổ chat tách gọi đúng target chat thông qua bridge của cửa sổ chính. Các fixture window-controls trong tests dùng bridge giả để kiểm tra trình duyệt, không đi vào gói app.
+
+## Thư viện skill
+
+Mở **Thư viện** từ thanh điều hướng. Cột trái có **Tất cả skill**, **Frontend**, **Backend** và **Security**. Frontend dùng biểu tượng bố cục web, Backend dùng biểu tượng máy chủ. Vùng giữa có ô tìm kiếm theo tên hoặc mô tả và các thẻ ghi tên, nhóm, mục đích của skill. Frontend hiện có `frontend-folder-architecture` và `ui-components`. Backend và Security đã có danh mục để bổ sung skill.
+
+Bấm thẻ để đọc quy tắc cốt lõi, hướng dẫn và mẫu mã trong **một tài liệu Markdown cuộn liền**. Giao diện chuyển các thẻ cấu trúc như `<core_rules>` thành đề mục đọc được và giữ nguyên các khối mã. Nút quay lại trên tiêu đề đưa về danh sách đang duyệt.
+
+Kho nằm tại `AgentHarnessLocal-library/skills/` bên trong Frontend. [Mục lục tổng](AgentHarnessLocal-library/skills/layer-1/skill-catalog.md) dẫn tới từng nhóm. Bốn tầng gồm mục lục, `SKILL.md`, hướng dẫn và mẫu mã. Khi build, Frontend đọc các file Markdown ở tầng 2–4 và đóng gói chúng cùng giao diện. Phiên bản hiện tại hỗ trợ người dùng duyệt và đọc skill. Tự nạp vào phiên Agent, gọi công cụ đọc skill và đồng bộ nguồn Git vẫn là phần tích hợp tiếp theo.
 
 ## Icon theo loại tệp
 
@@ -179,16 +189,23 @@ Settings → Appearance → Motion có Full / Reduced / Off, độc lập với 
 Trong **Cài đặt → Giao diện → Chữ hiển thị**, chọn phông Inter, phông hệ thống, Noto Sans, Liberation Sans hoặc DejaVu Serif. Cỡ chữ giao diện có các mức 12, 14, 16 và 18 px. Lựa chọn áp dụng ngay, đồng bộ sang các cửa sổ của app và được lưu qua lần khởi động sau. Mã nguồn và Terminal giữ phông monospace riêng.
 
 ## Models và kết nối API
-**Cài đặt → Mô hình** có hai bảng riêng. Nút **Thêm kết nối** và **Thêm mô hình** nằm ở đầu bảng tương ứng. Form kết nối nhận Base URL cùng máy/LAN/VPN/cloud, chuẩn OpenAI-compatible/Ollama/Anthropic và thông tin xác thực tùy chọn; API key có nút mắt, mặc định được che khi mở form. Form model nhận đúng Model ID, tên hiển thị và khả năng Thinking. Xóa kết nối cần xác nhận và xóa cả các model phụ thuộc.
+**Cài đặt → Mô hình** gồm bảng kết nối API, bảng mô hình đã lưu và mục Google Colab. Nút **Thêm kết nối** và **Thêm mô hình** nằm phía trên bảng tương ứng. Google Colab hiển thị trạng thái kết nối và một thao tác theo trạng thái hiện tại. Chọn **Kết nối** để mở luồng kết nối hoặc **Kiểm tra** sau khi đã kết nối. Form kết nối nhận Base URL cùng máy, LAN, VPN hoặc cloud, chuẩn OpenAI-compatible, Ollama hoặc Anthropic và thông tin xác thực tùy chọn. API key được che mặc định và có nút hiện khi cần. Form mô hình nhận Model ID, tên hiển thị và khả năng Thinking. Xóa kết nối cần xác nhận và xóa cả các mô hình phụ thuộc.
 
 Cấu hình được lưu tại dữ liệu ứng dụng trên máy bằng Rust, không nằm trong mã nguồn. Chat chính/chat riêng đồng bộ danh sách model; model mặc định được gắn khi tạo chat, lựa chọn và Thinking lưu theo phiên. Mô hình không hỗ trợ sẽ khóa Thinking. Lưu cấu hình tham gia rào chắn đóng cửa sổ. Test connection kiểm tra endpoint metadata; Test model gửi một prompt kiểm tra ngắn đến đúng Model ID. Vòng lặp agent dùng các adapter hỗ trợ gọi công cụ.
 
 Bộ chọn model ở chat có nút **+ Add model**, dẫn tới Settings → Models; chat native tách riêng đưa cửa sổ chính về đúng mục này. Tên kết nối/nhà cung cấp, API format, tên model và Model ID đều nhập tay. Hosting, Authentication và chọn kết nối dùng menu của app. Add model luôn mở form kể cả chưa có kết nối; thêm kết nối trong cửa sổ con sẽ quay lại model với bản nháp được giữ nguyên.
 
+### Thời gian chờ và giới hạn gọi công cụ
+
+Hai mục ở cuối **Cài đặt → Mô hình** dùng menu **Không giới hạn** hoặc **Đặt giới hạn**. Chọn **Đặt giới hạn**, nhập số nguyên dương rồi bấm **Lưu**. Chọn lại **Không giới hạn** và lưu để bỏ mức đã đặt. Mặc định cả hai mục là **Không giới hạn** khi chưa có cấu hình. Giá trị được lưu cục bộ và dùng chung cho các mô hình.
+
+- **Thời gian chờ mô hình** tính bằng giây cho mỗi lần gọi mô hình, gồm thời gian nhận phản hồi theo luồng. Tùy chọn áp dụng cho mô hình qua API và Colab, trong chat và các phép thử gọi mô hình.
+- **Giới hạn gọi công cụ** tính số lời gọi do agent đề xuất trong một lượt trả lời. Một lần gọi Code Mode tính là một lời gọi. Khi chạm giới hạn, Apex trả kết quả đã thực hiện và đánh dấu các lệnh còn lại trong nhóm là chưa chạy để model tổng kết. Thao tác đã hoàn tất vẫn được giữ trong chat. Lượt mới có bộ đếm mới.
+
 ## Kiểm tra kết nối mô hình bằng Rust
 Trong cửa sổ kết nối có **Test connection**; trong cửa sổ model có **Test model**. Hỗ trợ API format nhập tay `openai`, `openai-compatible`, `ollama`, `anthropic` (không phân biệt hoa/thường với các tên chuẩn này). Tên nhà cung cấp và Model ID vẫn do người dùng nhập, không lấy từ danh sách bắt buộc. Chuẩn tùy biến chưa có adapter trả lỗi rõ ràng, không đoán JSON theo tên hãng.
 
-Mở app, lưu cấu hình hoặc chọn model không tự gọi server. Test connection kiểm tra metadata; danh sách rỗng vẫn có thể là API hợp lệ. Test model mới gửi `Reply with OK only.` với giới hạn32 token, không có lịch sử chat hoặc công cụ. Các request dùng HTTP client Rust, hỗ trợ localhost/LAN/VPN/cloud, TLS hợp lệ, timeout kết nối5 giây/yêu cầu60 giây, tối đa2 phép thử đồng thời và phản hồi1MiB. Không tự theo redirect hoặc proxy của môi trường. Các giá trị giới hạn ở `src-tauri/src/config.rs`.
+Mở app, lưu cấu hình hoặc chọn model không tự gọi server. Test connection kiểm tra metadata, với thời hạn yêu cầu 60 giây. Danh sách rỗng vẫn có thể là API hợp lệ. Test model gửi `Reply with OK only.` với giới hạn 32 token và dùng **Thời gian chờ mô hình** đã lưu. Các yêu cầu dùng HTTP client Rust, hỗ trợ localhost, LAN, VPN và cloud, kiểm tra TLS và dành tối đa 5 giây để thiết lập kết nối. Có tối đa 2 phép thử đồng thời, với phản hồi tối đa 1 MiB. Client không tự theo redirect hoặc proxy của môi trường. [Cấu hình giới hạn](src-tauri/src/config.rs).
 
 `bearer` dùng Authorization; `api-key` dùng x-api-key với Anthropic và api-key với các adapter khác. OpenAI có thể đổi max_tokens sang max_completion_tokens nếu server từ chối rõ tham số cũ. Lỗi không đưa nội dung phản hồi server hoặc key lên UI. Kết quả phép thử chỉ có hiệu lực cho bản nháp đang kiểm tra; sửa cấu hình hoặc đóng form sẽ bỏ kết quả cũ.
 
@@ -250,15 +267,17 @@ Native `permission_check` chỉ tạo preflight/vé, `permission_respond` chỉ 
 
 Chọn chế độ quyền trong chat và một model hỗ trợ gọi công cụ. OpenAI-compatible, Ollama và Anthropic có adapter riêng; model không có tool calling chỉ trả lời văn bản hoặc báo lỗi API, không chạy code từ Markdown. AI nhận system instruction về quyền hiện tại, vùng dự án, box offline và cách xử lý từ chối; Rust vẫn kiểm soát độc lập.
 
-Ở chế độ thường, agent có `list_files`, `read_file`, `search_files`, `create_directory`, `write_file`, `copy_file`, `delete_file` và `run_command`. `copy_file` sao chép một tệp trong dự án bằng đường dẫn nguồn và đích. Đích phải chưa tồn tại và thao tác áp dụng quyền ghi của phiên. Công cụ tạo thư mục tạo một thư mục trong thư mục cha đã có. Đọc/tìm kiếm được tự thực hiện trong phạm vi được phép. Tạo/sửa có diff đầy đủ; xóa chỉ file thường có diff xóa; lệnh hiển thị command, shell và `/workspace`. Thẻ chat có ✓ Approve once / ✕ Reject, trạng thái, stdout và exit code thật. Từ chối không thay đổi dữ liệu và được trả lại model; cùng thao tác đã từ chối không hỏi lặp lại trong lượt đó. Nếu file/phạm vi đã thay đổi, vé cũ không được dùng.
+Ở chế độ thường, agent có `list_files`, `read_file`, `search_files`, `create_directory`, `write_file`, `edit_file`, `copy_file`, `delete_file` và `run_command`. `copy_file` sao chép một tệp trong dự án bằng đường dẫn nguồn và đích. Đích phải chưa tồn tại và thao tác áp dụng quyền ghi của phiên. Công cụ tạo thư mục tạo một thư mục trong thư mục cha đã có. Đọc/tìm kiếm được tự thực hiện trong phạm vi được phép. Tạo/sửa có diff trong chat; xóa chỉ file thường có diff xóa; lệnh hiển thị command, shell và `/workspace`. Thẻ chat có ✓ Approve once / ✕ Reject, trạng thái, stdout và exit code thật. Từ chối không thay đổi dữ liệu và được trả lại model; cùng thao tác đã từ chối không hỏi lặp lại trong lượt đó. Nếu file/phạm vi đã thay đổi, vé cũ không được dùng.
 
-Khi chat gắn với dự án, agent dùng `list_files` để liệt kê một cấp, `search_files` để lấy các dòng khớp từ khóa và `read_file` để mở từng tệp được chọn. Mỗi kết quả đọc hoặc tìm kiếm được giới hạn 8 KiB và có dấu báo khi phải rút ngắn. API model nhận kết quả công cụ theo từng lượt. Đính kèm qua dấu **+** vẫn gửi nội dung các tệp văn bản được chọn làm ngữ cảnh tin nhắn.
+Khi chat gắn với dự án, agent dùng `list_files` để liệt kê một cấp, `search_files` để lấy các dòng khớp từ khóa và `read_file` để đọc tệp UTF-8 với số dòng. Dùng `offset` (dòng bắt đầu, tính từ 1) và `limit` (số dòng) để đọc đúng đoạn cần sửa. Mỗi kết quả đọc hoặc tìm kiếm được giới hạn 8 KiB và có dấu báo khi phải rút ngắn. API model nhận kết quả công cụ theo từng lượt. Đính kèm qua dấu **+** vẫn gửi nội dung các tệp văn bản được chọn làm ngữ cảnh tin nhắn.
 
 Với yêu cầu phân tích công nghệ hoặc cách chạy của dự án, agent gọi `read_file` cho tối đa sáu tệp khai báo và cấu hình phù hợp. Trong dự án npm, Rust đối chiếu dependency khai báo trong `package.json` với phiên bản khóa trong `package-lock.json`. Bảng dẫn chứng lưu đường dẫn và dòng gốc để mở đúng chỗ trong Code. Nếu dòng nguồn đã thay đổi, app báo để người dùng kiểm tra nội dung hiện tại. Lockfile đầy đủ chỉ được xử lý trên thiết bị. Kết quả tách cấu hình quan sát được khỏi những phần chưa kiểm chứng như backend đang chạy hay triển khai thực tế. Tên công cụ trên thẻ chat luôn hiển thị bằng tiếng Anh.
 
 Nếu Ollama kết thúc một lượt chỉ có Thinking, chưa gửi văn bản hoặc lệnh gọi công cụ, app thử lại bước đó một lần với Thinking tắt và giữ chế độ này đến hết lượt hiện tại. Lệnh gọi công cụ chưa hoàn chỉnh do hết ngân sách sinh vẫn bị từ chối.
 
-Mỗi command được duyệt chạy trong box mới, offline, không ghi về dự án gốc; box xóa khi xong hoặc Stop. Muốn lưu thay đổi vào dự án phải qua `write_file` và duyệt diff riêng. Executor recheck baseline ngay trước rename/unlink; đây không phải filesystem transaction CAS chống mọi thay đổi đồng thời từ tiến trình ngoài. Tệp mới dùng NOREPLACE để không ghi đè file vừa xuất hiện.
+Apex cho phép model tiếp tục qua nhiều vòng và gửi nhiều lời gọi trong cùng một phản hồi. Các thao tác được xử lý lần lượt theo quyền của phiên. Ngữ cảnh và đầu ra vẫn có giới hạn dung lượng. Yêu cầu ghi nội dung đã có nhận kết quả `unchanged`. Khi cần đọc tệp trước khi sửa, model nhận kết quả `read_required` kèm hướng dẫn đọc hoặc chuyển sang bước khác. Apex gửi các kết quả này về model trong cùng lượt để tiếp tục công việc.
+
+Mỗi command được duyệt chạy trong box mới, offline, không ghi về dự án gốc; box xóa khi xong hoặc Stop. Dùng `edit_file` để thay đúng đoạn văn bản trong tệp đã có, hoặc `write_file` để tạo tệp hay thay toàn bộ nội dung. `edit_file` yêu cầu model gọi `read_file` trực tiếp trong lượt hiện tại, kể cả khi bật Code Mode. Nếu nội dung đã đổi kể từ lần đọc, model phải đọc lại. `old_string` cần khớp duy nhất, trừ khi đặt `replace_all: true`. Các thao tác ghi áp dụng quyền phê duyệt của chat. Sau khi ghi, Apex đọc lại tệp để xác nhận kết quả trước khi báo thành công cho model. Executor recheck baseline ngay trước rename/unlink; đây không phải filesystem transaction CAS chống mọi thay đổi đồng thời từ tiến trình ngoài. Tệp mới dùng NOREPLACE để không ghi đè file vừa xuất hiện.
 
 Duyệt chỉ nhận ID/true-false từ UI sở hữu lượt chạy; payload nằm trong Rust. Lịch sử và cửa sổ xem từ xa không thể duyệt lại. Stop, đóng/reload owner hoặc đổi mode/root sẽ hủy pending/run; thao tác đã commit được giữ trạng thái thật trước snapshot hủy. Activities lưu cùng message, kể cả phản hồi chỉ có công cụ hoặc bị gián đoạn; Retry/Regenerate giữ lịch sử thao tác và không khôi phục quyền cũ. Thinking/signature Anthropic được giữ native qua tool rounds, không đưa chữ ký/opaque blocks sang UI.
 
@@ -274,15 +293,34 @@ Run thủ công đã hoàn tất/Stop lưu transcript UTF-8 được bỏ ANSI/O
 
 ## Code Mode
 
-Bật **Code Mode** trong ô chat của một phiên có dự án. Model có thể gọi `code_mode` với đoạn Python dùng `list_files`, `search_files` và `read_file` trên bản sao dự án chỉ đọc trong box Bubblewrap. Các bước đọc độc lập có thể chạy song song qua `parallel`. Script lọc hoặc tổng hợp trước khi in kết quả. Apex trả phần đầu ra có giới hạn cho model và hiển thị dấu vết các thao tác đọc trong chat. Box hoạt động ngoại tuyến. Kết nối API model do Apex quản lý bên ngoài box.
+Bật **Code Mode** trong ô chat của một phiên có dự án. Model chọn `language: "python"` hoặc `language: "java"` khi gọi `code_mode`. Các lời gọi cũ thiếu `language` vẫn chạy Python.
 
-Trong cùng phiên, agent gọi trực tiếp các công cụ `create_directory` và `write_file` để thay đổi dự án. Rust xử lý tuần tự. Khi thư mục cha còn thiếu, agent chờ thao tác tạo thư mục thành công rồi mới ghi tệp bên trong. Với **Yêu cầu phê duyệt**, Apex chờ duyệt từng thao tác và hiển thị diff của lượt ghi. Khi tệp được ghi thành công, cây Folder cập nhật nhánh liên quan.
+- **Python** dùng `list_files`, `search_files` và `read_file`. Có thể gom các bước đọc độc lập qua `parallel`. Chat hiển thị dấu vết các thao tác SDK này.
+- **Java** nhận một tệp nguồn có `public static void main(String[] args)`. Dùng `java.nio.file` để xem bản sao dự án tại `/workspace` và `System.out.println` để trả kết quả. Cần JDK từ phiên bản 17 trở lên, cài trên hệ thống hoặc đặt tại `~/.local/lib/agent-harness-local/jdk`. Nội dung nguồn dùng cú pháp Java 17.
+
+Cả hai chạy trên bản sao dự án chỉ đọc trong box Bubblewrap ngoại tuyến. Apex giới hạn thời gian, bộ nhớ và đầu ra, rồi trả phần đầu ra cho model. Kết nối API model do Apex quản lý bên ngoài box.
+
+| Công cụ | Phạm vi hiện tại |
+|---|---|
+| `list_files`, `search_files`, `read_file` | Đọc qua SDK Python trong Code Mode. Java dùng thư viện chuẩn để đọc cùng bản sao dự án. Cả ba cũng có lời gọi trực tiếp ở chế độ thường. Trong Code Mode, model vẫn có thể gọi `read_file` trực tiếp để chuẩn bị sửa tệp. |
+| `create_directory`, `write_file`, `edit_file` | Apex nhận lời gọi trực tiếp trong cả hai chế độ. Các thao tác áp dụng quyền của phiên. |
+| `copy_file`, `delete_file` | Apex nhận lời gọi trực tiếp ở chế độ thường. Bổ sung hai công cụ này khi bật Code Mode là hướng mở rộng. |
+
+Hiện Rust áp dụng từng thao tác thay đổi theo thứ tự. Khi thư mục cha còn thiếu, agent chờ tạo thư mục thành công rồi mới ghi tệp bên trong. Với **Yêu cầu phê duyệt**, Apex hiện diff của lượt ghi và chờ duyệt từng thao tác. Sau khi ghi tệp thành công, cây Folder cập nhật nhánh liên quan.
+
+### Điều phối nhiều sửa đổi
+
+Hướng mở rộng là dùng Code Mode để khảo sát tệp liên quan, nhận diện phụ thuộc và chuẩn bị thay đổi dựa trên bản sao chỉ đọc. Có thể chuẩn bị song song các sửa đổi ở tệp khác nhau khi mỗi sửa đổi có đủ dữ liệu đầu vào. Hai thao tác cùng sửa một tệp có thể được gộp thành một diff, hoặc áp dụng lần lượt và đọc lại nội dung mới trước bước tiếp theo.
+
+Khi một bước cần kết quả từ bước trước, chẳng hạn tạo thư mục rồi ghi tệp bên trong hoặc sửa nơi gọi theo chữ ký hàm vừa đổi, kế hoạch cần giữ đúng thứ tự phụ thuộc. Khi áp dụng thay đổi thật, Rust vẫn kiểm tra nội dung gốc và quyền của phiên. Việc chuẩn bị diff trong box không cấp quyền ghi dự án.
 
 Kiểm thử luồng với Qwen3 8B trên một dự án tạm đã xác nhận các bước tạo `frontend`, duyệt diff khi ghi `frontend/index.html`, kiểm tra nội dung trên đĩa và cập nhật cây Folder trong cửa sổ desktop.
 
-## Thu gọn ngữ cảnh phiên
+## Bộ nhớ kiến trúc cấp 1
 
-Khi lịch sử trong phiên vượt ngưỡng dung lượng hoặc số tin nhắn, Apex có thể gọi model của phiên để tóm tắt các lượt cũ. Ngưỡng được cấu hình trong [config.rs](src-tauri/src/config.rs). Bản tóm tắt lưu trên máy và được gửi cùng phần chat gần đây ở các lượt sau. Lịch sử đầy đủ vẫn có thể xem lại trong chat.
+Bộ nhớ cấp 1 lưu lịch sử riêng cho từng chat. Trước một lượt gửi, khi lịch sử vượt ngưỡng dung lượng hoặc số tin nhắn, Apex dùng model đang chọn để tóm tắt các lượt cũ. Luồng này áp dụng cho kết nối API và Colab GPU. Phiên Colab dùng ngưỡng dung lượng riêng trong [config.rs](src-tauri/src/config.rs).
+
+Apex lưu bản tóm tắt cục bộ theo phiên, gửi kèm các lượt gần đây và kết quả công cụ còn trong ngữ cảnh. Lịch sử gốc vẫn đầy đủ để xem lại. Khi tạo chat mới, cấp 1 bắt đầu với lịch sử của phiên mới.
 
 ## Xem các thay đổi
 

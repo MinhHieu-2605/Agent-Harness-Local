@@ -22,6 +22,7 @@ export function FileTreeItem({ node, selectedPath, onSelect, isRoot = false, onE
   // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Trạng thái dòng lấy từ lựa chọn của cửa sổ ===
   const fileIcon = node.kind === 'file' ? getFileIcon(node.name) : 'file';
   const iconClass = fileIcon === 'file' ? '' : 'file-type-icon';
+  const isExpanded = isRoot || expandedPaths?.has(node.path);
   const isSelected = selectedPath === node.path;
 
   // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Chọn dòng file, không sửa nội dung file ===
@@ -40,7 +41,7 @@ export function FileTreeItem({ node, selectedPath, onSelect, isRoot = false, onE
   }
   return (
     <li>
-      <details className="file-tree-directory" open={isRoot || expandedPaths?.has(node.path)} onToggle={handleExpand}>
+      <details className="file-tree-directory" open={isExpanded} onToggle={handleExpand}>
         <summary data-tooltip={node.path}>
           <Icon name="chevron" className="file-tree-chevron" />
           <Icon name="folder" className="file-tree-folder-closed" />
@@ -50,7 +51,7 @@ export function FileTreeItem({ node, selectedPath, onSelect, isRoot = false, onE
         </summary>
         <ul className="file-tree-children">
           {loadingPaths.includes(node.path) && <li role="status">{t("Loading…")}</li>}
-          {node.children.map((child) => <FileTreeItem key={child.path} node={child} selectedPath={selectedPath} onSelect={onSelect} onExpand={onExpand} loadingPaths={loadingPaths} expandedPaths={expandedPaths} onToggleBranch={onToggleBranch} />)}
+          {(expandedPaths === undefined || isExpanded) && node.children.map((child) => <FileTreeItem key={child.path} node={child} selectedPath={selectedPath} onSelect={onSelect} onExpand={onExpand} loadingPaths={loadingPaths} expandedPaths={expandedPaths} onToggleBranch={onToggleBranch} />)}
         </ul>
       </details>
     </li>

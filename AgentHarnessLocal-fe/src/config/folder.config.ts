@@ -1,11 +1,12 @@
 import type {ChatApiBridge} from './chatApi.config';
-import type {TestConnection,TestModel} from './models.config';
+import type {TestConnection,TestModel,TestModelPreflight} from './models.config';
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Các hợp đồng UI/native dùng chung ===
 import type { FrameRate } from './appearance.config';
 import type { TerminalBridge } from './terminal.config';
 import type { BrowserRequest, BrowserSnapshot } from './browser.config';
 import type { StoredSession, StorageBootstrap, StorageState } from './storage.config';
 import type { ProjectSourceLine } from './projectAnalysis.config';
+import type { ColabMcpStatus } from './colab.config';
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Dữ liệu thư mục độc lập với API chọn file của trình duyệt ===
 export const SSH_OPEN_FILE_LIMIT = 24;
 export const SSH_FOLDER_CACHE_MAX_ENTRIES = 25_000;
@@ -91,7 +92,12 @@ export interface DesktopBridge {
   chat?:ChatApiBridge;
   testModelConnection?:TestConnection;
   testModel?:TestModel;
+  testModelPreflight?:TestModelPreflight;
   openModelSettings?:()=>Promise<void>;
+  openColab?:(notebookId?:string)=>Promise<void>;
+  connectColab?:(notebookId?:string,reconnect?:boolean)=>Promise<ColabMcpStatus>;
+  colabStatus?:()=>Promise<ColabMcpStatus>;
+  checkColabModel?:()=>Promise<ColabMcpStatus>;
   onOpenModelSettings?:(callback:()=>void)=>()=>void;
   onBrowserOwnerChanged?: (callback: (detached:boolean)=>void) => ()=>void;
   browserControl?: (request: BrowserRequest) => Promise<BrowserSnapshot | null>;

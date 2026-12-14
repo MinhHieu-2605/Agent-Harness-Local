@@ -3,12 +3,13 @@ use super::allowed;
 use crate::{
     config::MODEL_MAX_PROBES,
     services::models::{
-        connections,
+        connections, model_timeout, preflight,
         types::{ConnectionConfig, ModelProbeRequest, ProbeError, ProbeResult},
     },
+    NativeState,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tauri::Webview;
+use tauri::{AppHandle, Manager, Webview};
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Giới hạn phép thử đồng thời, không chặn luồng giao diện ===
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 struct Permit;
@@ -47,11 +48,33 @@ pub(super) async fn model_connection_test(
 #[tauri::command]
 pub(super) async fn model_test(
     window: Webview,
+    app: AppHandle,
     request: ModelProbeRequest,
 ) -> Result<ProbeResult, ProbeError> {
     allowed(&window)
         .map_err(|_| ProbeError::new("permission", "This window cannot test model connections."))?;
-    run(move || connections::check_model(&request)).await
+    run(move || {
+        let seconds = model_timeout::configured(&app.state::<NativeState>().store)?;
+        connections::check_model(&request, seconds)
+    }).await
+}
+#[tauri::command]
+pub(super) async fn model_preflight(
+    window: Webview,
+    app: AppHandle,
+    model_id: String,
+) -> Result<Vec<preflight::Check>, ProbeError> {
+    allowed(&window)
+        .map_err(|_| ProbeError::new("permission", "This window cannot test model connections."))?;
+    let _permit = Permit::acquire()?;
+    let (endpoint, seconds) = tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<NativeState>();
+        let endpoint = state.store.model_endpoint(&model_id)?;
+        Ok::<_, ProbeError>((endpoint, model_timeout::configured(&state.store)?))
+    })
+    .await
+    .map_err(|_| ProbeError::new("internal", "Could not complete the model connection test."))??;
+    preflight::check(&endpoint, seconds).await
 }
 async fn run<F>(job: F) -> Result<ProbeResult, ProbeError>
 where

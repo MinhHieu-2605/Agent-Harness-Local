@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import {runStoredChatCode} from '../services/runCode.service';
 import {writeClipboard} from '../../api/clipboard.api';
 import { NEW_CHAT_TITLE } from '../../config/chat.config';
+import { COLAB_GPU_MODEL } from '../../config/colab.config';
 import type { ApprovalMode, ChatAttachment, ChatAttachmentKind, ChatFolder, ChatPageContext, ChatSession } from '../../config/chat.config';
 import { SESSION_SAVE_DELAY_MS } from '../../config/storage.config';
 import { SessionPersistence, storageBootstrap, deserializeSession, persistStorageMutation, hasPendingStorageMutation } from '../services/sessionPersistence.service';
@@ -17,6 +18,7 @@ import { getAutoChatTitle } from '../utils/getAutoChatTitle.util';
 export function useChatSessions(initialSessionId?: string) {
   const {preferences: {defaultApprovalMode}} = useAppearance();
   const {catalog}=useModelCatalog();const models=chatModels(catalog);
+  if (typeof window !== 'undefined' && window.desktop?.checkColabModel) models.push(COLAB_GPU_MODEL);
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Giữ phiên khi đóng/mở panel trong cùng layout ===
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [folders, setFolders] = useState<ChatFolder[]>([]);
@@ -299,7 +301,7 @@ export function useChatSessions(initialSessionId?: string) {
     const request=requests.state(id);
     const modelId=models.some(m=>m.id===session?.modelId)?session!.modelId:catalog.defaultModelId;
     const presented=session?{...session,modelId,thinking:!!(session.thinking&&models.find(m=>m.id===modelId)?.thinking)}:null;
-    return { onRespondApproval:id&&request.canStop&&request.partial?(activityId,allow)=>requests.respondApproval(id,request.partial!.requestId,activityId,allow):undefined,onRunCode:id&&typeof window!=='undefined'&&window.desktop?.runtime==='tauri'?(code,language)=>runStoredChatCode(id,code,language,{get:id=>deleted.current.has(id)?undefined:sessionsRef.current.find(item=>item.id===id),flush:flushChat,commit:commitChat}):undefined,onCopyCode:writeClipboard,onCopyMessage:async messageId=>{const message=session?.messages.find(item=>item.id===messageId);if(message)await writeClipboard(message.content);},partial:request.partial,sending:request.pending,requestError:request.error,onStop:id&&request.canStop?()=>{void requests.cancel(id);}:undefined,onRetry:id?()=>{void requests.retry(id);}:undefined,session: session && (typeof window === 'undefined' || !window.desktop?.loadSession || hydrated.current.has(session.id)) ? presented : null, loading: storageLoading || !!(session && !hydrated.current.has(session.id) && typeof window !== 'undefined' && window.desktop?.loadSession), projectName: folders.find((folder) => folder.id === folderId)?.title, models, defaultApprovalMode, defaultModelId:catalog.defaultModelId,
+    return { onRespondApproval:id&&request.canStop&&request.partial?(activityId,allow)=>requests.respondApproval(id,request.partial!.requestId,activityId,allow):undefined,onRunCode:id&&typeof window!=='undefined'&&window.desktop?.runtime==='tauri'?(code,language)=>runStoredChatCode(id,code,language,{get:id=>deleted.current.has(id)?undefined:sessionsRef.current.find(item=>item.id===id),flush:flushChat,commit:commitChat}):undefined,onCopyCode:writeClipboard,onCopyMessage:async messageId=>{const message=session?.messages.find(item=>item.id===messageId);if(message)await writeClipboard(message.content);},partial:request.partial,sending:request.pending,requestError:request.error,onStop:id&&request.canStop?()=>{void requests.cancel(id);}:undefined,onRetry:id?()=>{void requests.retry(id);}:undefined,onContinue:id&&(!request.pending||request.canStop)?()=>{void requests.resume(id);}:undefined,session: session && (typeof window === 'undefined' || !window.desktop?.loadSession || hydrated.current.has(session.id)) ? presented : null, loading: storageLoading || !!(session && !hydrated.current.has(session.id) && typeof window !== 'undefined' && window.desktop?.loadSession), projectName: folders.find((folder) => folder.id === folderId)?.title, models, defaultApprovalMode, defaultModelId:catalog.defaultModelId,
       onDraftChange: (value) => setDraft(value, id), onCodeModeChange: (value) => setCodeMode(value, id), onApprovalChange: (mode) => setApprovalMode(mode, id),
       onThinkingChange: value=>setThinking(value,id), onModelChange: (modelId) => setModel(modelId, id), onSend: () => sendMessage(id),
       onAddAttachments: (files, kind) => addAttachments(files, kind, id), onRemoveAttachment: (attachmentId) => removeAttachment(attachmentId, id) };

@@ -43,7 +43,7 @@ test('the coordinator commits evidence even when the report has no separate Mark
 });
 
 test('native source reads use the stored project and the validated citation path', async () => {
-  const { readProjectSource } = await server.ssrLoadModule('/src/api/filePreview.api.ts');
+  const { readProjectSource } = await server.ssrLoadModule('/src/core/services/projectSource.service.ts');
   const { createProjectSourceFile } = await server.ssrLoadModule('/src/core/utils/projectSource.util.ts');
   const calls = [];
   const file = { ...createProjectSourceFile('project-1', source), relativePath: 'arbitrary.json', fileId: 'other' };

@@ -152,6 +152,11 @@ impl Terminals {
     pub fn get(&self,id:&str)->Result<Arc<Session>,String>{self.sessions.lock().map_err(|_|"Terminals are busy")?.get(id).cloned().ok_or("Terminal is closed.".into())}
     pub fn list(&self)->Vec<TerminalMeta>{let sessions=self.sessions.lock().map(|sessions|sessions.values().cloned().collect::<Vec<_>>()).unwrap_or_default();let mut result=sessions.iter().map(|session|session.metadata()).collect::<Vec<_>>();result.sort_by_key(|session|session.sequence);result}
     pub fn close(&self,id:&str,force:bool)->Result<(),String>{let session=self.get(id)?;if !force&&session.metadata().busy{return Err("terminal-busy".into());}session.terminate();self.sessions.lock().map_err(|_|"Terminals are busy")?.remove(id);Ok(())}
+    pub(crate) fn has_live_ssh(&self) -> bool {
+        self.sessions.lock().is_ok_and(|sessions| {
+            sessions.values().any(|session| session.has_live_ssh())
+        })
+    }
     pub fn shutdown(&self){let sessions=self.sessions.lock().map(|mut sessions|std::mem::take(&mut *sessions)).unwrap_or_default();for session in sessions.values(){session.terminate();}}
 }
 impl Drop for Terminals {fn drop(&mut self){self.shutdown();}}

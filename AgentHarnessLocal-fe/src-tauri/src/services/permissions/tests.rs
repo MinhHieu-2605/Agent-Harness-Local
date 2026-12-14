@@ -320,6 +320,20 @@ fn missing_parents_special_files_and_unsupported_languages_fail_closed() {
         .save_session(json!({"id":"null-mode","approvalMode":null}))
         .is_err());
 }
+
+#[test]
+fn directory_parent_planning_never_creates_a_prefix_for_an_unsafe_path() {
+    let f = Fixture::new("ask");
+    let gate = PermissionGate::default();
+    assert_eq!(
+        gate.first_missing_directory_parent(&f.store, "session", "frontend/assets/icons").unwrap().as_deref(),
+        Some("frontend")
+    );
+    for path in ["frontend/.git/folder", "frontend/../../outside", "a.txt/nested/folder", "/tmp/project/folder"] {
+        assert_eq!(gate.first_missing_directory_parent(&f.store, "session", path).unwrap(), None);
+    }
+    assert!(!f.project.join("frontend").exists());
+}
 #[test]
 fn pending_queue_is_bounded_and_session_revocation_is_scoped() {
     let f = Fixture::new("ask");

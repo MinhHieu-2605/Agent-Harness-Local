@@ -11,6 +11,36 @@ use std::{
     },
     path::{Component, Path, PathBuf},
 };
+const MISSING_PROJECT_PATH: &str =
+    "The requested project path does not exist. Create any missing parent folder first.";
+const EXISTING_DIRECTORY_TARGET: &str = "Directory target already exists";
+
+pub(crate) enum DirectoryTarget {
+    Folder,
+    File,
+    ParentFile(PathBuf),
+}
+
+enum PathIssue {
+    Invalid(&'static str),
+    FolderExpected(PathBuf),
+}
+
+impl PathIssue {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Invalid(message) => message,
+            Self::FolderExpected(_) => "The path must point to a folder.",
+        }
+    }
+}
+
+impl From<&'static str> for PathIssue {
+    fn from(message: &'static str) -> Self {
+        Self::Invalid(message)
+    }
+}
+
 #[derive(PartialEq, Eq)]
 pub(super) struct Scope {
     pub session_generation: i64,
@@ -69,6 +99,45 @@ pub(super) fn canonical_private_path(path: &Path) -> Result<PathBuf, String> {
     }
 }
 impl Scope {
+    pub(super) fn existing_directory_target(&self, path: &str) -> Option<DirectoryTarget> {
+        match self.checked_path_stamps(&Action::CreateDirectory { path: path.into() }) {
+            Err(PathIssue::FolderExpected(file)) => return Some(DirectoryTarget::ParentFile(file)),
+            Err(PathIssue::Invalid(EXISTING_DIRECTORY_TARGET)) => {}
+            _ => return None,
+        }
+        if self.path_stamps(&Action::List {path:path.into()}).is_ok() {
+            Some(DirectoryTarget::Folder)
+        } else if self.path_stamps(&Action::Read {path:path.into()}).is_ok() {
+            Some(DirectoryTarget::File)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn first_missing_directory_parent(&self, path: &str) -> Option<String> {
+        // Check the full path before suggesting any change to an ancestor.
+        if !matches!(self.path_stamps(&Action::CreateDirectory {path:path.into()}), Err(MISSING_PROJECT_PATH)) {
+            return None;
+        }
+        let normalized: PathBuf = Path::new(path).components().filter_map(|part| match part {
+            Component::Normal(name) => Some(name),
+            _ => None,
+        }).collect();
+        let mut missing = None;
+        for ancestor in normalized.ancestors().skip(1) {
+            let name = ancestor.to_str()?;
+            if name.is_empty() {
+                break;
+            }
+            match self.path_stamps(&Action::List {path:name.into()}) {
+                Ok(_) => break,
+                Err(MISSING_PROJECT_PATH) => missing = Some(name.to_owned()),
+                Err(_) => return None,
+            }
+        }
+        missing
+    }
+
     pub fn load(store: &Store, id: &str) -> Result<Self, String> {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
@@ -123,10 +192,14 @@ impl Scope {
             private,
         })
     }
-    pub fn path_stamps(&self, action: &Action) -> Result<Vec<Stamp>, String> {
+    pub fn path_stamps(&self, action: &Action) -> Result<Vec<Stamp>, &'static str> {
+        self.checked_path_stamps(action).map_err(PathIssue::message)
+    }
+
+    fn checked_path_stamps(&self, action: &Action) -> Result<Vec<Stamp>, PathIssue> {
         if matches!(action, Action::CodeMode { .. })
             || (matches!(action, Action::RunSandbox { .. }) && self.root.is_some()) {
-            return self.path_stamps(&Action::List { path: ".".into() });
+            return self.checked_path_stamps(&Action::List { path: ".".into() });
         }
         if let Action::Copy { source, destination } = action {
             let mut stamps = self.stamp_path(source, false, false, false, false, true)?;
@@ -150,42 +223,45 @@ impl Scope {
     fn stamp_path(
         &self, path: &str, allow_new: bool, want_directory: bool, allow_root: bool,
         require_missing: bool, require_regular: bool,
-    ) -> Result<Vec<Stamp>, String> {
-        let root = self.root.as_ref().ok_or("No project scope")?;
+    ) -> Result<Vec<Stamp>, PathIssue> {
+        const UNVERIFIED_PATH: &str = "Could not verify the project path. Check that the folder is accessible.";
+        let root = self.root.as_ref().ok_or("Select a project folder before running this tool.")?;
+        if Path::new(path).is_absolute() {
+            return Err("Use a project-relative path, such as frontend. Absolute paths are blocked.".into());
+        }
         if path.is_empty()
             || path.len() > AGENT_PERMISSION_PATH_BYTES
             || path.contains(['\0', '\\'])
-            || Path::new(path).is_absolute()
         {
-            return Err("Invalid relative path".into());
+            return Err("Invalid project-relative path.".into());
         }
         let mut parts = vec![];
         for part in Path::new(path).components() {
             match part {
                 Component::CurDir => {}
                 Component::Normal(name) => parts.push(name),
-                _ => return Err("Path escapes project".into()),
+                _ => return Err("The path must stay inside the selected project.".into()),
             }
         }
         if parts.len() > AGENT_PERMISSION_PATH_DEPTH || (parts.is_empty() && !allow_root) {
-            return Err("Invalid target path".into());
+            return Err("Invalid project-relative path.".into());
         }
         let target = parts.iter().fold(root.clone(), |p, n| p.join(n));
         if protected(&target, &self.private) {
-            return Err("Protected agent path".into());
+            return Err("This path is protected and cannot be used by the agent.".into());
         }
         let mut directory = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
             .open(root)
-            .map_err(|e| e.to_string())?;
+            .map_err(|_| UNVERIFIED_PATH)?;
         if fs::canonicalize(format!("/proc/self/fd/{}", directory.as_raw_fd()))
-            .map_err(|e| e.to_string())?
+            .map_err(|_| UNVERIFIED_PATH)?
             != *root
         {
-            return Err("Project scope changed".into());
+            return Err(UNVERIFIED_PATH.into());
         }
-        let mut stamps = vec![stamp(&directory.metadata().map_err(|e| e.to_string())?)];
+        let mut stamps = vec![stamp(&directory.metadata().map_err(|_| UNVERIFIED_PATH)?)];
         for (index, name) in parts.iter().enumerate() {
             let last = index + 1 == parts.len();
             let pinned =
@@ -195,29 +271,33 @@ impl Scope {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound && last && allow_new => {
                     return Ok(stamps)
                 }
-                Err(e) => return Err(e.to_string()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(MISSING_PROJECT_PATH.into());
+                }
+                Err(_) => return Err(UNVERIFIED_PATH.into()),
             };
-            if last && require_missing {
-                return Err("Target already exists".into());
-            }
             if meta.is_file() && meta.nlink() > 1 {
-                return Err("Agent hardlink access is blocked".into());
+                return Err("This path is protected and cannot be used by the agent.".into());
             }
             if meta.file_type().is_symlink() {
-                return Err("Agent symlink access is blocked".into());
-            }
-            if last && require_regular && !meta.is_file() {
-                return Err("Only regular files are supported".into());
-            }
-            if (!last || want_directory) && !meta.is_dir() {
-                return Err("Expected a directory".into());
+                return Err("This path is protected and cannot be used by the agent.".into());
             }
             if !meta.is_dir() && !meta.is_file() {
-                return Err("Special files are blocked".into());
+                return Err("This path is protected and cannot be used by the agent.".into());
+            }
+            if last && require_missing {
+                return Err(EXISTING_DIRECTORY_TARGET.into());
+            }
+            if last && require_regular && !meta.is_file() {
+                return Err("Only regular files are supported.".into());
+            }
+            if (!last || want_directory) && !meta.is_dir() {
+                let prefix = parts[..=index].iter().collect::<PathBuf>();
+                return Err(PathIssue::FolderExpected(prefix));
             }
             stamps.push(stamp(&meta));
             if !last {
-                let name = CString::new(name.as_encoded_bytes()).map_err(|e| e.to_string())?;
+                let name = CString::new(name.as_encoded_bytes()).map_err(|_| UNVERIFIED_PATH)?;
                 let fd = unsafe {
                     libc::openat(
                         directory.as_raw_fd(),
@@ -226,11 +306,11 @@ impl Scope {
                     )
                 };
                 if fd < 0 {
-                    return Err(std::io::Error::last_os_error().to_string());
+                    return Err(UNVERIFIED_PATH.into());
                 }
                 let next = unsafe { File::from_raw_fd(fd) };
-                if stamps.last() != Some(&stamp(&next.metadata().map_err(|e| e.to_string())?)) {
-                    return Err("Project path changed".into());
+                if stamps.last() != Some(&stamp(&next.metadata().map_err(|_| UNVERIFIED_PATH)?)) {
+                    return Err(UNVERIFIED_PATH.into());
                 }
                 directory = next;
             }

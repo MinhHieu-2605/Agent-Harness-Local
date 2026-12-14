@@ -1,12 +1,12 @@
 // Bounded SSE/NDJSON decoder. Native call fragments stay inert until a complete reply.
 use super::{
-    agent_adapters::{invalid, large, parse_arguments, tool_id, validate_reply},
+    agent_adapters::{incomplete_tool_batch, invalid, large, parse_arguments, tool_id, validate_reply},
     stream_decoder::StreamChunk,
     types::{ProbeError, Protocol},
 };
 use crate::{
     config::{
-        AGENT_MAX_CALLS_PER_REPLY, AGENT_TOOL_CONTENT_BYTES, MODEL_CHAT_RESPONSE_BYTES,
+        AGENT_TOOL_CONTENT_BYTES, MODEL_CHAT_RESPONSE_BYTES,
         MODEL_CHAT_STREAM_FRAME_BYTES, MODEL_FIELD_LIMIT,
     },
     services::agent_types::{ModelToolReply, ToolCall},
@@ -154,12 +154,6 @@ impl AgentStream {
             },
         )
     }
-    fn slot(&mut self, index: usize) -> Result<&mut PendingCall, ProbeError> {
-        if !self.calls.contains_key(&index) && self.calls.len() >= AGENT_MAX_CALLS_PER_REPLY {
-            return Err(invalid());
-        }
-        Ok(self.calls.entry(index).or_default())
-    }
     fn record(
         &mut self,
         bytes: &[u8],
@@ -216,7 +210,7 @@ impl AgentStream {
                             if fragment.get("type").is_some_and(|v| v != "function") {
                                 return Err(invalid());
                             }
-                            let call = self.slot(index)?;
+                            let call = self.calls.entry(index).or_default();
                             append(&mut call.id, fragment.get("id"), MODEL_FIELD_LIMIT)?;
                             append(
                                 &mut call.name,
@@ -232,7 +226,12 @@ impl AgentStream {
                     }
                     if let Some(reason) = choice["finish_reason"].as_str().filter(|s| !s.is_empty())
                     {
-                        if !matches!(reason, "stop" | "tool_calls") {
+                        let truncated_thought = reason == "length"
+                            && self.calls.is_empty()
+                            && self.content.trim().is_empty()
+                            && delta.content.trim().is_empty()
+                            && !(self.thinking.trim().is_empty() && delta.thinking.trim().is_empty());
+                        if !matches!(reason, "stop" | "tool_calls") && !truncated_thought {
                             return Err(invalid());
                         }
                         self.done = true;
@@ -264,7 +263,7 @@ impl AgentStream {
                         } else {
                             self.calls.len()
                         };
-                        let call = self.slot(index)?;
+                        let call = self.calls.entry(index).or_default();
                         if call.id.is_empty() {
                             call.id = fragment
                                 .get("id")
@@ -294,9 +293,11 @@ impl AgentStream {
                     }
                 }
                 if value["done"] == true {
+                    if value["done_reason"] == "length" && !self.calls.is_empty() {
+                        return Err(incomplete_tool_batch());
+                    }
                     if value["done_reason"] == "length"
-                        && (!self.calls.is_empty()
-                            || !self.content.trim().is_empty()
+                        && (!self.content.trim().is_empty()
                             || !delta.content.trim().is_empty()
                             || (self.thinking.trim().is_empty()
                                 && delta.thinking.trim().is_empty()))
@@ -326,7 +327,7 @@ impl AgentStream {
                             if self.calls.contains_key(&index) {
                                 return Err(invalid());
                             }
-                            let call = self.slot(index)?;
+                            let call = self.calls.entry(index).or_default();
                             call.id = block["id"].as_str().ok_or_else(invalid)?.into();
                             call.name = block["name"].as_str().ok_or_else(invalid)?.into();
                             if call.id.len() > MODEL_FIELD_LIMIT

@@ -1,6 +1,6 @@
 // Native tool HTTP requests: connect timeout only; no timer truncates model generation.
 use super::{
-    agent_adapters,
+    agent_adapters, chat_adapters,
     agent_stream::AgentStream,
     chat_types::ChatEndpoint,
     http,
@@ -28,7 +28,7 @@ pub(crate) async fn send_stream_for_mode(
     messages: &[ModelTurn],
     thinking: bool,
     code_mode: bool,
-    mut emit: impl FnMut(StreamChunk) + Send,
+    emit: impl FnMut(StreamChunk) + Send,
 ) -> Result<ModelToolReply, ProbeError> {
     let (protocol, base) = validation::connection(&endpoint.connection)?;
     validation::model_id(&endpoint.model_id)?;
@@ -46,27 +46,50 @@ pub(crate) async fn send_stream_for_mode(
         .build()
         .map_err(http::network_error)?;
     let url = http::endpoint(&base, protocol, true);
-    let mut body = agent_adapters::body_for_mode(protocol, endpoint, messages, thinking, code_mode)?;
-    let mut result = post(&client, endpoint, protocol, url.clone(), &body, &mut emit).await;
-    // A completed thinking-only round contains no executable call to replay.
-    if protocol == Protocol::Ollama
-        && thinking
-        && result
-            .as_ref()
-            .is_err_and(|error| error.code == "thinking_only")
-    {
-        body["think"] = Value::Bool(false);
-        let mut reply = post(&client, endpoint, protocol, url, &body, &mut emit).await?;
-        reply.retried_without_thinking = true;
-        return Ok(reply);
-    }
+    let body = agent_adapters::body_for_mode(protocol, endpoint, messages, thinking, code_mode)?;
+    post_with_fallbacks(&client, endpoint, protocol, url, body, thinking, emit).await
+}
+async fn post_with_fallbacks(
+    client: &reqwest::Client,
+    endpoint: &ChatEndpoint,
+    protocol: Protocol,
+    url: reqwest::Url,
+    mut body: Value,
+    thinking: bool,
+    mut emit: impl FnMut(StreamChunk) + Send,
+) -> Result<ModelToolReply, ProbeError> {
+    let mut emitted_answer = false;
+    let mut result = post(client, endpoint, protocol, url.clone(), &body, &mut |chunk: StreamChunk| {
+        emitted_answer |= !chunk.content.trim().is_empty();
+        emit(chunk);
+    }).await;
     if protocol == Protocol::OpenAi && result.as_ref().is_err_and(|e| e.code == "token_parameter") {
         let tokens = body
             .as_object_mut()
             .and_then(|body| body.remove("max_tokens"))
             .ok_or_else(agent_adapters::invalid)?;
         body["max_completion_tokens"] = tokens;
-        result = post(&client, endpoint, protocol, url.clone(), &body, &mut emit).await;
+        result = post(client, endpoint, protocol, url.clone(), &body, &mut emit).await;
+    }
+    let gemini = protocol == Protocol::OpenAi && chat_adapters::is_gemini_flash_lite(endpoint);
+    // The runner can only execute tool calls after the whole response validates.
+    let retry_tool_batch = protocol == Protocol::Ollama && !emitted_answer
+        && result.as_ref().is_err_and(|e| e.code == "incomplete_tool_batch");
+    let retry_thinking = thinking && (protocol == Protocol::Ollama || gemini)
+        && result.as_ref().is_err_and(|error| error.code == "thinking_only");
+    if retry_tool_batch || retry_thinking {
+        if retry_tool_batch {
+            add_single_step_instruction(&mut body)?;
+        }
+        if gemini {
+            body.as_object_mut().ok_or_else(agent_adapters::invalid)?.remove("extra_body");
+            chat_adapters::apply_openai_thinking(&mut body, endpoint, false);
+        } else if endpoint.supports_thinking {
+            body["think"] = Value::Bool(false);
+        }
+        let mut reply = post(client, endpoint, protocol, url, &body, &mut emit).await?;
+        reply.retried_without_thinking = thinking;
+        return Ok(reply);
     }
     if protocol == Protocol::Anthropic
         && thinking
@@ -76,9 +99,20 @@ pub(crate) async fn send_stream_for_mode(
     {
         body["thinking"] =
             serde_json::json!({"type":"enabled","budget_tokens":MODEL_CHAT_THINKING_BUDGET});
-        result = post(&client, endpoint, protocol, url, &body, &mut emit).await;
+        result = post(client, endpoint, protocol, url, &body, &mut emit).await;
     }
     result
+}
+fn add_single_step_instruction(body: &mut Value) -> Result<(), ProbeError> {
+    let messages = body["messages"].as_array_mut().ok_or_else(agent_adapters::invalid)?;
+    let instruction = "The previous tool batch was rejected before execution. Emit exactly one native tool call for the next unfinished operation, then wait for its result. If a parent folder is missing, create it first using a project-relative path.";
+    if let Some(system) = messages.first_mut().filter(|message| message["role"] == "system") {
+        let previous = system["content"].as_str().ok_or_else(agent_adapters::invalid)?;
+        system["content"] = format!("{previous}\n\n{instruction}").into();
+    } else {
+        messages.insert(0, serde_json::json!({"role":"system","content":instruction}));
+    }
+    Ok(())
 }
 async fn post(
     client: &reqwest::Client,
@@ -88,13 +122,21 @@ async fn post(
     body: &Value,
     emit: &mut (impl FnMut(StreamChunk) + Send),
 ) -> Result<ModelToolReply, ProbeError> {
-    let mut response = client
+    let response = client
         .post(url)
         .headers(http::headers(&endpoint.connection, protocol)?)
         .json(body)
         .send()
         .await
         .map_err(http::network_error)?;
+    read_reply(response, protocol, false, emit).await
+}
+pub(super) async fn read_reply(
+    mut response: reqwest::Response,
+    protocol: Protocol,
+    require_stream: bool,
+    emit: &mut (impl FnMut(StreamChunk) + Send),
+) -> Result<ModelToolReply, ProbeError> {
     let status = response.status();
     if status.is_redirection() {
         return Err(ProbeError::new(
@@ -116,6 +158,9 @@ async fn post(
         .to_ascii_lowercase();
     let streaming = status.is_success()
         && (content_type.contains("text/event-stream") || content_type.contains("ndjson"));
+    if require_stream && status.is_success() && !streaming {
+        return Err(ProbeError::new("stream_expected", "The model API did not return a response stream."));
+    }
     let mut decoder = streaming.then(|| AgentStream::new(protocol));
     let mut wire_bytes = 0usize;
     let mut bytes = Vec::new();

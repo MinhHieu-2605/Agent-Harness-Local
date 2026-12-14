@@ -1,6 +1,6 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Lưu cấu hình tại máy qua bridge Rust đang có ===
 import {MODEL_STORAGE_KEY} from '../config/models.config';
-import type {ModelCatalog,TestConnection,TestModel} from '../config/models.config';
+import type {ModelCatalog,TestConnection,TestModel,TestModelPreflight} from '../config/models.config';
 // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Native là nguồn chính; trình duyệt dùng bộ nhớ riêng cùng origin ===
 // Đọc cấu hình, không gọi đến server mô hình khi mở Settings.
 export async function loadModelCatalog():Promise<unknown>{
@@ -21,4 +21,8 @@ export const testConnection:TestConnection=async connection=>{
 export const testModel:TestModel=async request=>{
  if(!window.desktop?.testModel)throw {code:'native_only'};
  return window.desktop.testModel(request);
+};
+export const testModelPreflight:TestModelPreflight=async modelId=>{
+ if(!window.desktop?.testModelPreflight)throw {code:'native_only'};
+ return window.desktop.testModelPreflight(modelId);
 };

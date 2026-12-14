@@ -28,7 +28,7 @@ async fn stop_aborts_an_http_response_that_has_started_but_is_still_waiting(){
  use std::{io::{Read,Write},net::TcpListener,sync::{Arc,mpsc},thread};
  let listener=TcpListener::bind("127.0.0.1:0").unwrap();let base=format!("http://{}",listener.local_addr().unwrap());let(tx,rx)=mpsc::channel();
  let server=thread::spawn(move||{let(mut socket,_)=listener.accept().unwrap();let mut bytes=[0;8192];let _=socket.read(&mut bytes);let _=write!(socket,"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nContent-Type: application/json\r\n\r\n");let _=socket.flush();tx.send(()).unwrap();thread::sleep(Duration::from_millis(350));});
- let runtime=Arc::new(ChatRuntime::default());runtime.begin("main","s","r",endpoint(base,"openai"),false).unwrap();let(endpoint,thinking,cancel)=runtime.take("main","s","r").unwrap();
+ let runtime=Arc::new(ChatRuntime::default());runtime.begin("main","s","r",endpoint(base,"openai"),false).unwrap();let(super::chat_types::ChatTarget::Endpoint(endpoint),thinking,cancel)=runtime.take("main","s","r").unwrap() else {panic!("expected HTTP endpoint")};
  let task=tokio::spawn(async move{wait_for_reply(cancel,chat_network::send(&endpoint,&[ChatTurn{role:"user".into(),content:"Hi".into(), code_mode: false}],thinking)).await});
  tokio::task::spawn_blocking(move||rx.recv_timeout(Duration::from_secs(3)).unwrap()).await.unwrap();runtime.cancel("main","s","r").unwrap();let result=tokio::time::timeout(Duration::from_millis(200),task).await.unwrap().unwrap();assert_eq!(result.unwrap_err().code,"cancelled");server.join().unwrap();
 }
@@ -78,6 +78,83 @@ async fn an_active_chat_stream_keeps_running_beyond_the_old_total_deadline(){
  tokio::time::timeout(Duration::from_secs(5),received).await.unwrap().unwrap();
  tokio::time::pause();tokio::time::advance(Duration::from_secs(600)).await;for _ in 0..5{tokio::task::yield_now().await;}let ended_early=task.is_finished();tokio::time::resume();
  finish.send(()).unwrap();let result=tokio::time::timeout(Duration::from_secs(2),task).await.unwrap().unwrap();server.join().unwrap();assert!(!ended_early,"Active stream was killed by a total response deadline");assert_eq!(result.unwrap().content,"Still working");
+}
+
+#[tokio::test]
+async fn colab_continues_after_many_interruptions_in_one_user_turn() {
+    use crate::services::{agent::AgentModel, colab_mcp::ColabMcp};
+    let directory = std::env::temp_dir().join(format!("apex-compact-resume-{}", uuid::Uuid::new_v4()));
+    let store = crate::storage::Store::open(directory.clone()).unwrap();
+    let mut rows = vec![json!({"id":"question","role":"user","content":"Finish the weather dashboard."})];
+    for index in 0..12 {
+        rows.push(json!({
+            "id":format!("interrupted-{index}"), "role":"assistant", "interrupted":true, "content":"",
+            "activities":[
+                {"preview":{"name":"list_files","path":"."},"status":"succeeded","output":"Long listing ".repeat(5000)},
+                {"preview":{"name":"write_file","path":format!("frontend/component-{index}.tsx")},"status":"succeeded","output":"Written"}
+            ]
+        }));
+    }
+    let original = json!({"id":"resume","messages":rows});
+    store.save_session(original.clone()).unwrap();
+    let colab = ColabMcp::default();
+    let prepared = super::chat_compaction::prepare(&store, "resume", AgentModel::Colab(&colab, 0, None), None)
+        .await.unwrap();
+    let text = prepared.turns.iter().map(|turn| turn.content.as_str()).collect::<Vec<_>>().join("\n");
+    assert_eq!(prepared.parent, "question");
+    assert!(text.contains("Finish the weather dashboard."));
+    assert!(text.contains("frontend/component-11.tsx"));
+    assert!(!text.contains(&"Long listing ".repeat(40)));
+    assert_eq!(store.load_session("resume").unwrap(), original);
+    drop(store);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn colab_compaction_keeps_recent_tool_results_and_reuses_local_summary() {
+    use crate::services::{agent::{self, AgentModel}, colab_mcp::ColabMcp};
+
+    let directory = std::env::temp_dir().join(format!("apex-colab-compact-{}", uuid::Uuid::new_v4()));
+    let store = crate::storage::Store::open(directory.clone()).unwrap();
+    let original = json!({"id":"colab-chat", "revision":1, "messages":[
+        {"id":"old-user", "role":"user", "content":"Build the inventory screen"},
+        {"id":"old-answer", "role":"assistant", "content":"Old output ".repeat(1250)},
+        {"id":"recent-user", "role":"user", "content":"Run the inventory test"},
+        {"id":"recent-answer", "role":"assistant", "content":"Ran the test", "activities":[
+            {"preview":{"name":"run_command"}, "status":"succeeded", "output":"Inventory test passed"}
+        ]},
+        {"id":"latest", "role":"user", "content":"What changed?"}
+    ]});
+    store.save_session(original.clone()).unwrap();
+    let (colab, requests) = ColabMcp::test_connection(vec![
+        "The user asked for an inventory screen.", "Đã cập nhật màn hình kho."
+    ]);
+    let model = AgentModel::Colab(&colab, 0, None);
+    let prepared = super::chat_compaction::prepare(&store, "colab-chat", model, None).await.unwrap();
+    assert_eq!(prepared.parent, "latest");
+    let reply = agent::run(
+        &store, &crate::services::permissions::PermissionGate::default(),
+        &agent::runtime::AgentRuntime::default(), "main", "colab-chat", "resume",
+        model, &prepared.turns, false, std::sync::Arc::new(|_| {}),
+    ).await.unwrap();
+    assert_eq!(reply.content, "Đã cập nhật màn hình kho.");
+    let sent = requests.await.unwrap();
+    assert_eq!(sent[0]["tools"], json!([]));
+    assert_eq!(sent[0]["thinking"], false);
+    assert!(sent[0]["messages"].to_string().contains("Build the inventory screen"));
+    assert!(!sent[0]["messages"].to_string().contains("What changed?"));
+    let history = sent[1]["messages"].to_string();
+    assert!(history.contains("The user asked for an inventory screen."));
+    assert!(history.contains("Inventory test passed"));
+    assert!(!history.contains("Old output"));
+    assert_eq!(store.load_session("colab-chat").unwrap(), original);
+
+    drop(store);
+    let store = crate::storage::Store::open(directory.clone()).unwrap();
+    let again = super::chat_compaction::prepare(&store, "colab-chat", model, None).await.unwrap();
+    assert!(again.turns[0].content.contains("The user asked for an inventory screen."));
+    drop(store);
+    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
@@ -132,7 +209,7 @@ async fn compaction_reuses_saved_summary_and_preserves_original_session() {
     let reply = crate::services::agent::run(
         &store, &crate::services::permissions::PermissionGate::default(),
         &crate::services::agent::runtime::AgentRuntime::default(),
-        "main", "session", "resume", &endpoint(base, "ollama"), &turns, false,
+        "main", "session", "resume", crate::services::agent::AgentModel::Endpoint(&endpoint(base, "ollama"), None), &turns, false,
         std::sync::Arc::new(|_| {}),
     ).await.unwrap();
     let text = request.recv_timeout(Duration::from_secs(4)).unwrap();

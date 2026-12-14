@@ -16,11 +16,53 @@
    }
   }
   stage='compact table headers';
-  const tables=[...document.querySelectorAll('.models-section .models-table')];
-  assert(tables.length===2,'both model tables rendered');
+  const executionSettings=await wait(()=>document.querySelector('section[aria-label="Execution settings"]'));
+  assert(!executionSettings.querySelector('table'),'execution settings use regular settings rows');
+  for(const [label,key,value] of [['Model wait time','modelTimeoutSeconds',120],['Tool call limit','toolCallLimit',12]]){
+    stage=label;
+    const form=executionSettings.querySelector(`form[aria-label="${label}"]`);
+    const menu=form.querySelector('.option-menu-trigger');
+    const number=()=>form.querySelector('input[type="number"]');
+    const save=()=>form.querySelector('button[type="submit"]:not(:disabled)');
+    const choose=async optionLabel=>{
+      menu.click();
+      const option=await wait(()=>[...form.querySelectorAll('.option-menu:popover-open [role="menuitemradio"]')]
+        .find(item=>item.textContent.trim()===optionLabel));
+      option.click();
+    };
+    await wait(()=>!menu.disabled);
+    if (!restart) {
+      assert(menu.textContent.trim()==='Unlimited'&&!number()&&!save(),'unlimited mode only shows the dropdown');
+      await choose('Set a limit');
+      const field=await wait(number);
+      assert(!save(),'a positive value is required before saving');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,String(value));
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+      (await wait(save)).click();
+      await wait(async()=>(await invoke('storage_bootstrap')).settings[key]===value);
+    } else {
+      assert(menu.textContent.trim()==='Set a limit'&&number()?.value===String(value),'numeric value survives restart');
+      await choose('Unlimited');
+      assert(!number(),'the number field is hidden in unlimited mode');
+      (await wait(save)).click();
+      await wait(async()=>(await invoke('storage_bootstrap')).settings[key]===null);
+    }
+  }
+  stage='Colab action column alignment';
+  const colabTable=document.querySelector('.colab-models-table');
+  const actionHeading=colabTable.tHead.rows[0].cells[2];
+  const ratio=actionHeading.getBoundingClientRect().width/colabTable.getBoundingClientRect().width;
+  assert(Math.abs(ratio-.34)<.02,'Colab action column starts at the intended position');
+  assert(!document.querySelector('.models-settings').textContent.includes('Seconds per model call.'),'redundant explanation is gone');
+  const tables=[...document.querySelectorAll('.models-section .models-table')]
+    .filter(table=>table.closest('.models-section').querySelector('.models-section-actions button'));
+  assert(tables.length===2,'connection and model catalog tables rendered');
   const tableHeaderGaps=tables.map(table=>{
     const add=table.closest('.models-section').querySelector('.models-section-actions button');
+    const frame=table.closest('.models-section-frame');
+    assert(frame&&!frame.contains(add),'Add button sits outside the bordered frame');
     const heading=table.tHead.getBoundingClientRect();
+    assert(Math.abs(heading.top-frame.getBoundingClientRect().top)<=1,'frame starts at the column headings');
     const gap=heading.top-add.getBoundingClientRect().bottom;
     assert(gap>=0&&gap<=12,'table heading follows the Add button closely, got '+gap+' px');
     assert(table.getAttribute('aria-label'),'table keeps an accessible name');
@@ -33,6 +75,6 @@
    stage='changing model clears unsupported Thinking';picker.click();(await wait(()=>[...document.querySelectorAll('.chat-model-menu button')].find(b=>b.textContent.includes('Qwen Standard')))).click();await wait(()=>thinking.disabled&&thinking.getAttribute('aria-checked')==='false');
    stage='delete confirmation and cascade';await settings();document.querySelector('[aria-label="Delete connection: LAN server"]').click();await wait(()=>document.querySelector('dialog[open][role="alertdialog"]'));assert((await invoke('storage_bootstrap')).settings.modelCatalog.models.length===2,'delete waits for confirmation');button('Delete').click();await wait(async()=>(await invoke('storage_bootstrap')).settings.modelCatalog.models.length===0);await wait(()=>!document.querySelector('dialog[open]'));document.querySelector('.main-navigation a[href$="/"]').click();await wait(()=>document.querySelector('.chat-model-menu-trigger')?.textContent.includes('Select model'));assert(document.querySelector('.chat-thinking-toggle').disabled,'deleted model cannot keep Thinking active');
   }
-  await invoke('smoke_finish',{result:{ok:true,restart,modelsSettings:true,keyMasked:true,thinking:true,tableHeaderGaps}});
+  await invoke('smoke_finish',{result:{ok:true,restart,modelsSettings:true,executionSettings:true,keyMasked:true,thinking:true,tableHeaderGaps}});
  }catch(error){await invoke('smoke_finish',{result:{ok:false,stage,error:String(error)}});}
 })();

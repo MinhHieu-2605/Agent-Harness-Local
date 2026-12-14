@@ -13,7 +13,7 @@ fn digest(value: &str) -> bool {
 pub(super) fn evaluate(scope: &Scope, action: &Action) -> (Decision, &'static str, Vec<Stamp>) {
     let stamps = match scope.path_stamps(action) {
         Ok(stamps) => stamps,
-        Err(_) => return (Decision::Deny, "outside_or_protected_scope", vec![]),
+        Err(reason) => return (Decision::Deny, reason, vec![]),
     };
     let decision = match action {
         Action::Read { .. } | Action::List { .. } | Action::Search { .. } => Decision::Allow,

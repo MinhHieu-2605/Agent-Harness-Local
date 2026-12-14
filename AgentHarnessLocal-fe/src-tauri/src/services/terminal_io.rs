@@ -75,6 +75,12 @@ pub struct Session {
     pub io:Mutex<Option<Io>>,pub child:Mutex<Box<dyn Child+Send+Sync>>,pub output:Mutex<OutputBuffer>,pub closed:AtomicBool,pub cleanup:Mutex<Option<Box<dyn Send>>>,pub started:AtomicBool,pub exit:AtomicI32,pub delivered:AtomicU64,
 }
 impl Session {
+    pub(super) fn has_live_ssh(&self) -> bool {
+        !self.closed.load(Ordering::Acquire)
+            && self.exit.load(Ordering::Acquire) < 0
+            && self.ssh.as_ref().is_some_and(|ssh| !ssh.disconnected.load(Ordering::Acquire))
+    }
+
     pub fn start_reader(self:&Arc<Self>,mut reader:Box<dyn Read+Send>,fd:i32){
         let session=self.clone();std::thread::spawn(move||{
             let mut buffer=[0u8;16384];

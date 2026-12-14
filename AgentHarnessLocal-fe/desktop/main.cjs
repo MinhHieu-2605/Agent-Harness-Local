@@ -1,5 +1,5 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Electron giữ cửa sổ và quyền đọc filesystem ===
-const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron');
 const path = require('node:path');
 const { fileURLToPath } = require('node:url');
 const { readDirectorySelection } = require('./workspace.cjs');
@@ -66,6 +66,14 @@ function handleToggleMaximizeWindow(event, target) {
 }
 function handleCloseWindow(event, target) { requireWindow(event, target).close(); }
 function handleGetWindowState(event, target) { return { target, isMaximized: requireWindow(event, target).isMaximized() }; }
+function handleOpenColab(event, notebookId) {
+  requireWindow(event, 'main');
+  if (notebookId === undefined) return shell.openExternal('https://colab.research.google.com/');
+  if (typeof notebookId !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(notebookId)) {
+    throw Error('Enter a Google Colab notebook link.');
+  }
+  return shell.openExternal(`https://colab.research.google.com/drive/${notebookId}`);
+}
 
 // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Tạo cửa sổ, tải frontend và xử lý vòng đời desktop ===
 function createWindow() {
@@ -150,6 +158,7 @@ app.whenReady().then(() => {
   ipcMain.handle('window:toggle-maximize', handleToggleMaximizeWindow);
   ipcMain.handle('window:close', handleCloseWindow);
   ipcMain.handle('window:get-state', handleGetWindowState);
+  ipcMain.handle('window:open-colab', handleOpenColab);
   createWindow();
   app.on('activate', handleActivate);
 });

@@ -18,9 +18,9 @@ fn server(
         let mut bytes=Vec::new();let mut part=[0u8;4096];
         let boundary=loop{let n=socket.read(&mut part).unwrap();assert!(n>0);bytes.extend_from_slice(&part[..n]);if let Some(n)=bytes.windows(4).position(|w|w==b"\r\n\r\n"){break n+4;}};
         let header=std::str::from_utf8(&bytes[..boundary]).unwrap();
-        let length=header.lines().find_map(|line|line.to_ascii_lowercase().strip_prefix("content-length:").map(|v|v.trim().parse::<usize>().unwrap())).unwrap();
+        let length=header.lines().find_map(|line|line.to_ascii_lowercase().strip_prefix("content-length:").map(|v|v.trim().parse::<usize>().unwrap())).unwrap_or(0);
         while bytes.len()-boundary<length {let n=socket.read(&mut part).unwrap();assert!(n>0);bytes.extend_from_slice(&part[..n]);}
-        let request=serde_json::from_slice(&bytes[boundary..boundary+length]).unwrap();
+        let request=if length==0 { Value::Null } else { serde_json::from_slice(&bytes[boundary..boundary+length]).unwrap() };
         write!(socket,"HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len()).unwrap();
         // Real HTTP reads may split a record anywhere, including inside a UTF-8 character.
         for chunk in body.as_bytes().chunks(7){socket.write_all(chunk).unwrap();}
@@ -64,15 +64,19 @@ async fn sends_native_tools_to_each_fake_provider() {
         assert_eq!(result.calls[0].name, "list_files");
         let requests = handle.join().unwrap();
         let tools = requests[0]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 8);
-        assert!(tools.iter().any(|tool| {
-            let (name, schema) = if protocol == "anthropic" {
+        assert_eq!(tools.len(), 9);
+        let schema_for = |name: &str| tools.iter().find_map(|tool| {
+            let (tool_name, schema) = if protocol == "anthropic" {
                 (&tool["name"], &tool["input_schema"])
             } else {
                 (&tool["function"]["name"], &tool["function"]["parameters"])
             };
-            name == "copy_file" && schema["required"] == json!(["source", "destination"])
-        }));
+            (tool_name == name).then_some(schema)
+        }).unwrap();
+        assert_eq!(schema_for("copy_file")["required"], json!(["source", "destination"]));
+        let edit = schema_for("edit_file");
+        assert_eq!(edit["required"], json!(["path", "old_string", "new_string"]));
+        assert_eq!(edit["properties"]["replace_all"]["type"], "boolean");
         if protocol == "openai" {
             assert_eq!(
                 chunks
@@ -139,4 +143,138 @@ async fn incomplete_stream_keeps_emitted_text_and_never_returns_a_call() {
         "kept"
     );
     assert_eq!(handle.join().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn gemini_retries_thinking_only_with_minimal_reasoning_and_preserves_tools() {
+    let thought = json!({"choices": [{"delta": {"content": "I will create a folder.",
+        "extra_content": {"google": {"thought": true}}}, "finish_reason": "stop"}]});
+    let call = json!({"choices": [{"delta": {"tool_calls": [{
+        "index": 0, "id": "c", "type": "function",
+        "function": {"name": "create_directory", "arguments": "{\"path\":\"frontend\"}"}
+    }]}, "finish_reason": "tool_calls"}]});
+    let (url, handle) = server(vec![
+        ("200 OK", "text/event-stream", format!("data: {thought}\n\n")),
+        ("200 OK", "text/event-stream", format!("data: {call}\n\n")),
+    ]);
+    let mut endpoint = endpoint(
+        "openai",
+        "https://generativelanguage.googleapis.com/v1beta/openai".into(),
+    );
+    endpoint.model_id = "gemini-3.1-flash-lite".into();
+    let messages = [ModelTurn {
+        role: "user".into(),
+        content: "Create the frontend folder.".into(),
+        ..Default::default()
+    }];
+    let protocol = Protocol::OpenAi;
+    let body = agent_adapters::body_for_mode(protocol, &endpoint, &messages, true, true).unwrap();
+    let result = post_with_fallbacks(
+        &reqwest::Client::new(), &endpoint, protocol, url.parse().unwrap(), body, true, |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(result.retried_without_thinking);
+    assert_eq!(result.calls.len(), 1);
+    assert_eq!(result.calls[0].name, "create_directory");
+    assert_eq!(result.calls[0].arguments, json!({"path": "frontend"}));
+
+    let requests = handle.join().unwrap();
+    assert_eq!(requests[0]["extra_body"]["google"]["thinking_config"]["thinking_level"], "medium");
+    assert_eq!(requests[1]["reasoning_effort"], "minimal");
+    assert!(requests[1].get("extra_body").is_none());
+    assert_eq!(requests[0]["messages"], requests[1]["messages"]);
+    assert_eq!(requests[0]["tools"], requests[1]["tools"]);
+}
+
+#[tokio::test]
+async fn ollama_retries_an_incomplete_tool_batch_as_one_step() {
+    let call = |path: &str| json!({"function":{"name":"create_directory","arguments":{"path":path}}});
+    let incomplete: Vec<_> = (0..9)
+        .map(|index| call(&format!("folder-{index}")))
+        .collect();
+    let first = format!("{}\n{}\n",
+        json!({"message":{"role":"assistant","thinking":"I will create every folder."},"done":false}),
+        json!({"message":{"role":"assistant","tool_calls":incomplete},"done":true,"done_reason":"length"}));
+    let second = format!("{}\n",
+        json!({"message":{"role":"assistant","tool_calls":[call("frontend")]},"done":true}));
+    let (url, handle) = server(vec![
+        ("200 OK", "application/x-ndjson", first),
+        ("200 OK", "application/x-ndjson", second),
+    ]);
+    let result = send_stream_for_mode(
+        &endpoint("ollama", url),
+        &[ModelTurn{role:"system".into(),content:"Project rules".into(),..Default::default()}],
+        true, true, |_| {},
+    ).await.unwrap();
+    assert!(result.retried_without_thinking);
+    assert_eq!(result.calls.len(), 1);
+    assert_eq!(result.calls[0].arguments["path"], "frontend");
+    let requests = handle.join().unwrap();
+    assert_eq!(requests[0]["think"], true);
+    assert_eq!(requests[1]["think"], false);
+    let instructions = requests[1]["messages"][0]["content"].as_str().unwrap();
+    assert!(instructions.starts_with("Project rules"));
+    assert!(instructions.contains("one native tool call"));
+    assert_eq!(requests[0]["tools"], requests[1]["tools"]);
+}
+
+#[tokio::test]
+async fn preflight_reports_catalog_stream_and_inert_tool_call() {
+    let catalog = json!({"models":[{"name":"fixture"}]});
+    let answer = json!({"message":{"role":"assistant","content":"OK"},"done":true});
+    let tool = json!({"message":{"role":"assistant","tool_calls":[{
+        "function":{"name":"list_files","arguments":{"path":"."}}
+    }]},"done":true});
+    let (url, handle) = server(vec![
+        ("200 OK", "application/json", catalog.to_string()),
+        ("200 OK", "application/x-ndjson", format!("{answer}\n")),
+        ("200 OK", "application/x-ndjson", format!("{tool}\n")),
+    ]);
+    let checks = super::super::preflight::check(&endpoint("ollama", url), None).await.unwrap();
+    let report = serde_json::to_value(checks).unwrap();
+    for (index, stage) in ["catalog", "stream", "tools"].into_iter().enumerate() {
+        assert_eq!(report[index]["stage"], stage);
+        assert!(report[index]["latencyMs"].is_u64());
+        assert!(report[index]["error"].is_null());
+    }
+    let requests = handle.join().unwrap();
+    assert_eq!(requests[0], Value::Null);
+    assert_eq!(requests[1]["stream"], true);
+    assert_eq!(requests[1]["think"], false);
+    assert!(requests[1]["tools"].is_null());
+    assert_eq!(requests[2]["tools"][0]["function"]["name"], "list_files");
+    assert_eq!(requests[2]["tools"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn preflight_stops_after_a_missing_model_or_nonstreaming_response() {
+    let (url, handle) = server(vec![("200 OK", "application/json", json!({"models":[]}).to_string())]);
+    let report = super::super::preflight::check(&endpoint("ollama", url), None).await.unwrap();
+    let json = serde_json::to_value(report).unwrap();
+    assert_eq!(json.as_array().unwrap().len(), 1);
+    assert_eq!(json[0]["error"]["code"], "model_not_listed");
+    handle.join().unwrap();
+
+    let (url, handle) = server(vec![
+        ("200 OK", "application/json", json!({"models":[{"name":"fixture"}]}).to_string()),
+        ("200 OK", "application/json", json!({"message":{"role":"assistant","content":"OK"},"done":true}).to_string()),
+    ]);
+    let report = super::super::preflight::check(&endpoint("ollama", url), None).await.unwrap();
+    let json = serde_json::to_value(report).unwrap();
+    assert_eq!(json.as_array().unwrap().len(), 2);
+    assert_eq!(json[1]["error"]["code"], "stream_expected");
+    handle.join().unwrap();
+}
+
+#[tokio::test]
+#[ignore = "Requires APEX_OLLAMA_PREFLIGHT_URL and a live qwen3:8b endpoint"]
+async fn live_ollama_preflight_checks_saved_model_protocol() {
+    let mut endpoint = endpoint("ollama", std::env::var("APEX_OLLAMA_PREFLIGHT_URL").unwrap());
+    endpoint.model_id = "qwen3:8b".into();
+    let report = super::super::preflight::check(&endpoint, None).await.unwrap();
+    let json = serde_json::to_value(report).unwrap();
+    println!("{json}");
+    assert_eq!(json.as_array().unwrap().len(), 3);
+    assert!(json.as_array().unwrap().iter().all(|item| item["latencyMs"].is_u64()));
 }

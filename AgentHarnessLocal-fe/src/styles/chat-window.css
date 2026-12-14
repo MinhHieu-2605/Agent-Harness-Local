@@ -36,6 +36,8 @@
 .chat-send-button { flex: none; display: grid; place-items: center; width: var(--size-chat-row); height: var(--size-chat-row); padding: 0; border: 0; border-radius: 50%; background: var(--color-button-primary-bg); color: var(--color-button-primary-text); cursor: pointer; }
 .chat-send-button:disabled { opacity: .4; cursor: default; }
 .chat-send-button:not(:disabled):hover { background: var(--color-button-primary-hover); }
+.chat-continue-button,.chat-continue-button:not(:disabled):hover { background: var(--color-chat-continue-bg); color: var(--color-chat-continue-text); border: var(--size-border) solid var(--color-border); }
+.chat-continue-button>.icon { fill: currentColor; }
 .chat-send-button.ui-text-warning { background: var(--color-hover); color: var(--color-warning); }
 .chat-send-button.ui-text-warning:not(:disabled):hover { background: var(--color-selection-bg); }
 

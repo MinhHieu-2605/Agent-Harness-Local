@@ -40,17 +40,22 @@ fn maps_native_history_and_strict_tools() {
         },
     ];
     let oa = body(Protocol::OpenAi, &endpoint(), &turns, false).unwrap();
-    assert_eq!(oa["parallel_tool_calls"], false);
+    assert!(oa.get("parallel_tool_calls").is_none());
     assert_eq!(
         oa["messages"][1]["tool_calls"][0]["function"]["arguments"],
         r#"{"path":"a"}"#
     );
     assert_eq!(oa["messages"][2]["tool_call_id"], "call_1");
-    assert_eq!(oa["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(oa["tools"].as_array().unwrap().len(), 9);
     let copy = oa["tools"].as_array().unwrap().iter()
         .find(|tool| tool["function"]["name"] == "copy_file").unwrap();
     assert_eq!(copy["function"]["parameters"]["required"], json!(["source", "destination"]));
     assert_eq!(copy["function"]["parameters"]["additionalProperties"], false);
+    let read = &oa["tools"][1]["function"]["parameters"];
+    assert_eq!(read["required"], json!(["path"]));
+    for field in ["offset", "limit"] {
+        assert_eq!(read["properties"][field], json!({"type":"integer","minimum":1}));
+    }
     assert_eq!(
         oa["tools"][0]["function"]["parameters"]["additionalProperties"],
         false
@@ -59,7 +64,7 @@ fn maps_native_history_and_strict_tools() {
     assert_eq!(an["system"], "rules");
     assert_eq!(an["messages"][0]["content"][0]["type"], "tool_use");
     assert_eq!(an["messages"][1]["content"][0]["tool_use_id"], "call_1");
-    assert_eq!(an["tool_choice"]["disable_parallel_tool_use"], true);
+    assert_eq!(an["tool_choice"], json!({"type":"auto"}));
     let ol = body(Protocol::Ollama, &endpoint(), &turns, true).unwrap();
     assert_eq!(ol["messages"][2]["tool_name"], "read_file");
     assert_eq!(
@@ -191,11 +196,11 @@ fn ollama_streams_tools_and_rejects_truncated_json() {
 }
 
 #[test]
-fn rejects_truncation_duplicate_ids_unknown_tools_and_call_floods() {
+fn rejects_truncation_duplicate_ids_and_unknown_tools() {
     let valid_call = json!({"id":"same","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a\"}"}});
     let fixtures = [
         json!({"choices":[{"message":{"role":"assistant","tool_calls":[valid_call.clone()]},"finish_reason":"length"}]}),
-        json!({"choices":[{"message":{"role":"assistant","tool_calls":vec![valid_call;crate::config::AGENT_MAX_CALLS_PER_REPLY+1]},"finish_reason":"tool_calls"}]}),
+        json!({"choices":[{"message":{"role":"assistant","tool_calls":[valid_call.clone(),valid_call]},"finish_reason":"tool_calls"}]}),
         json!({"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c","type":"function","function":{"name":"host_shell","arguments":"{\"command\":\"id\"}"}}]},"finish_reason":"tool_calls"}]}),
         json!({"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"id\",\"shell\":\"host\"}"}}]},"finish_reason":"tool_calls"}]}),
     ];
@@ -506,7 +511,7 @@ fn ollama_does_not_release_truncated_calls_when_trying_to_recover_thinking() {
             .feed(format!("{truncated}\n").as_bytes(), &mut |_| {})
             .unwrap_err()
             .code,
-        "invalid_response"
+        "incomplete_tool_batch"
     );
 }
 
@@ -532,4 +537,66 @@ fn gemini_flash_lite_requests_and_displays_thought_summaries() {
     let result = stream.finish(&mut |_| {}).unwrap();
     assert_eq!(result.thinking.as_deref(), Some("Summary"));
     assert_eq!(result.content, "Answer");
+}
+
+#[test]
+fn gemini_thought_without_text_or_tools_is_recoverable() {
+    let thought = sse(json!({
+        "choices": [{"delta": {"content": "I will create the folder.",
+            "extra_content": {"google": {"thought": true}}}}]
+    }));
+    for reason in ["stop", "length", "content_filter"] {
+        let end = sse(json!({"choices": [{"delta": {}, "finish_reason": reason}]}));
+        let mut stream = AgentStream::new(Protocol::OpenAi);
+        let error = stream
+            .feed(format!("{thought}{end}").as_bytes(), &mut |_| {})
+            .and_then(|_| stream.finish(&mut |_| {}))
+            .unwrap_err();
+        assert_eq!(
+            error.code,
+            if reason == "content_filter" { "invalid_response" } else { "thinking_only" },
+        );
+    }
+
+    let truncated = sse(json!({"choices": [{
+        "delta": {"tool_calls": [{"index": 0, "id": "c", "type": "function",
+            "function": {"name": "create_directory", "arguments": "{\"path\":"}}]},
+        "finish_reason": "length"
+    }]}));
+    let mut stream = AgentStream::new(Protocol::OpenAi);
+    assert_eq!(
+        stream.feed(format!("{thought}{truncated}").as_bytes(), &mut |_| {})
+            .unwrap_err().code,
+        "invalid_response"
+    );
+}
+#[test]
+fn colab_qwen_keeps_tool_results_and_only_accepts_valid_native_calls() {
+    use super::super::agent_colab::{payload, reply};
+    use crate::services::agent_types::ModelTurn;
+    let call = reply(r#"<tool_call>{"name":"read_file","arguments":{"path":"README.md"}}</tool_call>"#)
+        .unwrap().calls.remove(0);
+    let body = payload(&[
+        ModelTurn {role:"system".into(),content:"Follow project permissions.".into(), ..Default::default()},
+        ModelTurn {role:"assistant".into(),tool_calls:vec![call.clone()], ..Default::default()},
+        ModelTurn {role:"tool".into(),content:r#"{"status":"denied"}"#.into(),tool_name:Some(call.name),tool_call_id:Some(call.id), ..Default::default()}
+    ], false, true, false).unwrap();
+    assert_eq!(body["thinking"], true);
+    assert_eq!(body["messages"][1]["tool_calls"][0]["function"]["arguments"]["path"], "README.md");
+    assert_eq!(body["messages"][2]["content"], r#"{"status":"denied"}"#);
+    assert!(body["tools"].as_array().unwrap().iter().any(|tool| tool["function"]["name"] == "read_file"));
+    assert!(reply(r#"<tool_call>{"name":"unregistered_tool","arguments":{}}</tool_call>"#).is_err());
+    assert!(reply(r#"<tool_call>{"name":"read_file","arguments":{"path":"README.md"}}"#).is_err());
+    assert!(reply("Example:\n```xml\n<tool_call>example</tool_call>\n```").unwrap().calls.is_empty());
+    let with_intro = reply("I'll create the core folder now.\n\n<tool_call> {\"name\":\"create_directory\",\"arguments\":{\"path\":\"frontend/core\"}} </tool_call>").unwrap();
+    assert_eq!(with_intro.calls[0].arguments["path"], "frontend/core");
+    assert!(with_intro.content.is_empty());
+    assert_eq!(reply("Done.").unwrap().content, "Done.");
+    let thought = reply("<think>Check the path first.</think>\n<tool_call>{\"name\":\"list_files\",\"arguments\":{\"path\":\".\"}}</tool_call>").unwrap();
+    assert_eq!(thought.thinking.as_deref(), Some("Check the path first."));
+    assert_eq!(thought.calls.len(), 1);
+    let group = r#"<tool_call>{"name":"read_file","arguments":{"path":"README.md"}}</tool_call>"#.repeat(9);
+    assert_eq!(reply(&group).unwrap().calls.len(), 9);
+    assert!(reply(&format!("{group}<tool_call>")).is_err());
+    assert_eq!(reply("<think>unfinished").unwrap_err().code, "thinking_only");
 }

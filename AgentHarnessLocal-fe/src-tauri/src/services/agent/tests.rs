@@ -125,6 +125,396 @@ fn result(request: &Value) -> Value {
     serde_json::from_str(content).unwrap()
 }
 #[tokio::test]
+async fn configured_tool_limit_returns_skipped_results_to_the_model() {
+    let f = Fixture::new();
+    f.store.save_state(json!({"settings":{"toolCallLimit":1}})).unwrap();
+    let (endpoint, server) = server(vec![
+        json!({"message":{"role":"assistant","tool_calls":[
+            {"function":{"name":"read_file","arguments":{"path":"a.txt"}}},
+            {"function":{"name":"list_files","arguments":{"path":"."}}}
+        ]},"done":true}),
+        finished(),
+    ]);
+    let reply = run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "configured-tool-limit", &endpoint, &messages(), false, Arc::new(|_| {}),
+    ).await.unwrap();
+    assert_eq!(reply.activities.len(), 1);
+    assert_eq!(reply.activities[0].preview.name, "read_file");
+    let requests = server.join().unwrap();
+    assert_eq!(result(&requests[1])["outcome"], "tool_call_limit");
+    assert_eq!(result(&requests[1])["changed"], false);
+}
+
+#[tokio::test]
+async fn repeated_identical_writes_report_unchanged_without_approval() {
+    use std::os::unix::fs::MetadataExt;
+
+    let f = Fixture::new();
+    let path = f.project.join("a.txt");
+    let inode = fs::metadata(&path).unwrap().ino();
+    let (endpoint, server) = server(vec![
+        tool("write_file", json!({"path":"a.txt","content":"old"})),
+        tool("write_file", json!({"path":"a.txt","content":"old"})),
+        tool("write_file", json!({"path":"./a.txt","content":"old"})),
+        tool("write_file", json!({"path":"a.txt","content":"old"})),
+        finished(),
+    ]);
+    let reply = tokio::time::timeout(Duration::from_secs(3), run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "identical-write", &endpoint, &messages(), false, Arc::new(|_| {}),
+    )).await.unwrap().unwrap();
+    assert_eq!(reply.activities.len(), 4);
+    assert!(reply.activities.iter().all(|activity| activity.status == "succeeded" && activity.preview.diff.is_none()));
+    assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
+    let requests = server.join().unwrap();
+    assert_eq!(result(&requests[4])["repeatSkipped"], true);
+    for request in &requests[1..] {
+        assert_eq!(result(request)["outcome"], "unchanged");
+        assert_eq!(result(request)["changed"], false);
+        assert!(result(request)["guidance"].as_str().unwrap().contains("next unfinished step"));
+    }
+}
+
+#[tokio::test]
+async fn repeated_overwrite_reports_failure_and_allows_the_next_file() {
+    let f = Fixture::new();
+    let folder = f.project.join("frontend/layouts/404");
+    fs::create_dir_all(&folder).unwrap();
+    let mut session = f.store.load_session("s").unwrap();
+    session["revision"] = json!(2);
+    session["approvalMode"] = json!("full");
+    f.store.save_session(session).unwrap();
+    let path = "frontend/layouts/404/index.html";
+    let (endpoint, server) = server(vec![
+        tool("write_file", json!({"path":path,"content":"<h1>First</h1>\n"})),
+        tool("create_directory", json!({"path":"frontend/layouts/404"})),
+        tool("write_file", json!({"path":path,"content":"<h1>Second</h1>\n"})),
+        tool("create_directory", json!({"path":"./frontend/layouts/404"})),
+        tool("write_file", json!({"path":path,"content":"<h1>Third</h1>\n"})),
+        tool("write_file", json!({"path":"other.txt","content":"Progress"})),
+        finished(),
+    ]);
+    let (publish, mut updates) = port();
+    let reply = run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "rewrite-loop", &endpoint, &messages(), false, publish,
+    ).await.unwrap();
+    assert_eq!(fs::read_to_string(folder.join("index.html")).unwrap(), "<h1>First</h1>\n");
+    assert_eq!(fs::read_to_string(f.project.join("other.txt")).unwrap(), "Progress");
+    assert!(reply.activities.iter().any(|activity| activity.preview.path.as_deref()==Some("other.txt") && activity.status=="succeeded"));
+    let requests = server.join().unwrap();
+    assert_eq!(result(&requests[3])["outcome"], "read_required");
+    assert_eq!(result(&requests[4])["outcome"], "already_exists");
+    let skipped = result(&requests[5]);
+    assert_eq!(skipped["status"], "error");
+    assert_eq!(skipped["outcome"], "read_required");
+    assert_eq!(skipped["repeatSkipped"], true);
+    assert_eq!(skipped["changed"], false);
+    assert!(skipped["guidance"].as_str().unwrap().contains("remaining work"));
+    assert_eq!(result(&requests[6])["status"], "succeeded");
+    let mut activities = Vec::new();
+    while let Ok(items) = updates.try_recv() {
+        activities = items;
+    }
+    assert_eq!(activities.iter().filter(|a| a.preview.name == "create_directory").count(), 1);
+}
+
+#[tokio::test]
+async fn a_fresh_read_allows_a_follow_up_write_to_the_same_file() {
+    let f = Fixture::new();
+    let mut session = f.store.load_session("s").unwrap();
+    session["revision"] = json!(2);
+    session["approvalMode"] = json!("full");
+    f.store.save_session(session).unwrap();
+    let (endpoint, server) = server(vec![
+        tool("write_file", json!({"path":"a.txt","content":"first"})),
+        tool("write_file", json!({"path":"a.txt","content":"second"})),
+        tool("read_file", json!({"path":"./a.txt"})),
+        tool("write_file", json!({"path":"a.txt","content":"second"})),
+        finished(),
+    ]);
+    let reply = run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "rewrite-after-read", &endpoint, &messages(), false, Arc::new(|_| {}),
+    ).await.unwrap();
+    assert_eq!(fs::read_to_string(f.project.join("a.txt")).unwrap(), "second");
+    assert_eq!(reply.activities.iter().map(|a| a.status.as_str()).collect::<Vec<_>>(),
+        ["succeeded", "error", "succeeded", "succeeded"]);
+    let requests = server.join().unwrap();
+    assert_eq!(result(&requests[2])["outcome"], "read_required");
+    assert_eq!(result(&requests[2])["status"], "error");
+    assert_eq!(result(&requests[2])["changed"], false);
+    assert_eq!(result(&requests[4])["status"], "succeeded");
+}
+
+#[tokio::test]
+async fn productive_turn_continues_past_the_old_round_and_batch_limits() {
+    let f = Fixture::new();
+    let mut responses = Vec::new();
+    for round in 0..105 {
+        responses.push(tool("read_file", json!({"path":format!("round-{round}.txt")})));
+        fs::write(f.project.join(format!("round-{round}.txt")), "ordinary content").unwrap();
+    }
+    let batch: Vec<_> = (0..9).map(|index| {
+        let path = format!("batch-{index}.txt");
+        fs::write(f.project.join(&path), "batch content").unwrap();
+        json!({"function":{"name":"read_file","arguments":{"path":path}}})
+    }).collect();
+    responses.push(json!({"message":{"role":"assistant","tool_calls":batch},"done":true}));
+    responses.push(finished());
+    let (endpoint, server) = server(responses);
+    let reply = run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "many-tools", &endpoint, &messages(), false, Arc::new(|_| {}),
+    ).await.unwrap();
+    assert_eq!(reply.activities.len(), 114);
+    assert!(reply.activities.iter().all(|activity| activity.status == "succeeded"));
+    assert_eq!(server.join().unwrap().len(), 107);
+}
+
+#[tokio::test]
+async fn existing_folder_reports_a_noop_and_leaves_conflicts_and_scope_denials_distinct() {
+    let f = Fixture::new();
+    fs::create_dir(f.project.join("layouts")).unwrap();
+    std::os::unix::fs::symlink(f.project.join("layouts"), f.project.join("link")).unwrap();
+    let gate = PermissionGate::default();
+    let runtime = AgentRuntime::default();
+    let (endpoint, server) = server(vec![
+        tool("create_directory", json!({"path":"layouts"})),
+        tool("create_directory", json!({"path":"a.txt"})),
+        tool("create_directory", json!({"path":"link"})),
+        finished(),
+    ]);
+    let reply = tokio::time::timeout(Duration::from_secs(8), run(
+        &f.store, &gate, &runtime, "main", "s", "existing-directory", &endpoint,
+        &messages(), false, Arc::new(|_| {}),
+    )).await.unwrap().unwrap();
+    assert_eq!(reply.activities.iter().map(|a| a.status.as_str()).collect::<Vec<_>>(),
+        ["succeeded", "error", "blocked"]);
+    assert_eq!(reply.activities[0].output, "Folder already exists.");
+    assert_eq!(fs::read_to_string(f.project.join("a.txt")).unwrap(), "old");
+    let requests = server.join().unwrap();
+    assert_eq!(result(&requests[1])["outcome"], "already_exists");
+    assert_eq!(result(&requests[1])["changed"], false);
+    assert_eq!(result(&requests[2])["status"], "error");
+    assert_eq!(result(&requests[3])["status"], "blocked");
+}
+#[tokio::test]
+async fn directory_parent_file_reports_the_conflict_then_allows_a_corrected_path() {
+    let f = Fixture::new();
+    let directory = "backend/storage/tables";
+    let parent_file = "backend/storage/tables/reading_entries";
+    let wrong = "backend/storage/tables/reading_entries/reading_log";
+    let corrected = "backend/storage/tables/reading_log";
+    fs::create_dir_all(f.project.join(directory)).unwrap();
+    fs::write(f.project.join(parent_file), "Keep this file.").unwrap();
+    let mut session = f.store.load_session("s").unwrap();
+    session["revision"] = json!(2);
+    session["approvalMode"] = json!("full");
+    f.store.save_session(session).unwrap();
+    let (endpoint, server) = server(vec![
+        tool("create_directory", json!({"path":wrong})),
+        tool("create_directory", json!({"path":format!("./{wrong}")})),
+        tool("list_files", json!({"path":directory})),
+        tool("create_directory", json!({"path":corrected})),
+        finished(),
+    ]);
+    let reply = tokio::time::timeout(Duration::from_secs(5), run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s", "mkdir-parent-file",
+        &endpoint, &messages(), false, Arc::new(|_| {}),
+    )).await.unwrap().unwrap();
+    let requests = server.join().unwrap();
+    let conflict = result(&requests[1]);
+    assert_eq!(conflict["status"], "error");
+    assert_eq!(conflict["outcome"], "parent_is_file");
+    assert_eq!(conflict["blockingFile"], parent_file);
+    assert_eq!(conflict["nextTool"], json!({"name":"list_files","arguments":{"path":directory}}));
+    assert_eq!(result(&requests[2])["repeatSkipped"], true);
+    assert!(result(&requests[3])["output"].as_str().unwrap().contains("reading_entries"));
+    assert_eq!(result(&requests[4])["status"], "succeeded");
+    assert_eq!(reply.activities.iter().filter(|activity| activity.preview.path.as_deref() == Some(wrong)).count(), 1);
+    assert_eq!(reply.activities.len(), 3);
+    assert_eq!(fs::read_to_string(f.project.join(parent_file)).unwrap(), "Keep this file.");
+    assert!(f.project.join(corrected).is_dir());
+}
+
+#[tokio::test]
+async fn colab_gets_repeat_feedback_then_writes_the_next_file() {
+    use crate::services::colab_mcp::ColabMcp;
+    let f = Fixture::new();
+    let mut session = f.store.load_session("s").unwrap();
+    session["revision"] = json!(2);
+    session["approvalMode"] = json!("full");
+    f.store.save_session(session).unwrap();
+    let unchanged = r#"<tool_call>{"name":"write_file","arguments":{"path":"a.txt","content":"old"}}</tool_call>"#;
+    let (colab, requests) = ColabMcp::test_connection(vec![
+        unchanged, unchanged, unchanged, unchanged,
+        r#"<tool_call>{"name":"write_file","arguments":{"path":"next.txt","content":"next step"}}</tool_call>"#,
+        "The next file is ready.",
+    ]);
+    let reply = tokio::time::timeout(Duration::from_secs(5), run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s", "colab-write-feedback",
+        super::AgentModel::Colab(&colab, 0, None), &messages(), false, Arc::new(|_| {}),
+    )).await.unwrap().unwrap();
+    assert_eq!(reply.content, "The next file is ready.");
+    assert_eq!(fs::read_to_string(f.project.join("a.txt")).unwrap(), "old");
+    assert_eq!(fs::read_to_string(f.project.join("next.txt")).unwrap(), "next step");
+    let requests = requests.await.unwrap();
+    let repeat = result(&requests[4]);
+    assert_eq!(repeat["outcome"], "unchanged");
+    assert_eq!(repeat["repeatSkipped"], true);
+    assert_eq!(repeat["changed"], false);
+    assert!(repeat["guidance"].as_str().unwrap().contains("another file"));
+}
+
+#[tokio::test]
+async fn colab_retries_a_context_rejection_without_replaying_the_tool() {
+    use crate::services::{colab_mcp::ColabMcp, models::types::ProbeError};
+    let f = Fixture::new();
+    fs::write(f.project.join("a.txt"), format!("Confirmed file content\n{}", "line\n".repeat(800))).unwrap();
+    let (colab, server) = ColabMcp::test_connection_results(vec![
+        Ok(r#"<tool_call>{"name":"read_file","arguments":{"path":"a.txt"}}</tool_call>"#.into()),
+        Err(ProbeError::new("context_limit", "Colab input exceeded its context window.")),
+        Ok("Finished from the compact context.".into()),
+    ]);
+    let reply = tokio::time::timeout(Duration::from_secs(8), run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s", "context-retry",
+        super::AgentModel::Colab(&colab, 0, None), &messages(), false, Arc::new(|_| {}),
+    )).await.unwrap().unwrap();
+    assert_eq!(reply.content, "Finished from the compact context.");
+    assert_eq!(reply.activities.iter().filter(|item| item.preview.name == "read_file").count(), 1);
+    let wire = server.await.unwrap();
+    let rejected = wire[1]["messages"].to_string();
+    let recovered = wire[2]["messages"].to_string();
+    assert!(recovered.contains("Confirmed file content"));
+    assert!(recovered.contains("a.txt"));
+    assert!(!recovered.contains("tool_calls"));
+    assert!(recovered.len() < rejected.len());
+}
+
+#[tokio::test]
+async fn colab_gpu_uses_the_project_permission_gate_and_receives_each_tool_result() {
+    use crate::services::colab_mcp::ColabMcp;
+    for approved in [true, false] {
+        let f = Fixture::new();
+        let gate = PermissionGate::default();
+        let runtime = AgentRuntime::default();
+        let (colab, server) = ColabMcp::test_connection(vec![
+            r#"<tool_call>{"name":"write_file","arguments":{"path":"a.txt","content":"blocked batch"}}</tool_call><tool_call>"#.to_owned(),
+            r#"<think>Check approval before writing.</think><tool_call>{"name":"write_file","arguments":{"path":"a.txt","content":"new"}}</tool_call>"#.into(),
+            r#"<tool_call>{"name":"read_file","arguments":{"path":"a.txt"}}</tool_call>"#.into(),
+            "Finished using the actual tool result.".into(),
+        ]);
+        let (publish, mut updates) = port();
+        let messages = messages();
+        let (reply, ()) = tokio::time::timeout(Duration::from_secs(8), async {
+            tokio::join!(
+                run(&f.store, &gate, &runtime, "main", "s", "r",
+                    super::AgentModel::Colab(&colab, 0, None), &messages, true, publish),
+                async {
+                    let item = pending(&mut updates).await;
+                    assert!(item.preview.diff.unwrap().contains("+new"));
+                    assert_eq!(fs::read_to_string(f.project.join("a.txt")).unwrap(), "old");
+                    runtime.respond(&f.store, &gate, "main", "s", "r", &item.id, approved).unwrap();
+                }
+            )
+        }).await.unwrap();
+        let reply = reply.unwrap();
+        assert_eq!(reply.activities.len(), 3);
+        assert_eq!(reply.activities[0].preview.name, "list_files");
+        assert_eq!(reply.activities[0].preview.path.as_deref(), Some("."));
+        assert_eq!(reply.model_id, crate::services::colab_mcp::MODEL_ID);
+        assert_eq!(reply.thinking.as_deref(), Some("Check approval before writing."));
+        assert_eq!(reply.content, "Finished using the actual tool result.");
+        let expected = if approved { "new" } else { "old" };
+        assert_eq!(fs::read_to_string(f.project.join("a.txt")).unwrap(), expected);
+        let requests = server.await.unwrap();
+        assert_eq!(requests.len(), 4);
+        assert!(requests[0]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("a.txt"));
+        assert_eq!(requests[0]["thinking"], true);
+        assert_eq!(requests[1]["thinking"], true);
+        assert!(requests[1]["messages"][0]["content"].as_str().unwrap().contains("no tool ran"));
+        assert!(!requests[1]["messages"].as_array().unwrap().iter().any(|message| message["role"] == "tool"));
+        assert_eq!(result(&requests[2])["status"], if approved { "succeeded" } else { "denied" });
+        assert!(result(&requests[3])["output"].as_str().unwrap().contains(expected));
+    }
+}
+
+#[tokio::test]
+async fn colab_survey_lists_existing_child_directories_before_sending_the_first_model_request() {
+    use crate::services::colab_mcp::ColabMcp;
+    let f = Fixture::new();
+    fs::create_dir_all(f.project.join("frontend/assets/icons")).unwrap();
+    fs::write(f.project.join("frontend/assets/logo.svg"), "sample").unwrap();
+    fs::create_dir(f.project.join("frontend/.git")).unwrap();
+    std::os::unix::fs::symlink(f.project.join("frontend/assets"), f.project.join("frontend/link")).unwrap();
+    let gate = PermissionGate::default();
+    let runtime = AgentRuntime::default();
+    let (colab, model) = ColabMcp::test_connection(vec!["Đã xem cấu trúc dự án."]);
+    let reply = tokio::time::timeout(Duration::from_secs(8), run(
+        &f.store, &gate, &runtime, "main", "s", "survey", super::AgentModel::Colab(&colab, 0, None),
+        &messages(), false, Arc::new(|_| {}),
+    )).await.unwrap().unwrap();
+    assert_eq!(reply.activities.iter().map(|step| step.preview.path.as_deref().unwrap()).collect::<Vec<_>>(),
+        [".", "frontend", "frontend/assets"]);
+    let requests = model.await.unwrap();
+    let observations = requests[0]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap();
+    assert!(observations.contains("frontend/assets/icons/"));
+    assert!(observations.contains("frontend/assets/logo.svg"));
+    assert!(!observations.contains("frontend/.git") && !observations.contains("frontend/link"));
+}
+
+#[tokio::test]
+async fn colab_requests_parent_approval_before_child_and_respects_denial() {
+    use crate::services::colab_mcp::ColabMcp;
+    for approved in [true, false] {
+        let f = Fixture::new();
+        let gate = PermissionGate::default();
+        let runtime = AgentRuntime::default();
+        let (colab, server) = ColabMcp::test_connection(vec![
+            "I'll create the core directory next.\n<tool_call>{\"name\":\"create_directory\",\"arguments\":{\"path\":\"frontend/core\"}}</tool_call>",
+            "Finished checking the folder result.",
+        ]);
+        let (publish, mut updates) = port();
+        let mut turns = messages();
+        turns.last_mut().unwrap().code_mode = approved;
+        let (reply, ()) = tokio::time::timeout(Duration::from_secs(8), async {
+            tokio::join!(
+                run(&f.store, &gate, &runtime, "main", "s", "r", super::AgentModel::Colab(&colab, 0, None), &turns, false, publish),
+                async {
+                    let parent = pending(&mut updates).await;
+                    assert_eq!(parent.preview.path.as_deref(), Some("frontend"));
+                    assert!(!f.project.join("frontend").exists());
+                    runtime.respond(&f.store, &gate, "main", "s", "r", &parent.id, approved).unwrap();
+                    if approved {
+                        loop {
+                            let child = pending(&mut updates).await;
+                            if child.id == parent.id {
+                                continue;
+                            }
+                            assert_eq!(child.preview.path.as_deref(), Some("frontend/core"));
+                            assert!(f.project.join("frontend").is_dir());
+                            assert!(!f.project.join("frontend/core").exists());
+                            runtime.respond(&f.store, &gate, "main", "s", "r", &child.id, true).unwrap();
+                            break;
+                        }
+                    }
+                }
+            )
+        }).await.unwrap();
+        let reply = reply.unwrap();
+        assert_eq!(reply.content, "Finished checking the folder result.");
+        assert_eq!(f.project.join("frontend").exists(), approved);
+        assert_eq!(f.project.join("frontend/core").exists(), approved);
+        let requests = server.await.unwrap();
+        assert!(requests[0]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("a.txt"));
+        assert_eq!(result(&requests[1])["status"], if approved { "succeeded" } else { "denied" });
+        let results = requests[1]["messages"].as_array().unwrap().iter().filter(|turn| turn["role"] == "tool").count();
+        assert_eq!(results, 1, "the model receives one result for its original call");
+    }
+}
+#[tokio::test]
 async fn native_model_write_waits_for_exact_owner_approval_then_returns_real_result() {
     let f = Fixture::new();
     let gate = PermissionGate::default();
@@ -170,6 +560,147 @@ async fn native_model_write_waits_for_exact_owner_approval_then_returns_real_res
         .contains("Ask for approval"));
     assert_eq!(result(&requests[1])["status"], "succeeded");
 }
+#[tokio::test]
+async fn edit_mismatch_is_an_error_and_matching_config_allows_the_next_file() {
+    let f = Fixture::new();
+    let config = f.project.join("config.json");
+    let original = "{\"port\": 8000, \"sampling_interval\": 5}";
+    fs::write(&config, original).unwrap();
+    let (endpoint, server) = server(vec![
+        tool("read_file", json!({"path":"config.json"})),
+        tool("edit_file", json!({"path":"config.json","old_string":"\"sampling_interval\": 10","new_string":"\"sampling_interval\": 15"})),
+        tool("edit_file", json!({"path":"config.json","old_string":"\"sampling_interval\": 10","new_string":"\"sampling_interval\": 5"})),
+        tool("read_file", json!({"path":"a.txt"})),
+        finished(),
+    ]);
+    let reply = run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "edit-config", &endpoint, &messages(), false, Arc::new(|_| {}),
+    ).await.unwrap();
+    assert_eq!(fs::read_to_string(config).unwrap(), original);
+    assert_eq!(reply.activities.iter().map(|a| a.status.as_str()).collect::<Vec<_>>(),
+        ["succeeded", "error", "succeeded", "succeeded"]);
+    let requests = server.join().unwrap();
+    let failed = result(&requests[2]);
+    assert_eq!(failed["outcome"], "edit_text_not_found");
+    assert_eq!(failed["changed"], false);
+    assert!(failed["error"].as_str().unwrap().contains("old_string"));
+    let unchanged = result(&requests[3]);
+    assert_eq!(unchanged["outcome"], "unchanged");
+    assert_eq!(unchanged["changed"], false);
+    assert!(unchanged["guidance"].as_str().unwrap().contains("next"));
+}
+
+#[tokio::test]
+async fn model_reads_edits_after_approval_and_verifies_persisted_text() {
+    let f = Fixture::new();
+    let path = f.project.join("a.txt");
+    fs::write(&path, "prefix\nold\nsuffix\n").unwrap();
+    let gate = PermissionGate::default();
+    let runtime = AgentRuntime::default();
+    let (endpoint, server) = server(vec![
+        tool("edit_file", json!({"path":"a.txt","old_string":"old","new_string":"new"})),
+        tool("read_file", json!({"path":"./a.txt","offset":2,"limit":1})),
+        tool("edit_file", json!({"path":"a.txt","old_string":"old","new_string":"new"})),
+        tool("read_file", json!({"path":"a.txt","offset":2,"limit":1})),
+        finished(),
+    ]);
+    let (publish, mut updates) = port();
+    let turns = messages();
+    let (reply, ()) = tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::join!(
+            run(&f.store, &gate, &runtime, "main", "s", "r", &endpoint, &turns, false, publish),
+            async {
+                let item = pending(&mut updates).await;
+                assert_eq!(item.preview.name, "edit_file");
+                let diff = item.preview.diff.unwrap();
+                assert!(diff.contains("@@ -2,1 +2,1 @@\n-old\n+new\n"));
+                assert_eq!(fs::read_to_string(&path).unwrap(), "prefix\nold\nsuffix\n");
+                runtime.respond(&f.store, &gate, "main", "s", "r", &item.id, true).unwrap();
+            }
+        )
+    }).await.unwrap();
+    let reply = reply.unwrap();
+    assert_eq!(reply.activities.len(), 4);
+    assert_eq!(reply.activities[0].status, "error");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "prefix\nnew\nsuffix\n");
+    let requests = server.join().unwrap();
+    assert_eq!(result(&requests[1])["outcome"], "read_required");
+    assert!(result(&requests[2])["output"].as_str().unwrap().starts_with("2\told\n"));
+    assert_eq!(result(&requests[3])["verified"], true);
+    assert!(result(&requests[4])["output"].as_str().unwrap().starts_with("2\tnew\n"));
+}
+
+#[tokio::test]
+#[ignore = "Requires a user-authorized Ollama server and Qwen"]
+async fn live_qwen_reads_edits_and_verifies_two_files_without_rewriting() {
+    let fixture = Fixture::new();
+    let expected = [("a.txt", "color=blue\nkeep=first\n"), ("b.txt", "color=blue\nkeep=second\n")];
+    fs::write(fixture.project.join("a.txt"), "color=red\nkeep=first\n").unwrap();
+    fs::write(fixture.project.join("b.txt"), "color=red\nkeep=second\n").unwrap();
+    let endpoint = ChatEndpoint {
+        connection: ConnectionConfig {
+            protocol: "ollama".into(),
+            base_url: std::env::var("APEX_QWEN_TEST_BASE_URL").expect("Set the Ollama base URL"),
+            auth: "none".into(),
+            api_key: String::new(),
+        },
+        model_id: std::env::var("APEX_QWEN_TEST_MODEL").unwrap_or_else(|_| "qwen3:8b".into()),
+        model_name: "Qwen".into(),
+        supports_thinking: true,
+    };
+    let gate = PermissionGate::default();
+    let runtime = AgentRuntime::default();
+    let turns = [ChatTurn {
+        role: "user".into(),
+        content: "Trong a.txt rồi b.txt, đổi color=red thành color=blue. Với từng tệp, gọi read_file trước, rồi edit_file chỉ sửa dòng màu. Nếu kết quả edit_file có verified=true thì Apex đã đọc lại và đối chiếu tệp trên đĩa, hãy chuyển sang tệp tiếp theo. Giữ nguyên dòng keep. Thực thi bằng công cụ rồi trả lời ngắn gọn bằng tiếng Việt.".into(),
+        code_mode: false,
+    }];
+    let (publish, mut updates) = port();
+    let approve = async {
+        let mut seen = std::collections::HashSet::new();
+        while let Some(items) = updates.recv().await {
+            for item in items.into_iter().filter(|item| matches!(item.status.as_str(), "pending" | "succeeded" | "blocked" | "error")) {
+                if !seen.insert((item.id.clone(), item.status.clone())) {
+                    continue;
+                }
+                println!("Qwen {} {} {}", item.status, item.preview.name, item.preview.path.as_deref().unwrap_or(""));
+                if item.status == "pending" {
+                    let allowed = item.preview.name == "edit_file"
+                        && matches!(item.preview.path.as_deref(), Some("a.txt" | "b.txt"))
+                        && item.preview.diff.as_deref().is_some_and(|diff| diff.contains("\n-color=red\n+color=blue\n"));
+                    runtime.respond(&fixture.store, &gate, "main", "s", "live-edit", &item.id, allowed).unwrap();
+                }
+            }
+        }
+    };
+    let (reply, ()) = tokio::time::timeout(Duration::from_secs(300), async {
+        tokio::join!(
+            run(&fixture.store, &gate, &runtime, "main", "s", "live-edit", &endpoint, &turns, false, publish),
+            approve
+        )
+    }).await.expect("Ollama live edit test timed out");
+    let reply = reply.expect("Qwen should complete the requested edits");
+    let actions: Vec<_> = reply.activities.iter()
+        .filter(|item| item.status == "succeeded" && matches!(item.preview.name.as_str(), "read_file" | "edit_file" | "write_file"))
+        .map(|item| (item.preview.name.as_str(), item.preview.path.as_deref().unwrap_or("")))
+        .collect();
+    assert!(actions.windows(2).any(|steps| steps == [("read_file", "a.txt"), ("edit_file", "a.txt")]), "{actions:?}");
+    assert!(actions.windows(2).any(|steps| steps == [("read_file", "b.txt"), ("edit_file", "b.txt")]), "{actions:?}");
+    let edits: Vec<_> = reply.activities.iter().filter(|item| item.preview.name == "edit_file").collect();
+    assert_eq!(edits.len(), 2, "{actions:?}");
+    for (edit, (path, _)) in edits.into_iter().zip(expected) {
+        assert_eq!(edit.preview.path.as_deref(), Some(path));
+        assert_eq!(edit.status, "succeeded");
+        assert_eq!(edit.output, crate::services::agent_tools::FILE_EDIT_VERIFIED);
+    }
+    assert!(!reply.activities.iter().any(|item| item.preview.name == "write_file"));
+    for (path, content) in expected {
+        assert_eq!(fs::read_to_string(fixture.project.join(path)).unwrap(), content);
+    }
+    println!("Qwen completed two verified edits: {:?}", actions);
+}
+
 #[tokio::test]
 async fn reject_never_writes_and_model_receives_denial() {
     let f = Fixture::new();
@@ -293,7 +824,7 @@ async fn approved_command_runs_in_copy_and_model_receives_stdout_and_exit() {
     let f = Fixture::new();
     let gate = PermissionGate::default();
     let runtime = AgentRuntime::default();
-    let command = "printf 'native box result'; printf changed > a.txt; exit 7";
+    let command = "printf 'native box result\\n'; printf 'native box diagnostic\\n' >&2; printf changed > a.txt; exit 7";
     let (endpoint, server) = server(vec![
         tool("run_command", json!({"command":command,"shell":"bash"})),
         finished(),
@@ -320,10 +851,17 @@ async fn approved_command_runs_in_copy_and_model_receives_stdout_and_exit() {
     .unwrap();
     let reply = reply.unwrap();
     assert_eq!(reply.activities[0].exit_code, Some(7));
+    assert_eq!(reply.activities[0].status, "error");
     assert!(reply.activities[0].output.contains("native box result"));
+    assert!(reply.activities[0].output.contains("native box diagnostic"));
     assert_eq!(fs::read_to_string(f.project.join("a.txt")).unwrap(), "old");
     let requests = server.join().unwrap();
-    assert_eq!(result(&requests[1])["exitCode"], 7);
+    let reported = result(&requests[1]);
+    assert_eq!(reported["exitCode"], 7);
+    assert_eq!(reported["status"], "error");
+    let output = reported["output"].as_str().unwrap();
+    assert!(output.contains("native box result"));
+    assert!(output.contains("native box diagnostic"));
 }
 #[tokio::test]
 async fn assisted_mode_writes_and_tests_automatically_but_asks_before_each_delete() {
@@ -734,7 +1272,7 @@ async fn thinking_only_ollama_retries_and_reads_project_via_incremental_tool_res
         .contains("src/auth.ts:1:"));
     assert_eq!(
         result(&requests[4])["output"],
-        "export const handleLogin = () => 'fixture ok';\n"
+        "1\texport const handleLogin = () => 'fixture ok';\n"
     );
     assert_eq!(reply.thinking.as_deref(), Some("I should list files."));
     assert_eq!(
@@ -1109,7 +1647,7 @@ async fn code_mode_executes_python_in_read_only_box_and_returns_only_stdout_to_m
     let f = Fixture::new();
     fs::write(f.project.join(".env"), "SECRET_KEEP_OUT").unwrap();
     let code = "items, before = parallel(lambda: list_files(), lambda: read_file('a.txt'))\nassert 'old' in before[0]['text']\nassert not any(item['path'] == '.env' for item in items)\ntry:\n    open('/workspace/created', 'w')\nexcept OSError:\n    print('workspace is read-only')\nelse:\n    raise RuntimeError('wrote to the box workspace')\n";
-    let (endpoint, server) = server(vec![tool("code_mode", json!({"code":code})), finished()]);
+    let (endpoint, server) = server(vec![tool("code_mode", json!({"language":"python","code":code})), finished()]);
     let (publish, _) = port();
     let reply = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s", "code-test", &endpoint,
         &[ChatTurn{role:"user".into(),content:"Inspect a.txt".into(), code_mode: true}], false, publish).await.unwrap();
@@ -1118,12 +1656,50 @@ async fn code_mode_executes_python_in_read_only_box_and_returns_only_stdout_to_m
     assert!(!f.project.join("created").exists());
     let requests = server.join().unwrap();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0]["tools"].as_array().unwrap().len(), 3);
+    assert_eq!(requests[0]["tools"].as_array().unwrap().len(), 5);
     assert_eq!(requests[0]["tools"][0]["function"]["name"], "code_mode");
-    assert_eq!(requests[0]["tools"][1]["function"]["name"], "write_file");
-    assert_eq!(requests[0]["tools"][2]["function"]["name"], "create_directory");
+    assert_eq!(requests[0]["tools"][0]["function"]["parameters"]["properties"]["language"]["enum"], json!(["python","java"]));
+    assert_eq!(requests[0]["tools"][2]["function"]["name"], "write_file");
+    assert_eq!(requests[0]["tools"][3]["function"]["name"], "edit_file");
+    assert_eq!(requests[0]["tools"][4]["function"]["name"], "create_directory");
     assert_eq!(result(&requests[1])["output"], "workspace is read-only\n");
+    assert_eq!(result(&requests[1])["projectFilesChanged"], false);
     assert!(!requests[1].to_string().contains("SECRET_KEEP_OUT"));
+}
+
+#[tokio::test]
+#[ignore = "requires an installed JDK for Java Code Mode"]
+async fn code_mode_java_reads_snapshot_without_project_writes() {
+    let f = Fixture::new();
+    fs::write(f.project.join(".env"), "test secret").unwrap();
+    let code = r#"
+import java.nio.file.*;
+
+class Main {
+    public static void main(String[] args) throws Exception {
+        if (Files.exists(Path.of(".env"))) throw new AssertionError("unfiltered snapshot");
+        var content = Files.readString(Path.of("a.txt"));
+        try {
+            Files.writeString(Path.of("created.txt"), content);
+            throw new AssertionError("writable snapshot");
+        } catch (FileSystemException expected) {
+            System.out.println("read: " + content);
+        }
+    }
+}
+"#;
+    let (endpoint, server) = server(vec![
+        tool("code_mode", json!({"language":"java","code":code})),
+        finished(),
+    ]);
+    let (publish, _) = port();
+    let messages = [ChatTurn { role: "user".into(), content: "Read a.txt with Java".into(), code_mode: true }];
+    let reply = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s", "java-test", &endpoint, &messages, false, publish).await.unwrap();
+    let activity = &reply.activities[0];
+    assert_eq!(activity.status, "succeeded", "{:?}", activity.error);
+    assert_eq!(activity.preview.shell.as_deref(), Some("java"));
+    assert!(!f.project.join("created.txt").exists());
+    assert_eq!(result(&server.join().unwrap()[1])["output"], "read: old\n");
 }
 
 #[tokio::test]
@@ -1164,12 +1740,34 @@ async fn code_mode_keeps_tool_steps_in_chat_without_putting_them_in_model_input(
 }
 
 #[tokio::test]
-async fn code_mode_syntax_error_gives_model_a_short_retry_instruction() {
+async fn failed_code_mode_preserves_output_and_process_exit_code() {
+    let f = Fixture::new();
+    let code = "import sys\nsys.stdout.write('  stdout line\\n\\n')\nsys.stdout.flush()\nsys.stderr.write('  stderr line\\n')\nraise SystemExit(7)";
+    let (endpoint, server) = server(vec![tool("code_mode", json!({"code":code})), finished()]);
+    let messages = [ChatTurn { role:"user".into(), content:"Inspect the project".into(), code_mode:true }];
+    let reply = run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "raw-code-mode-log", &endpoint, &messages, false, Arc::new(|_| {}),
+    ).await.unwrap();
+    let activity = &reply.activities[0];
+    assert_eq!(activity.status, "error");
+    assert_eq!(activity.exit_code, Some(7));
+    assert_eq!(activity.output, "  stdout line\n\n  stderr line\n");
+    let requests = server.join().unwrap();
+    let reported = result(&requests[1]);
+    assert_eq!(reported["status"], "error");
+    assert_eq!(reported["exitCode"], 7);
+    assert_eq!(reported["output"], activity.output);
+}
+
+#[tokio::test]
+async fn code_mode_errors_guide_model_to_native_write() {
     let f = Fixture::new();
     let gate = PermissionGate::default();
     let runtime = AgentRuntime::default();
     let (endpoint, server) = server(vec![
         tool("code_mode", json!({"code": r#"write_file('index.html', '<p>private source marker</p>')\nprint('drafted')"#})),
+        tool("code_mode", json!({"code":"write_file('index.html', '<p>private runtime source</p>')"})),
         tool("write_file", json!({"path":"index.html","content":"<p>Hello</p>"})),
         finished(),
     ]);
@@ -1190,10 +1788,15 @@ async fn code_mode_syntax_error_gives_model_a_short_retry_instruction() {
     assert_eq!(reply.activities[0].status, "error");
     let requests = server.join().unwrap();
     let first = result(&requests[1]);
-    let diagnostic = first["error"].as_str().unwrap();
+    let diagnostic = first["output"].as_str().unwrap();
     assert!(diagnostic.contains("Python syntax error on line 1"), "{diagnostic}");
     assert!(diagnostic.contains("Retry code_mode"), "{diagnostic}");
     assert!(!diagnostic.contains("private source marker"));
+    let second = result(&requests[2]);
+    let diagnostic = second["output"].as_str().unwrap();
+    assert!(diagnostic.contains("Call the native write_file tool directly"), "{diagnostic}");
+    assert!(!diagnostic.contains("private runtime source"));
+
     assert_eq!(fs::read_to_string(f.project.join("index.html")).unwrap(), "<p>Hello</p>");
 }
 
@@ -1216,7 +1819,7 @@ Path('/workspace/index.html').write_text('<h1>Hello</h1>')
     assert!(!f.project.join("index.html").exists());
     let requests = server.join().unwrap();
     assert_eq!(result(&requests[1])["status"], "error");
-    assert!(result(&requests[1])["error"].as_str().unwrap().contains("Read-only file system"));
+    assert!(result(&requests[1])["output"].as_str().unwrap().contains("Read-only file system"));
 }
 
 #[tokio::test]
@@ -1301,8 +1904,115 @@ async fn code_mode_creates_directory_then_writes_file_after_separate_approvals()
         tool["function"]["name"] == "write_file" && tool["function"]["parameters"]["required"] == json!(["path","content"])));
     assert_eq!(requests[0]["think"], true);
     assert!(requests[1..].iter().all(|request| request["think"] == false));
-    assert_eq!(requests[0]["tools"][1]["function"]["name"], "write_file");
-    assert_eq!(requests[0]["tools"][2]["function"]["name"], "create_directory");
+    assert_eq!(requests[0]["tools"][2]["function"]["name"], "write_file");
+    assert_eq!(requests[0]["tools"][4]["function"]["name"], "create_directory");
     assert_eq!(result(&requests[1])["status"], "succeeded");
     assert_eq!(result(&requests[2])["status"], "succeeded");
+}
+
+#[tokio::test]
+async fn code_mode_stops_repeating_an_empty_box_run() {
+    let f = Fixture::new();
+    let draft = tool("code_mode", json!({"code": "html = '<h1>Draft</h1>'"}));
+    let (endpoint, server) = server(vec![draft.clone(), draft.clone(), draft]);
+    let (publish, mut updates) = port();
+    let messages = [ChatTurn {
+        role: "user".into(),
+        content: "Create index.html".into(),
+        code_mode: true,
+    }];
+    let outcome = run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "s", "empty-box-repeat", &endpoint, &messages, false, publish,
+    ).await;
+    assert_eq!(outcome.unwrap_err().code, "code_mode_stalled");
+    assert!(!f.project.join("index.html").exists());
+    let mut last = Vec::new();
+    while let Ok(activities) = updates.try_recv() {
+        last = activities;
+    }
+    assert_eq!(last.len(), 2);
+    assert_eq!(last[0].status, "succeeded");
+    assert_eq!(last[1].status, "blocked");
+    let requests = server.join().unwrap();
+    assert_eq!(result(&requests[1])["projectFilesChanged"], false);
+    assert!(result(&requests[1])["guidance"].as_str().unwrap().contains("write_file"));
+    assert_eq!(result(&requests[2])["status"], "blocked");
+}
+
+#[tokio::test]
+async fn code_mode_repeat_warning_still_allows_an_approved_native_write() {
+    let f = Fixture::new();
+    let gate = PermissionGate::default();
+    let runtime = AgentRuntime::default();
+    let draft = tool("code_mode", json!({"code": "html = '<h1>Draft</h1>'"}));
+    let (endpoint, server) = server(vec![
+        draft.clone(),
+        draft,
+        tool("write_file", json!({"path":"index.html","content":"<h1>Saved</h1>"})),
+        finished(),
+    ]);
+    let (publish, mut updates) = port();
+    let messages = [ChatTurn {
+        role: "user".into(),
+        content: "Create index.html".into(),
+        code_mode: true,
+    }];
+    let (reply, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(
+            run(&f.store, &gate, &runtime, "main", "s", "recover-box-repeat",
+                &endpoint, &messages, false, publish),
+            async {
+                let item = pending(&mut updates).await;
+                assert!(!f.project.join("index.html").exists());
+                runtime.respond(&f.store, &gate, "main", "s", "recover-box-repeat",
+                    &item.id, true).unwrap();
+            }
+        )
+    }).await.unwrap();
+    let reply = reply.unwrap();
+    assert_eq!(reply.activities.iter().map(|a| a.status.as_str()).collect::<Vec<_>>(),
+        ["succeeded", "blocked", "succeeded"]);
+    assert_eq!(fs::read_to_string(f.project.join("index.html")).unwrap(), "<h1>Saved</h1>");
+    assert_eq!(server.join().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn folder_scope_errors_show_attempted_paths_and_let_model_correct_them() {
+    let f = Fixture::new();
+    let gate = PermissionGate::default();
+    let runtime = AgentRuntime::default();
+    let (endpoint, server) = server(vec![
+        tool("create_directory", json!({"path":"/workspace/frontend"})),
+        tool("create_directory", json!({"path":"frontend/src"})),
+        tool("create_directory", json!({"path":"frontend"})),
+        finished(),
+    ]);
+    let (publish, mut updates) = port();
+    let messages = [ChatTurn {
+        role: "user".into(), content: "Create the frontend folder".into(), code_mode: true,
+    }];
+    let (reply, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(
+            run(&f.store, &gate, &runtime, "main", "s", "folder-scope", &endpoint,
+                &messages, false, publish),
+            async {
+                let item = pending(&mut updates).await;
+                assert_eq!(item.preview.path.as_deref(), Some("frontend"));
+                assert!(!f.project.join("frontend").exists());
+                runtime.respond(&f.store, &gate, "main", "s", "folder-scope", &item.id, true).unwrap();
+            },
+        )
+    }).await.unwrap();
+    let activities = reply.unwrap().activities;
+    assert_eq!(activities[0].preview.path.as_deref(), Some("/workspace/frontend"));
+    assert_eq!(activities[0].error.as_deref(),
+        Some("Use a project-relative path, such as frontend. Absolute paths are blocked."));
+    assert_eq!(activities[1].preview.path.as_deref(), Some("frontend/src"));
+    assert_eq!(activities[1].error.as_deref(),
+        Some("The requested project path does not exist. Create any missing parent folder first."));
+    assert!(f.project.join("frontend").is_dir());
+    let requests = server.join().unwrap();
+    assert_eq!(result(&requests[1])["error"], activities[0].error.as_deref().unwrap());
+    assert_eq!(result(&requests[2])["error"], activities[1].error.as_deref().unwrap());
 }

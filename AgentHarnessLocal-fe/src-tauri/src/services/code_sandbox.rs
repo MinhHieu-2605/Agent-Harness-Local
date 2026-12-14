@@ -1,8 +1,8 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Box Linux mỗi lần chạy: workspace sao chép, root/mạng/PID riêng ===
-use super::code_snapshot;
+use super::{code_mode::Language, code_snapshot};
 use crate::config::{
     CODE_BOX_CACHE, CODE_BOX_ORPHAN_GRACE_SECS, CODE_BOX_PYTHON_ALIAS, CODE_BOX_SYSTEM_PYTHON3,
-    TERMINAL_SHELL_GATE,
+    CODE_MODE_JAVA_OPTIONS, TERMINAL_SHELL_GATE,
 };
 use portable_pty::CommandBuilder;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -162,16 +162,25 @@ impl CodeSandbox {
         self.box_command(bwrap, runtime, shell, extension, script, None)
     }
     pub(super) fn orchestration_command(
-        &self, bwrap: &Path, runtime: &Path, source: &str,
+        &self, bwrap: &Path, runtime: &Path, language: Language, source: &str,
     ) -> Result<(std::process::Command, fs::File), String> {
-        let worker = self.control.join("worker.py");
-        let program = self.control.join("program.py");
-        let trace = self.control.join("trace.jsonl");
-        fs::write(&worker, include_str!("code_mode_worker.py")).map_err(|error| error.to_string())?;
-        fs::write(&program, source).map_err(|error| error.to_string())?;
+        let (extension, script) = match language {
+            Language::Python => {
+                fs::write(self.control.join("worker.py"), include_str!("code_mode_worker.py"))
+                    .map_err(|error| error.to_string())?;
+                ("py", "worker.py")
+            }
+            Language::Java => ("java", "Main.java"),
+        };
+        let program = match language {
+            Language::Python => "program.py",
+            Language::Java => script,
+        };
+        fs::write(self.control.join(program), source).map_err(|error| error.to_string())?;
         let trace_file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600)
-            .open(&trace).map_err(|error| error.to_string())?;
-        let builder = self.box_command(bwrap, runtime, "bash", "py", Path::new("/run/apex-runtime/worker.py"), Some([&worker, &program, &trace]))?;
+            .open(self.control.join("trace.jsonl")).map_err(|error| error.to_string())?;
+        let script = Path::new("/run/apex-runtime").join(script);
+        let builder = self.box_command(bwrap, runtime, "bash", extension, &script, Some(language))?;
         let argv = builder.get_argv();
         let mut command = std::process::Command::new(&argv[0]);
         command.args(&argv[1..]).env_clear();
@@ -179,7 +188,7 @@ impl CodeSandbox {
     }
     fn box_command(
         &self, bwrap: &Path, runtime: &Path, shell: &str, extension: &str,
-        script: &Path, orchestration: Option<[&Path; 3]>,
+        script: &Path, orchestration: Option<Language>,
     ) -> Result<CommandBuilder, String> {
         let runtime = runtime.canonicalize().map_err(|e| e.to_string())?;
         let mut command = if orchestration.is_some() {
@@ -239,15 +248,21 @@ impl CodeSandbox {
         command.arg(if orchestration.is_some() { "--ro-bind" } else { "--bind" });
         command.arg(&self.workspace);
         command.arg("/workspace");
-        if let Some([worker, program, trace]) = orchestration {
-            for (source, destination) in [(worker, "/run/apex-runtime/worker.py"), (program, "/run/apex-runtime/program.py")] {
+        if let Some(language) = orchestration {
+            let sources: &[&str] = match language {
+                Language::Python => &["worker.py", "program.py"],
+                Language::Java => &["Main.java"],
+            };
+            for source in sources {
                 command.arg("--ro-bind");
-                command.arg(source);
-                command.arg(destination);
+                command.arg(self.control.join(source));
+                command.arg(format!("/run/apex-runtime/{source}"));
             }
-            command.arg("--bind");
-            command.arg(trace);
-            command.arg("/run/apex-runtime/trace.jsonl");
+            if matches!(language, Language::Python) {
+                command.arg("--bind");
+                command.arg(self.control.join("trace.jsonl"));
+                command.arg("/run/apex-runtime/trace.jsonl");
+            }
         }
         for name in ["passwd", "group"] {
             command.arg("--ro-bind");
@@ -261,7 +276,26 @@ impl CodeSandbox {
             "ps1" => "pwsh",
             _ => "bash",
         };
-        let inside = if shell == "powershell" {
+        let inside = if matches!(orchestration, Some(Language::Java)) {
+            command.arg("--ro-bind");
+            command.arg(&runtime);
+            command.arg("/run/apex-java");
+            // Debian and Ubuntu JDKs link their VM configuration into /etc.
+            if let Ok(config) = fs::read_link(runtime.join("lib/jvm.cfg")) {
+                if let Some(directory) = config.parent().filter(|dir| {
+                    dir.parent() == Some(Path::new("/etc"))
+                        && fs::symlink_metadata(dir).is_ok_and(|metadata| metadata.is_dir())
+                        && dir.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+                            name.starts_with("java-") && name.ends_with("-openjdk")
+                        })
+                }) {
+                    command.arg("--ro-bind-try");
+                    command.arg(directory);
+                    command.arg(directory);
+                }
+            }
+            PathBuf::from("/run/apex-java/bin/java")
+        } else if shell == "powershell" {
             command.arg("--ro-bind");
             command.arg(
                 runtime
@@ -318,13 +352,14 @@ impl CodeSandbox {
                 command.arg("-u");
                 if orchestration.is_some() { command.arg("-I"); }
             }
+            "java" => command.args(CODE_MODE_JAVA_OPTIONS),
             "ps1" => {
                 command.args(["-NoLogo", "-NoProfile", "-File"]);
             }
             _ => {}
         }
         command.arg(script);
-        if orchestration.is_some() { command.arg("/run/apex-runtime/program.py"); }
+        if matches!(orchestration, Some(Language::Python)) { command.arg("/run/apex-runtime/program.py"); }
         Ok(command)
     }
 }

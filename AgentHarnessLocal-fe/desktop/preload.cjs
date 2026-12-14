@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('desktop', {
   toggleMaximizeWindow: (target) => ipcRenderer.invoke('window:toggle-maximize', target),
   closeWindow: (target) => ipcRenderer.invoke('window:close', target),
   getWindowState: (target) => ipcRenderer.invoke('window:get-state', target),
+  openColab: (notebookId) => ipcRenderer.invoke('window:open-colab', notebookId),
   onWindowState: (callback) => {
     const listener = (_event, state) => callback(state);
     ipcRenderer.on('window:state', listener);

@@ -1,0 +1,164 @@
+.colab-page {
+  max-width: var(--size-chat-content);
+  margin-inline: auto;
+  padding: clamp(var(--space-dialog), 6vw, 72px) var(--space-dialog);
+}
+.colab-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-dialog);
+  margin-bottom: var(--space-dialog);
+}
+.colab-heading .colab-logo {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  padding: var(--space-2);
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--radius-dialog);
+  background: var(--color-surface-raised);
+}
+.colab-heading h1 { font-size: calc(var(--font-chat-title) + 8px); font-weight: 600; }
+.colab-launch { justify-self: start; text-decoration: none; white-space: nowrap; }
+.colab-launch > .icon { width: var(--size-icon-small); height: var(--size-icon-small); }
+.colab-page p { color: var(--color-secondary); line-height: 1.5; }
+.colab-heading p { margin-top: var(--space-2); }
+.colab-notebook,
+.colab-model-check {
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--radius-dialog);
+  background: var(--color-sidebar);
+}
+.colab-action {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-control-icon);
+  padding: var(--space-dialog);
+}
+.colab-action > .icon { color: var(--color-secondary); }
+.colab-action h2 { font-size: var(--font-body); font-weight: 600; }
+.colab-action p { margin-top: var(--space-2); font-size: var(--font-caption); }
+.colab-action > .ui-button { justify-self: start; text-decoration: none; }
+.colab-action .ui-button > .icon { width: var(--size-icon-small); height: var(--size-icon-small); }
+
+@media (max-width: 660px) {
+  .colab-action { grid-template-columns: auto minmax(0, 1fr); }
+  .colab-action > .ui-button { grid-column: 2; }
+}
+
+.colab-model-check { margin-block-start: var(--space-dialog); }
+.colab-check-body {
+  display: grid;
+  gap: var(--space-3);
+  padding: 0 var(--space-dialog) var(--space-dialog);
+}
+.colab-check-controls { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.colab-check-controls > :first-child { flex: 1 1 220px; min-width: 0; }
+.colab-check-stages {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: hidden;
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--radius-medium);
+}
+.colab-check-stages li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-control-inline);
+}
+.colab-check-stages li + li { border-top: var(--size-border) solid var(--color-border); }
+.colab-check-pass { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--color-success); }
+.colab-check-pass > .icon { width: var(--size-icon-small); height: var(--size-icon-small); }
+.colab-check-body > p, .colab-check-idle { color: var(--color-secondary); font-size: var(--font-caption); }
+
+.colab-notebook-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.colab-notebook-meta {
+  margin-top: var(--space-2);
+  color: var(--color-secondary);
+  font-size: var(--font-caption);
+}
+.colab-mcp-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-control-icon);
+  margin-bottom: var(--space-3);
+  padding: var(--space-3) var(--space-control-inline);
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--radius-medium);
+  background: var(--color-sidebar);
+  font-size: var(--font-caption);
+  color: var(--color-secondary);
+}
+.colab-mcp-status[data-phase="connected"] { color: var(--color-success); }
+.colab-mcp-status[data-phase="error"] .icon,
+.colab-mcp-status[data-phase="disconnected"] .icon { color: var(--color-danger); }
+.colab-mcp-status > .icon { flex: none; width: var(--size-icon-small); height: var(--size-icon-small); }
+.colab-mcp-status > .icon--refresh { color: var(--color-accent-text); }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="off"], [data-motion="reduced"]) .colab-mcp-status > .icon--refresh {
+    animation: colab-connect-spin 1.4s linear infinite;
+  }
+}
+@keyframes colab-connect-spin { to { transform: rotate(1turn); } }
+.colab-mcp-status time { font-variant-numeric: tabular-nums; }
+.colab-mcp-notebook-status { color: var(--color-secondary); }
+.colab-mcp-notebook-status[data-state="error"] { color: var(--color-danger); }
+
+.colab-notebook-cells {
+  display: grid;
+  gap: var(--space-2);
+  padding: 0 var(--space-dialog) var(--space-dialog);
+}
+.colab-cell {
+  min-width: 0;
+  overflow: hidden;
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--radius-medium);
+  background: var(--color-bg);
+}
+.colab-cell > summary,
+.colab-cell-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-control-icon);
+  padding-inline: var(--space-control-inline);
+}
+.colab-cell > summary {
+  min-height: var(--size-control);
+  cursor: pointer;
+  list-style: none;
+}
+.colab-cell > summary::-webkit-details-marker { display: none; }
+.colab-cell > summary:hover { background: var(--color-hover); }
+.colab-cell > summary:focus-visible { outline-offset: calc(-1 * var(--size-focus)); }
+.colab-cell > summary > .icon { width: var(--size-icon-small); height: var(--size-icon-small); color: var(--color-secondary); }
+.colab-cell[open] > summary > .icon { transform: rotate(90deg); }
+.colab-cell-toolbar {
+  border-block: var(--size-border) solid var(--color-border);
+  color: var(--color-secondary);
+  font-size: var(--font-caption);
+}
+.colab-cell-code > pre {
+  margin: 0;
+  padding: var(--space-control-inline);
+  max-height: 360px;
+  overflow: auto;
+}
+
+@media (max-width: 780px) {
+  .colab-heading { grid-template-columns: auto minmax(0, 1fr); }
+  .colab-launch { grid-column: 2; }
+  .colab-notebook > .colab-action { grid-template-columns: auto minmax(0, 1fr); }
+  .colab-notebook-actions { grid-column: 2; }
+}
