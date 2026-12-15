@@ -18,6 +18,58 @@ impl Drop for Sandbox {
     }
 }
 #[test]
+fn workspace_transfer_keeps_collisions_and_moves_only_after_success() {
+    let root = Sandbox::new();
+    fs::create_dir_all(root.0.join("from/sub")).unwrap();
+    fs::create_dir(root.0.join("to")).unwrap();
+    fs::write(root.0.join("from/sub/a.txt"), "copied").unwrap();
+    let mut access = FileAccess::default();
+    let selection = access.grant_workspace(root.0.clone()).unwrap();
+    let id = &selection["workspaceId"];
+    let transfer = |mode, source, dest, keep| access.transfer_workspace_entry(json!({
+        "mode":mode,"sourceWorkspaceId":id,"sourcePath":source,
+        "destinationWorkspaceId":id,"destinationPath":dest,"directory":true,"keepBoth":keep
+    }));
+    assert!(transfer("copy", "from", "from/sub", false).is_err());
+    assert_eq!(transfer("copy", "from", "to", false).unwrap()["status"], "done");
+    assert_eq!(fs::read_to_string(root.0.join("to/from/sub/a.txt")).unwrap(), "copied");
+    assert_eq!(transfer("cut", "from", "to", false).unwrap()["status"], "conflict");
+    assert!(root.0.join("from").exists());
+    let result = transfer("cut", "from", "to", true).unwrap();
+    assert_eq!(result["status"], "done");
+    let moved = result["name"].as_str().unwrap();
+    assert_eq!(fs::read_to_string(root.0.join("to").join(moved).join("sub/a.txt")).unwrap(), "copied");
+    assert!(!root.0.join("from").exists());
+    assert!(root.0.join("to/from/sub/a.txt").exists());
+}
+
+#[test]
+fn workspace_mutations_create_and_rename_without_overwriting_or_following_links() {
+    let root = Sandbox::new();
+    let outside = Sandbox::new();
+    symlink(&outside.0, root.0.join("escape")).unwrap();
+    let mut access = FileAccess::default();
+    let selection = access.grant_workspace(root.0.clone()).unwrap();
+    let id = &selection["workspaceId"];
+    let mutate = |operation, relative, name| access.mutate_workspace_entry(json!({
+        "operation":operation, "workspaceId":id, "relativePath":relative, "name":name, "directory":false
+    }));
+    mutate("create-folder", "", "src").unwrap();
+    mutate("create-file", "src", "notes.txt").unwrap();
+    fs::write(root.0.join("src/notes.txt"), "keep").unwrap();
+    assert!(mutate("create-file", "src", "notes.txt").is_err());
+    assert!(mutate("create-file", "escape", "outside.txt").is_err());
+    assert!(mutate("create-file", "", "../outside.txt").is_err());
+    assert!(mutate("rename", "src/notes.txt", "../outside.txt").is_err());
+    mutate("create-file", "src", "existing.txt").unwrap();
+    assert!(mutate("rename", "src/notes.txt", "existing.txt").is_err());
+    mutate("rename", "src/notes.txt", "renamed.txt").unwrap();
+    assert_eq!(fs::read_to_string(root.0.join("src/renamed.txt")).unwrap(), "keep");
+    assert!(!root.0.join("src/notes.txt").exists());
+    assert!(!outside.0.join("outside.txt").exists());
+}
+
+#[test]
 fn workspace_grant_loads_full_tree_and_keeps_capability_scope() {
     let root = Sandbox::new();
     let outside = Sandbox::new();

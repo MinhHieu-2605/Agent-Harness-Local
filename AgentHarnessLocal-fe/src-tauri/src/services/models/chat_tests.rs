@@ -309,3 +309,32 @@ fn thinking_clock_pauses_between_model_rounds() {
     assert!(stopped.thinking_ms >= thinking.thinking_ms);
     assert_eq!(serde_json::to_value(stopped).unwrap()["thinkingActive"], false);
 }
+
+#[tokio::test]
+async fn model_preview_sends_only_the_current_prompt_and_returns_answer_text() {
+    let (base, requests, server) = fixture("200 OK", json!({
+        "done":true, "message":{"role":"assistant", "content":"Xin chào!", "thinking":"internal"}
+    }));
+    let prompt = "Chào bạn!";
+    let answer = super::model_preview::endpoint(&endpoint(base, "ollama"), prompt, Some(5)).await.unwrap();
+    assert_eq!(answer, "Xin chào!");
+    let request = requests.recv_timeout(Duration::from_secs(3)).unwrap();
+    let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body["model"], "publisher/manual-model:8b");
+    assert_eq!(body["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(body["messages"][0]["role"], "system");
+    assert!(body["messages"][0]["content"].as_str().unwrap().contains("same language"));
+    assert_eq!(body["messages"][1]["content"], prompt);
+    assert_eq!(body["think"], false);
+    assert!(body.get("tools").is_none());
+    server.join().unwrap();
+
+    let (colab, requests) = crate::services::colab_mcp::ColabMcp::test_connection(vec!["Hallo!"]);
+    let answer = super::model_preview::colab(&colab, "Sag Hallo.", Some(5)).await.unwrap();
+    assert_eq!(answer, "Hallo!");
+    let sent = requests.await.unwrap();
+    assert_eq!(sent[0]["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(sent[0]["messages"][1]["content"], "Sag Hallo.");
+    assert_eq!(sent[0]["tools"], json!([]));
+    assert_eq!(sent[0]["thinking"], false);
+}

@@ -14,12 +14,14 @@ interface EditValueDialogProps {
   initialValue: string;
   confirmLabel?: string;
   maxLength?: number;
+  busy?: boolean;
+  error?: string;
   options?: { value: string; label: string }[];
   onConfirm: (value: string) => void;
   onClose: () => void;
 }
 
-export function EditValueDialog({ title, label, initialValue, confirmLabel = 'Save', maxLength, options, onConfirm, onClose }: EditValueDialogProps) {
+export function EditValueDialog({ title, label, initialValue, confirmLabel = 'Save', maxLength, options, busy = false, error, onConfirm, onClose }: EditValueDialogProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
   const t = useTranslation();
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Chỉ lưu bản nháp cho đến khi xác nhận ===
@@ -35,7 +37,7 @@ export function EditValueDialog({ title, label, initialValue, confirmLabel = 'Sa
   // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Chặn tên trống trước khi gửi callback về bên gọi ===
   function handleCancel(event: SyntheticEvent<HTMLDialogElement>) {
     event.preventDefault();
-    onClose();
+    if (!busy) onClose();
   }
 
   function handleChange(event: ChangeEvent<HTMLInputElement>) {
@@ -45,7 +47,7 @@ export function EditValueDialog({ title, label, initialValue, confirmLabel = 'Sa
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitted(true);
-    if (invalid) return;
+    if (invalid || busy) return;
     onConfirm(value.trim());
   }
 
@@ -55,18 +57,19 @@ export function EditValueDialog({ title, label, initialValue, confirmLabel = 'Sa
       <form onSubmit={handleSubmit} noValidate>
         <header className="ui-dialog-heading">
           <h2 id={`${fieldId}-title`}>{t(title)}</h2>
-          <button type="button" className="ui-icon-button" onClick={onClose} aria-label={t("Close dialog")}><Icon name="close" /></button>
+          <button type="button" className="ui-icon-button" onClick={onClose} disabled={busy} aria-label={t("Close dialog")}><Icon name="close" /></button>
         </header>
         <div className="ui-dialog-body">
           <label className={`ui-field${showError ? ' is-invalid' : ''}`} htmlFor={fieldId}>
             <span>{t(label)}</span>
-            {options ? <SelectField id={fieldId} value={value} options={options} onChange={setValue} autoFocus /> : <input className="ui-input" id={fieldId} value={value} maxLength={maxLength} onChange={handleChange} autoFocus aria-invalid={showError} aria-describedby={showError ? `${fieldId}-error` : undefined} />}
+            {options ? <SelectField id={fieldId} value={value} options={options} onChange={setValue} autoFocus /> : <input className="ui-input" id={fieldId} value={value} maxLength={maxLength} onChange={handleChange} disabled={busy} autoFocus aria-invalid={showError} aria-describedby={showError ? `${fieldId}-error` : undefined} />}
           </label>
           {showError && <p className="ui-field-error" id={`${fieldId}-error`} role="alert">{t('Please enter')} {t(label).toLocaleLowerCase(UI_LOCALE)}.</p>}
+          {error && <p className="ui-field-error" role="alert">{t(error)}</p>}
         </div>
         <footer className="ui-dialog-footer">
-          <button className="ui-button" type="button" onClick={onClose}>{t("Cancel")}</button>
-          <button className="ui-button ui-button-primary" type="submit">{t(confirmLabel)}</button>
+          <button className="ui-button" type="button" onClick={onClose} disabled={busy}>{t("Cancel")}</button>
+          <button className="ui-button ui-button-primary" type="submit" disabled={busy}>{t(confirmLabel)}</button>
         </footer>
       </form>
     </dialog>

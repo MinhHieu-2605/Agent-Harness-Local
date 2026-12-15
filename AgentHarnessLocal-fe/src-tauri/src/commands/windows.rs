@@ -41,14 +41,42 @@ pub(super) fn window_action(
     Ok(Value::Null)
 }
 #[tauri::command]
-pub(super) fn has_background_connections(window: Webview, app: AppHandle) -> Result<bool, String> {
+pub(super) fn background_close_action(window: Webview, app: AppHandle) -> Result<&'static str, String> {
     allowed(&window)?;
     if window.label() != "main" {
         return Err("Run Apex Local in the background from the main window.".into());
     }
-    Ok(app.tray_by_id(crate::background::TRAY_ID).is_some()
-        && (app.state::<ColabMcp>().has_live_connection()
-            || app.state::<super::terminal::TerminalRuntime>().sessions.has_live_ssh()))
+    let state = app.state::<NativeState>();
+    let settings = state.store.ui_settings()?;
+    if settings["allowBackgroundRunning"].as_bool() == Some(false) {
+        return Ok("quit");
+    }
+    let targets = state.store.background_ssh_targets(&settings)?;
+    let (keep_ssh, _) = app.state::<super::terminal::TerminalRuntime>().sessions.background_ssh(targets.as_deref())?;
+    let can_hide = app.tray_by_id(crate::background::TRAY_ID).is_some()
+        && (app.state::<ColabMcp>().has_live_connection() || keep_ssh);
+    Ok(if can_hide { "hide" } else { "close" })
+}
+
+#[tauri::command]
+pub(super) async fn hide_apex_in_background(window: Webview, app: AppHandle) -> Result<(), String> {
+    allowed(&window)?;
+    if window.label() != "main" {
+        return Err("Run Apex Local in the background from the main window.".into());
+    }
+    let state = app.state::<NativeState>();
+    let settings = state.store.ui_settings()?;
+    let targets = state.store.background_ssh_targets(&settings)?;
+    window.window().hide().map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app.state::<super::terminal::TerminalRuntime>();
+        let _change = runtime.ssh_profiles_change.lock().map_err(|_| "SSH is busy")?;
+        let (_, disconnect) = runtime.sessions.background_ssh(targets.as_deref())?;
+        for id in disconnect {
+            runtime.sessions.close(&id, true)?;
+        }
+        Ok(())
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -103,10 +131,10 @@ pub(super) fn ui_frame_rate(window:Webview,frame_rate:u16)->Result<(),String>{
 
 // Chỉ người dùng từ UI tin cậy được đưa cửa sổ chính tới cài đặt mô hình.
 #[tauri::command]
-pub(super) fn open_model_settings(window:Webview,app:AppHandle)->Result<(),String>{
+pub(super) fn open_model_settings(window:Webview,app:AppHandle,focus_colab:Option<bool>)->Result<(),String>{
     allowed(&window)?;
     let main=app.get_webview_window("main").ok_or("Main window is closed")?;
-    app.emit_to("main","open-model-settings",()).map_err(|error|error.to_string())?;
+    app.emit_to("main","open-model-settings",focus_colab.unwrap_or_default()).map_err(|error|error.to_string())?;
     main.unminimize().map_err(|error|error.to_string())?;
     main.show().map_err(|error|error.to_string())?;
     main.set_focus().map_err(|error|error.to_string())

@@ -16,6 +16,31 @@ after(async () => { await server?.close(); });
 const noop = () => {};
 const props = { root: null, selectedPath: null, isOpen: true, error: null, onSelectPath: noop, onOpenFolder: noop, onError: noop, onClose: noop };
 
+test('an editable workspace offers creation in the toolbar and actions on tree entries', () => {
+  const root = { kind: 'directory', name: 'repo', path: 'repo', children: [
+    { kind: 'file', name: 'notes.txt', path: 'repo/notes.txt' },
+  ] };
+  const html = renderToStaticMarkup(createElement(FolderWindow, { ...props, root, onMutation: async () => {}, onEditFile: noop }));
+  assert.match(html, /aria-label="New file"/);
+  assert.match(html, /aria-label="New folder"/);
+  assert.match(html, /aria-label="File actions"/);
+  assert.match(html, /aria-keyshortcuts="F2 Delete"/);
+  assert.match(html, /class="file-tree-scroll"[^>]*tabindex="0"/);
+  assert.match(html, /data-tree-entry="repo\/notes\.txt"/);
+  assert.doesNotMatch(html, /Open another folder/);
+});
+
+test('select all targets visible entries while Trash skips descendants of selected folders', async () => {
+  const { visibleFolderEntries, topLevelEntries } = await server.ssrLoadModule('/src/core/utils/folderSelection.util.ts');
+  const notes = { kind: 'file', path: 'repo/src/notes.txt', name: 'notes.txt' };
+  const src = { kind: 'directory', path: 'repo/src', name: 'src', children: [notes] };
+  const readme = { kind: 'file', path: 'repo/README', name: 'README' };
+  const root = { kind: 'directory', path: 'repo', name: 'repo', children: [src, readme] };
+  assert.deepEqual(visibleFolderEntries(root, new Set()), [src, readme]);
+  assert.deepEqual(visibleFolderEntries(root, new Set([src.path])), [src, notes, readme]);
+  assert.deepEqual(topLevelEntries([notes, readme, src]), [readme, src]);
+});
+
 test('cửa sổ render đúng tên thật, dòng đang chọn, cây nhiều cấp và không dùng sprite', () => {
   const root = { kind: 'directory', name: 'My Repo', path: 'My Repo', children: [{ kind: 'directory', name: 'src', path: 'My Repo/src', children: [{ kind: 'file', name: 'main.ts', path: 'My Repo/src/main.ts' }] }] };
   const html = renderToStaticMarkup(createElement(FolderWindow, { ...props, root, selectedPath: 'My Repo/src/main.ts' }));

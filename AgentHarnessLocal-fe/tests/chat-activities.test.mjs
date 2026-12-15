@@ -22,7 +22,7 @@ test('activity-only live partial shows escaped diff and decisions; history and r
  const partial={sessionId:'s',requestId:'r',sequence:1,content:'',thinking:'',modelId:'m',modelName:'Model',activities:[activity()]};
  const props={session:session(),sending:true,partial,models:[],onDraftChange:noop,onApprovalChange:noop,onModelChange:noop,onThinkingChange:noop,onSend:noop,onAddAttachments:noop,onRemoveAttachment:noop};
  const live=renderToStaticMarkup(createElement(ChatWindow,{...props,onRespondApproval:async()=>{},onStop:noop}));
- assert.match(live,/src\/file.ts/);assert.match(live,/Write file/);assert.match(live,/icon--check/);assert.match(live,/icon--close/);assert.match(live,/Waiting for your approval/);assert.doesNotMatch(live,/Receiving response…/);assert.match(live,/Approve once/);assert.match(live,/Reject/);assert.match(live,/&lt;script&gt;/);assert.doesNotMatch(live,/<script>/);assert.match(live,/agent-diff-add/);assert.match(live,/agent-diff-remove/);
+ assert.match(live,/src\/file.ts/);assert.match(live,/write_file/);assert.match(live,/icon--check/);assert.match(live,/icon--close/);assert.match(live,/Waiting for your approval/);assert.doesNotMatch(live,/Receiving response…/);assert.match(live,/Approve once/);assert.match(live,/Reject/);assert.match(live,/&lt;script&gt;/);assert.doesNotMatch(live,/<script>/);assert.match(live,/agent-diff-add/);assert.match(live,/agent-diff-remove/);
  const foreign=renderToStaticMarkup(createElement(ChatWindow,{...props,onRespondApproval:async()=>{},onStop:noop,partial:{...partial,activities:[activity({sessionId:'different'})]}}));assert.doesNotMatch(foreign,/aria-label="Approve once"/);
  const remote=renderToStaticMarkup(createElement(ChatWindow,props));assert.match(remote,/src\/file.ts/);assert.doesNotMatch(remote,/aria-label="Approve once"/);
  const saved=renderToStaticMarkup(createElement(ChatWindow,{...props,sending:false,partial:undefined,onRespondApproval:async()=>{},session:{...session(),messages:[{id:'history',role:'assistant',content:'',activities:[activity()]}]}}));assert.match(saved,/src\/file.ts/);assert.doesNotMatch(saved,/aria-label="Approve once"/);
@@ -67,7 +67,7 @@ test('card buttons dispatch their own operation and decision only on click, lock
 });
 test('activity card renders command, cwd, real output and exit status safely',async()=>{
  const {AgentActivityCard}=await server.ssrLoadModule('/src/components/shared/AgentActivityCard.tsx');const html=renderToStaticMarkup(createElement(AgentActivityCard,{activity:activity({status:'succeeded',preview:{name:'run_command',command:'printf "<unsafe>"',shell:'bash',workingDirectory:'/workspace'},output:'<img src=x onerror=alert(1)>',exitCode:7,error:'<failure>'})}));
- for(const text of ['Run command','bash','/workspace','&lt;unsafe&gt;','&lt;img','Exit code','7','&lt;failure&gt;'])assert.ok(html.includes(text),text);assert.doesNotMatch(html,/<img|aria-label="Approve once"/);
+ for(const text of ['run_command','bash','/workspace','&lt;unsafe&gt;','&lt;img','exitCode: 7','&lt;failure&gt;'])assert.ok(html.includes(text),text);assert.doesNotMatch(html,/<img|aria-label="Approve once"/);
 });
 test('Vietnamese activity cards keep tool output and diagnostics verbatim',async()=>{
  const {AgentActivityCard}=await server.ssrLoadModule('/src/components/shared/AgentActivityCard.tsx');
@@ -75,12 +75,12 @@ test('Vietnamese activity cards keep tool output and diagnostics verbatim',async
  const render=record=>renderToStaticMarkup(createElement(UiLanguageContext.Provider,{value:'vi'},
   createElement(AgentActivityCard,{activity:activity(record)})));
  const folder=render({status:'succeeded',preview:{name:'create_directory'},output:'Folder already exists.'});
- assert.match(folder,/<pre[^>]*>Folder already exists\.<\/pre>/);
+ assert.match(folder,/<pre[^>]*><code>Folder already exists\.<\/code><\/pre>/);
  const failed=render({status:'error',preview:{name:'edit_file'},output:'  stdout\n\n',error:'old_string does not match any text in the file.'});
  assert.match(failed,/>Thất bại</);
  assert.match(failed,/old_string does not match any text in the file\./);
  assert.doesNotMatch(failed,/Không tìm thấy đoạn văn bản cũ/);
- assert.match(failed,/<pre[^>]*>  stdout\n\n<\/pre>/);
+ assert.match(failed,/<pre[^>]*><code>  stdout\n\n<\/code><\/pre>/);
  const message='Read the current file before changing it again. Use edit_file for a targeted change.';
  const readRequired=render({status:'blocked',preview:{name:'write_file'},error:message});
  assert.match(readRequired,/data-status="error"/);
@@ -91,14 +91,14 @@ test('Vietnamese activity cards keep tool output and diagnostics verbatim',async
  assert.match(exited,/data-status="error"/);
  assert.match(exited,/>Thất bại</);
 });
-test('Code Mode activity keeps its English label and highlights Python', async () => {
+test('Code Mode activity puts the actual Python source above the status footer', async () => {
  const {AgentActivityCard} = await server.ssrLoadModule('/src/components/shared/AgentActivityCard.tsx');
  const {UiLanguageContext} = await server.ssrLoadModule('/src/effects/useTranslation.effect.ts');
  const preview = {name:'code_mode',shell:'python',command:'def report():\n    return "<done>"'};
  const html = renderToStaticMarkup(createElement(UiLanguageContext.Provider, {value:'vi'},
   createElement(AgentActivityCard, {activity:activity({status:'succeeded',preview})})));
- assert.match(html, /class="agent-activity-label">Code Mode<\/span>/);
- assert.match(html, /Đã chạy box chỉ đọc/);
+ assert.match(html, /<code>code_mode/);
+ assert.match(html, /hljs-keyword[\s\S]*<footer>[\s\S]*Thành công/);
  assert.doesNotMatch(html, /Đã lưu tệp/);
  assert.match(html, /class="hljs-keyword">def<\/span>/);
  assert.match(html, /class="hljs-keyword">return<\/span>/);
@@ -132,7 +132,7 @@ test('ordinary search activity shows its escaped query in context', async () => 
  const html = renderToStaticMarkup(createElement(AgentActivityCard, {activity:activity({
   status:'succeeded',preview:{name:'search_files',path:'src',query:'<needle>'},
  })}));
- assert.match(html, /Search query/);
+ assert.match(html, /query: &quot;&lt;needle&gt;&quot;/);
  assert.match(html, /&lt;needle&gt;/);
  assert.doesNotMatch(html, /<needle>|Tool steps/);
 });
@@ -171,17 +171,26 @@ test('approval diff renders shared syntax colors and hides standalone newline no
  assert.doesNotMatch(html,/agent-diff-note|>No newline at end of file</);
 });
 
-test('file confirmations stay on the operation header while command output retains its own panel',async()=>{
+test('file actions show verbatim backend output in a visible code block before the success footer',async()=>{
  const {AgentActivityCard}=await server.ssrLoadModule('/src/components/shared/AgentActivityCard.tsx');
- const render=(name,output,exitCode)=>renderToStaticMarkup(createElement(AgentActivityCard,{activity:activity({status:'succeeded',preview:{name,path:'file.py'},output,exitCode})}));
- for(const [name,output,label] of [['write_file','File written.','File saved'],['edit_file','File written.','File saved'],['delete_file','File deleted.','File deleted']]){
-  const html=render(name,output);
-  assert.match(html,new RegExp('role="status">.*'+label+'</span>'));
-  assert.doesNotMatch(html,/aria-label="Output"/);
+ for (const [name,output] of [['write_file','File written.'],['edit_file','File edited and verified.'],['delete_file','File deleted.']]) {
+  const html=renderToStaticMarkup(createElement(AgentActivityCard,{activity:activity({status:'succeeded',preview:{name,path:'file.py'},output})}));
+  assert.ok(html.includes(`<code>${output}</code>`));
+  assert.ok(html.includes(name));
+  assert.match(html, /<\/code><\/pre><footer>[\s\S]*Succeeded/);
+  assert.doesNotMatch(html, /<details|File saved/);
  }
- const command=render('run_command','File written.',0);
- assert.match(command,/aria-label="Output"/);
- assert.match(command,/File written\./);
+});
+
+test('a rejected file edit shows the model source, raw error and failure footer without opening a panel', async () => {
+ const {AgentActivityCard}=await server.ssrLoadModule('/src/components/shared/AgentActivityCard.tsx');
+ const html=renderToStaticMarkup(createElement(AgentActivityCard,{activity:activity({
+  status:'error',preview:{name:'edit_file',path:'sensor.py',requestSource:'  print("<reading>")\n'},
+  error:'old_string does not match any text in the file.',
+ })}));
+ assert.match(html,/aria-label="Received source"><code>  print\(&quot;&lt;reading&gt;&quot;\)\n<\/code>/);
+ assert.match(html,/old_string does not match[\s\S]*<footer>[\s\S]*Failed/);
+ assert.doesNotMatch(html,/<details|<reading>/);
 });
 
 test('each deleted-file card keeps undo on the frame and enables it only with a backup', async () => {
@@ -189,7 +198,7 @@ test('each deleted-file card keeps undo on the frame and enables it only with a 
  const deleted = activity({status:'succeeded', preview:{name:'delete_file', path:'a.txt'}, output:'File deleted.'});
  const render = props => renderToStaticMarkup(createElement(AgentActivityCard, {activity:deleted, ...props}));
  const historical = render({});
- assert.match(historical, /<div class="agent-activity-row">[\s\S]*<\/div><\/div><button[^>]*class="agent-undo-button"[^>]*aria-disabled="true"[^>]*data-tooltip="The backup for this deletion is unavailable\."/);
+ assert.match(historical, /File deleted\.[\s\S]*<button[^>]*class="agent-undo-button"[^>]*aria-disabled="true"[^>]*data-tooltip="The backup for this deletion is unavailable\."/);
  assert.doesNotMatch(historical, /agent-activity-footer|class="ui-button agent-undo-button"/);
  assert.match(render({onUndo:async()=>{}}), /agent-undo-button[^>]*>.*Undo/);
  assert.match(render({onUndo:async()=>{}, undoDisabled:true}), /agent-undo-button[^>]*aria-disabled="true"/);
@@ -218,7 +227,7 @@ test('tool names stay in English when the chat language is Vietnamese', async ()
  const {UiLanguageContext} = await server.ssrLoadModule('/src/effects/useTranslation.effect.ts');
  const html = renderToStaticMarkup(createElement(UiLanguageContext.Provider, {value:'vi'},
   createElement(AgentActivityCard, {activity:activity({status:'succeeded',preview:{name:'list_files',path:'.'},output:'package.json'})})));
- assert.match(html, /class="agent-activity-label">List files</);
+ assert.match(html, /<code>list_files/);
  assert.doesNotMatch(html, /Liệt kê tệp/);
  assert.match(html, /Thành công/);
 });
@@ -241,12 +250,12 @@ test('assistant shows a change summary beside non-file tool history, with a read
  const markup=renderToStaticMarkup(createElement(ChatMessageItem,{message,onReviewChanges:()=>{}}));
  assert.match(markup,/View changes/);
  assert.match(markup,/src\/file.ts/);
- assert.match(markup,/Run command/);
+ assert.match(markup,/run_command/);
  const fileDisclosure=/<button[^>]*class="chat-change-file"[^>]*aria-expanded="false"[^>]*aria-controls="([^"]+)"/.exec(markup);
  assert.ok(fileDisclosure,'The file row expands the inline code');
  assert.ok(markup.includes(`id="${fileDisclosure[1]}"`),'The code container belongs to the same card');
  assert.doesNotMatch(markup,/File operations|chat-change-operations/);
- assert.match(markup,/class="agent-activity-row"[^>]*>[\s\S]*Write file[\s\S]*src\/file.ts/);
+ assert.match(markup,/<code>write_file[\s\S]*src\/file.ts/);
  const panel=renderToStaticMarkup(createElement(ChatChangesPanel,{messages:[message],selection:{messageId:'r',path:'src/file.ts'},onSelect:()=>{},onClose:()=>{}}));
  assert.match(panel,/Before/);
  assert.match(panel,/After/);
@@ -254,7 +263,7 @@ test('assistant shows a change summary beside non-file tool history, with a read
  assert.doesNotMatch(panel,/<script>|Approve once/);
 });
 
-test('tool calls share one disclosure, show write paths and keep script source in its own block', async () => {
+test('tool history stays open after completion and exposes script sources and write paths', async () => {
  const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
  const activities=[
   activity({id:'inspection',status:'succeeded',preview:{name:'code_mode',shell:'python',command:"print('one')\nprint('two')",steps:[{sequence:1,tool:'list_files',status:'succeeded',path:'.',count:2}]}}),
@@ -265,13 +274,13 @@ test('tool calls share one disclosure, show write paths and keep script source i
  assert.equal((live.match(/<details[^>]*class="agent-activity-group"/g)??[]).length,1);
  assert.match(live,/<details[^>]*class="agent-activity-group"[^>]*open/);
  assert.match(live,/Tool activity/);
- assert.match(live,/<details[^>]*class="agent-code-source"[^>]*><summary>/);
- assert.match(live,/Tool steps[\s\S]*agent-code-source/);
- assert.match(live,/class="agent-activity-row"[^>]*>[\s\S]*Create folder/);
- assert.match(live,/Write file[\s\S]*src\/file.ts[\s\S]*Approve once/);
+ assert.match(live,/<pre[^>]*aria-label="Source code"/);
+ assert.match(live,/agent-activity-command[\s\S]*Tool steps/);
+ assert.match(live,/<code>create_directory[\s\S]*Folder created\./);
+ assert.match(live,/write_file[\s\S]*src\/file.ts[\s\S]*Approve once/);
  const saved=renderToStaticMarkup(createElement(ChatMessageItem,{message:{id:'r',role:'assistant',content:'Done',activities:activities.map(a=>({...a,status:'succeeded'}))},onReviewChanges:()=>{}}));
- assert.match(saved,/<details class="agent-activity-group">/);
- assert.match(saved,/class="agent-activity-row"[^>]*>[\s\S]*Write file[\s\S]*src\/file.ts/);
+ assert.match(saved,/<details class="agent-activity-group" open="">/);
+ assert.match(saved,/<code>write_file[\s\S]*src\/file.ts/);
  assert.match(saved,/View changes/);
  assert.doesNotMatch(saved,/aria-label="Approve once"/);
 });
@@ -281,11 +290,11 @@ test('existing folders display their result instead of a permission block', asyn
  const preview={name:'create_directory',path:'frontend/layouts'};
  const render=(fields)=>renderToStaticMarkup(createElement(AgentActivityCard,{activity:activity({...fields,preview})}));
  const existing=render({status:'succeeded',output:'Folder already exists.'});
- assert.match(existing,/Folder already exists[\s\S]*Output/);
- assert.match(existing,/agent-activity-source[^>]*>Folder already exists\./);
+ assert.match(existing,/Output[\s\S]*Folder already exists/);
+ assert.match(existing,/agent-activity-source[^>]*><code>Folder already exists\./);
  assert.doesNotMatch(existing,/Blocked/);
  const saved=render({status:'blocked',error:'Directory target already exists'});
- assert.match(saved,/Target already exists[\s\S]*Directory target already exists/);
+ assert.match(saved,/Directory target already exists[\s\S]*Failed/);
  assert.doesNotMatch(saved,/>Blocked</);
  assert.match(render({status:'blocked',error:'outside_or_protected_scope'}),/Blocked/);
 });
@@ -307,13 +316,13 @@ test('copy_file approval shows the source and destination and review shows copie
  const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
  const pending=activity({preview:{name:'copy_file',sourcePath:'src/source.ts',path:'src/copy.ts',diff:'--- before\n+++ after\n@@ -0,0 +1 @@\n+example\n'}});
  const approval=renderToStaticMarkup(createElement(AgentActivityCard,{activity:pending,onRespondApproval:async()=>{}}));
- assert.match(approval,/Copy file/);
- assert.match(approval,/<dt>Source file<\/dt><dd><code>src\/source.ts<\/code>/);
- assert.match(approval,/<dt>Destination file<\/dt><dd><code>src\/copy.ts<\/code>/);
+ assert.match(approval,/copy_file/);
+ assert.match(approval,/sourcePath: &quot;src\/source\.ts&quot;/);
+ assert.match(approval,/path: &quot;src\/copy\.ts&quot;/);
  assert.match(approval,/Approve once/);
  const copied={...pending,status:'succeeded',output:JSON.stringify({destination:'src/copy.ts',bytesCopied:8})};
  const settled=renderToStaticMarkup(createElement(AgentActivityCard,{activity:copied}));
- assert.match(settled,/<dt>Bytes copied<\/dt><dd>8<\/dd>/);
+ assert.match(settled,/&quot;bytesCopied&quot;:8/);
  assert.doesNotMatch(settled,/Approve once/);
  const summary=renderToStaticMarkup(createElement(ChatMessageItem,{message:{id:'r',role:'assistant',content:'Done',activities:[copied]},onReviewChanges:()=>{}}));
  assert.match(summary,/View changes/);

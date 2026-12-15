@@ -1,5 +1,6 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Bảng chỉ hiển thị trạng thái và phát sự kiện ===
 import { COLAB_GPU_MODEL } from '../../config/colab.config';
+import { useEffect, useRef } from 'react';
 import type { ColabMcpStatus } from '../../config/colab.config';
 import { useTranslation } from '../../effects/useTranslation.effect';
 import { Icon } from '../ui/Icon';
@@ -10,14 +11,17 @@ export interface ColabModelsSettingsProps {
   operation: 'connect' | 'check' | null;
   error: string;
   onAction: (action: 'connect' | 'check') => Promise<void>;
+  focusConnection?: boolean;
 }
 
-export function ColabModelsSettings({ status, operation, error, onAction }: ColabModelsSettingsProps) {
+export function ColabModelsSettings({ status, operation, error, onAction, focusConnection = false }: ColabModelsSettingsProps) {
   const t = useTranslation();
+  const section = useRef<HTMLElement>(null);
+  const actionButton = useRef<HTMLButtonElement>(null);
   // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Chọn một thao tác theo trạng thái runtime ===
   const connected = status.phase === 'connected';
   const action = connected ? 'check' : 'connect';
-  const actionLabel = connected ? 'Check' : 'Connect';
+  const actionLabel = connected ? 'Check' : focusConnection ? 'Reconnect' : 'Connect';
   const pending = status.phase === 'starting' || status.phase === 'waiting';
   const busy = operation !== null || pending || status.model === 'checking';
   const ready = connected && status.model === 'ready' && !operation && !error && !status.error;
@@ -32,11 +36,18 @@ export function ColabModelsSettings({ status, operation, error, onAction }: Cola
     : 'Not ready');
   const statusText = t(error || label);
 
+  useEffect(() => {
+    if (!focusConnection) return;
+    section.current?.scrollIntoView({ block: 'nearest' });
+    if (actionButton.current?.disabled) section.current?.focus({ preventScroll: true });
+    else actionButton.current?.focus({ preventScroll: true });
+  }, [focusConnection]);
+
   // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Phát thao tác đã chọn cho trang ===
   function handleAction() { void onAction(action); }
 
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Giữ một nút trong cột Thao tác ===
-  return <section className="models-section" aria-labelledby="colab-models-title">
+  return <section ref={section} className="models-section" aria-labelledby="colab-models-title" tabIndex={focusConnection ? -1 : undefined}>
     <h2 className="colab-models-title" id="colab-models-title"><Icon name="colab" />Google Colab</h2>
     <div className="models-section-frame models-table-scroll">
       <table className="models-table colab-models-table" aria-labelledby="colab-models-title">
@@ -50,7 +61,7 @@ export function ColabModelsSettings({ status, operation, error, onAction }: Cola
             <span className="colab-model-status-label" data-tooltip={statusText}>{statusText}</span>
           </span></td>
           <td><div className="model-row-actions colab-model-actions">
-            <button type="button" className="ui-button" disabled={busy || (connected && status.notebook === 'loading')} onClick={handleAction}>
+            <button ref={actionButton} type="button" className="ui-button" disabled={busy || (connected && status.notebook === 'loading')} onClick={handleAction}>
               {!connected && <Icon name="refresh" />}
               <span>{t(actionLabel)}</span>
             </button>

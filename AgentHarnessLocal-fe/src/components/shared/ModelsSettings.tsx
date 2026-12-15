@@ -1,7 +1,9 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Hai bảng gọn và các cửa sổ con độc lập ===
 import {useState} from 'react';
+import {COLAB_GPU_MODEL} from '../../config/colab.config';
+import {ModelPreviewChat} from './ModelPreviewChat';
 import {MAX_CONFIGURED_MODELS,MAX_MODEL_CONNECTIONS,MODEL_PROTOCOLS} from '../../config/models.config';
-import type {ConfiguredModel,ModelCatalog,ModelConnection,TestConnection,TestModel} from '../../config/models.config';
+import type {ConfiguredModel,ModelCatalog,ModelConnection,PreviewModelReply,TestConnection,TestModel} from '../../config/models.config';
 import {normalizeCatalog,removeConnection} from '../../core/utils/models.util';
 import {useTranslation} from '../../effects/useTranslation.effect';
 import {Icon} from '../ui/Icon';
@@ -13,11 +15,14 @@ import type {ColabModelsSettingsProps} from './ColabModelsSettings';
 import {ModelTimeoutSettings} from './ModelTimeoutSettings';
 import type {OptionalModelSetting} from './ModelTimeoutSettings';
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Chỉ giữ trạng thái cửa sổ, dữ liệu thật nhận từ trang ===
-interface Props {catalog:ModelCatalog;ready:boolean;saving:boolean;error:string;onChange:(value:ModelCatalog)=>Promise<void>;onTestConnection?:TestConnection;onTestModel?:TestModel;colab?:ColabModelsSettingsProps;modelTimeout?:OptionalModelSetting;toolCallLimit?:OptionalModelSetting;}
-type WindowState={kind:'connection';value?:ModelConnection;pendingModel?:ConfiguredModel}|{kind:'model';value?:ConfiguredModel}|{kind:'delete-connection';value:ModelConnection}|{kind:'delete-model';value:ConfiguredModel}|null;
-export function ModelsSettings({catalog,ready,saving,error,onChange,onTestConnection,onTestModel,colab,modelTimeout,toolCallLimit}:Props){
+interface Props {catalog:ModelCatalog;ready:boolean;saving:boolean;error:string;onChange:(value:ModelCatalog)=>Promise<void>;onTestConnection?:TestConnection;onTestModel?:TestModel;onPreviewReply?:PreviewModelReply;colab?:ColabModelsSettingsProps;modelTimeout?:OptionalModelSetting;toolCallLimit?:OptionalModelSetting;}
+type WindowState={kind:'connection';value?:ModelConnection;pendingModel?:ConfiguredModel}|{kind:'model';value?:ConfiguredModel}|{kind:'delete-connection';value:ModelConnection}|{kind:'delete-model';value:ConfiguredModel}|{kind:'preview'}|null;
+export function ModelsSettings({catalog,ready,saving,error,onChange,onTestConnection,onTestModel,onPreviewReply,colab,modelTimeout,toolCallLimit}:Props){
  // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Chỉ một cửa sổ con hiển thị mỗi lần ===
  const [window,setWindow]=useState<WindowState>(null),t=useTranslation();
+ // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Dùng chung danh sách mô hình trong ô thử ===
+ const previewModels = [...catalog.models, ...(colab ? [COLAB_GPU_MODEL] : [])];
+ const defaultPreviewModel = previewModels.find(model => model.id === catalog.defaultModelId) ?? previewModels[0];
  // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Hủy bỏ bản nháp; lỗi lưu giữ form để thử lại ===
  function close(){setWindow(null);}
  async function save(value:ModelCatalog){try{await onChange(normalizeCatalog(value));return true;}catch{return false;}}
@@ -35,6 +40,14 @@ export function ModelsSettings({catalog,ready,saving,error,onChange,onTestConnec
    <div className="models-section-frame">{!catalog.models.length?<div className="models-empty"><Icon name="file-code" /><p>{t('No models configured.')}</p><span>{t('Add an API connection, then enter a model ID.')}</span></div>:<div className="models-table-scroll"><table className="models-table" aria-label={t('Available models')}><thead><tr><th>{t('Model')}</th><th>{t('Capabilities')}</th><th>{t('Actions')}</th></tr></thead><tbody>{catalog.models.map(m=><tr key={m.id}><td><strong>{m.name}{catalog.defaultModelId===m.id&&<small className="model-default">{t('Default')}</small>}</strong><span>{m.modelId}</span><small>{catalog.connections.find(c=>c.id===m.connectionId)?.name}</small></td><td>{t(m.thinking?'Thinking supported':'Standard')}</td><td><div className="model-row-actions"><button type="button" className="ui-icon-button" aria-label={`${t('Set as default')}: ${m.name}`} data-tooltip={t('Set as default')} aria-pressed={catalog.defaultModelId===m.id} disabled={saving} onClick={()=>makeDefault(m.id)}><Icon name={catalog.defaultModelId===m.id?'check':'star'} /></button><button type="button" className="ui-icon-button" aria-label={`${t('Edit model')}: ${m.name}`} data-tooltip={t('Edit model')} disabled={saving} onClick={()=>setWindow({kind:'model',value:m})}><Icon name="edit" /></button><button type="button" className="ui-icon-button model-delete" aria-label={`${t('Delete model')}: ${m.name}`} data-tooltip={t('Delete model')} disabled={saving} onClick={()=>setWindow({kind:'delete-model',value:m})}><Icon name="trash" /></button></div></td></tr>)}</tbody></table></div>}</div>
   </section>
   {colab && <ColabModelsSettings {...colab} />}
+  {ready && onPreviewReply && defaultPreviewModel && <>
+    <button type="button" className="model-preview-launcher" aria-label={t('Test chat')}
+      data-tooltip={t('Test chat')} aria-haspopup="dialog" disabled={saving} onClick={()=>setWindow({kind:'preview'})}>
+      <Icon name="chat-bubble" />
+    </button>
+    {window?.kind==='preview' && <ModelPreviewChat models={previewModels} initialModelId={defaultPreviewModel.id}
+      onSend={onPreviewReply} onClose={close} />}
+  </>}
   {modelTimeout && toolCallLimit && <ModelTimeoutSettings timeout={modelTimeout} limit={toolCallLimit} />}
   {error&&<p className="ui-field-error" role="alert">{t(error)}</p>}
   {window?.kind==='connection'&&<ModelConnectionDialog onTest={onTestConnection} initial={window.value} busy={saving} error={error} onSave={saveConnection} onClose={()=>{if(window.pendingModel)setWindow({kind:'model',value:window.pendingModel});else close();}} />}

@@ -268,19 +268,23 @@ impl AgentJob {
             .map(|items| items.clone())
             .unwrap_or_default()
     }
-    pub fn push(&self, activity: AgentActivity) -> Result<(), String> {
+    pub fn push(&self, mut activity: AgentActivity) -> Result<(), String> {
         let mut items = self
             .activities
             .lock()
             .map_err(|_| "Agent activities are busy")?;
-        let size = serde_json::to_vec(&*items)
-            .map_err(|e| e.to_string())?
-            .len()
-            + serde_json::to_vec(&activity)
-                .map_err(|e| e.to_string())?
-                .len();
-        if size.saturating_add(AGENT_TOOL_OUTPUT_BYTES) > AGENT_ACTIVITY_BYTES {
-            return Err("Agent activity history is too large for this turn".into());
+        let used = serde_json::to_vec(&*items).map_err(|e| e.to_string())?.len();
+        let fits = |activity: &AgentActivity| -> Result<bool, String> {
+            let size = serde_json::to_vec(activity).map_err(|e| e.to_string())?.len();
+            Ok(used.saturating_add(size).saturating_add(AGENT_TOOL_OUTPUT_BYTES) <= AGENT_ACTIVITY_BYTES)
+        };
+        if !fits(&activity)? {
+            if activity.preview.request_source.take().is_some() {
+                activity.preview.request_source_truncated = true;
+            }
+            if !fits(&activity)? {
+                return Err("Agent activity history is too large for this turn".into());
+            }
         }
         items.push(activity);
         Ok(())

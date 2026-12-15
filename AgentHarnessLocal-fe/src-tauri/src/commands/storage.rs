@@ -133,6 +133,8 @@ pub(super) async fn storage_save_state(
             "uiFontSize",
             "modelCatalog",
             "defaultApprovalMode",
+            "allowBackgroundRunning",
+            "sshBackground",
             "diffAddColor",
             "diffRemoveColor",
         ]

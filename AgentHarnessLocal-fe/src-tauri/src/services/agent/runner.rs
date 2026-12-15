@@ -7,7 +7,7 @@ use crate::{
     config::*,
     services::{
         agent_tools, code_mode as code_mode_tools,
-        agent_types::{AgentActivity, ModelToolReply, ModelTurn, ToolCall},
+        agent_types::{AgentActivity, ModelToolReply, ModelTurn, ToolCall, ToolPreview},
         colab_mcp::{self, ColabMcp},
         models::{
             agent_colab, agent_network, model_timeout,
@@ -144,6 +144,33 @@ fn notify(publish: &Publisher, job: &AgentJob) {
 fn tool_path_key(path: &str) -> PathBuf {
     Path::new(path).components().filter(|part| *part != Component::CurDir).collect()
 }
+
+fn preserve_request_source(preview: &mut ToolPreview, call: &ToolCall) {
+    if preview.command.is_some() || preview.diff.is_some() {
+        return;
+    }
+    let field = match call.name.as_str() {
+        "code_mode" => "code",
+        "run_command" => "command",
+        "write_file" => "content",
+        "edit_file" => "new_string",
+        _ => return,
+    };
+    if let Some(source) = call.arguments[field].as_str() {
+        const MAX_REQUEST_PREVIEW_BYTES: usize = 16 * 1024;
+        let end = source.floor_char_boundary(source.len().min(MAX_REQUEST_PREVIEW_BYTES));
+        preview.request_source = Some(source[..end].into());
+        preview.request_source_truncated = end < source.len();
+    }
+}
+
+struct EditRecovery {
+    failed_anchors: HashSet<String>,
+    offset: usize,
+    needs_read: bool,
+}
+
+const EDIT_RECOVERY_GUIDANCE: &str = "No file was changed. Follow nextTool to read this region again. Use the exact source text without line numbers, preserving whitespace, in a new edit_file call. Skip the rejected old_string. If a full rewrite is needed, read the current file first and use write_file through the usual approval flow. If a different region is needed, adjust offset and limit. If the change is already present, move on.";
 fn require_active(
     job: &AgentJob,
     gate: &PermissionGate,
@@ -239,6 +266,7 @@ pub async fn run<'a>(
     instruction.push_str("\nA write_file result with outcome unchanged confirms the file already has the requested content. Move on to the next file or verify the result. If the file needs another change, read its current contents before modifying it again.");
     instruction.push_str("\nFollow the guidance in each file tool result. When repeatSkipped is true, do not send the same write again. Continue with another unfinished file or a verification step. If nothing remains, give a final response based on the actual results.");
     instruction.push_str("\nFor every targeted change to an existing file, call native read_file on that file this turn. Then call edit_file with text from the read, preserving whitespace. Wait for status succeeded and verified true before moving on. Read again if the user asks, if verification fails, or before another edit on the same file. An unchanged write or a verified edit does not need to be repeated.");
+    instruction.push_str("\nA failed tool call returns its own result. Read the error, use nextTool if provided, and continue with a corrected call or another unfinished step. After edit_text_not_found, read the suggested range and use edit_file with a new exact old_string. Skip the rejected snippet. If a full rewrite is needed, read the current file first, then use write_file through the usual approval flow.");
     let history = if let Some((notes, recent)) = messages.split_first()
         .filter(|(turn, _)| turn.role == "system")
     {
@@ -294,7 +322,8 @@ pub async fn run<'a>(
         if matches!(validation::protocol(&endpoint.connection.protocol), Ok(Protocol::Ollama)));
     let mut denied = HashSet::new();
     let mut call_ids = HashSet::new();
-    let mut file_reads: HashMap<PathBuf, String> = HashMap::new();
+    let mut file_reads: HashMap<PathBuf, (String, usize)> = HashMap::new();
+    let mut edit_recovery: HashMap<PathBuf, EditRecovery> = HashMap::new();
     let mut saved_files = HashSet::new();
     let mut file_write_feedback = HashSet::new();
     let mut shown_existing_folders = HashSet::new();
@@ -451,6 +480,18 @@ pub async fn run<'a>(
             } else {
                 None
             };
+            let request_path = call.arguments["path"].as_str().map(tool_path_key);
+            let rejected_anchor = call.arguments["old_string"].as_str()
+                .filter(|_| call.name == "edit_file").map(|text| agent_tools::digest(text.as_bytes()));
+            let recovery_refusal = request_path.as_ref().and_then(|path| edit_recovery.get(path)).and_then(|recovery| {
+                if rejected_anchor.as_ref().is_some_and(|anchor| recovery.failed_anchors.contains(anchor)) {
+                    Some(("edit_repeat_skipped", "This old_string already failed. Use a different exact snippet from the file."))
+                } else if recovery.needs_read && matches!(call.name.as_str(), "edit_file" | "write_file") {
+                    Some(("edit_recovery_read_required", "Read the current file again before changing it after the failed edit."))
+                } else {
+                    None
+                }
+            });
             let plan = existing.is_none().then(|| if repeated_empty_script {
                 warned_about_empty_repeat = true;
                 Err(agent_tools::PrepareError::Blocked(EMPTY_BOX_GUIDANCE.into()))
@@ -462,6 +503,8 @@ pub async fn run<'a>(
                 } else {
                     "Enable Code Mode in the chat composer to use this tool."
                 }.into()))
+            } else if let Some((_, problem)) = recovery_refusal {
+                Err(agent_tools::PrepareError::Failed(problem.into()))
             } else {
                 agent_tools::prepare(store, gate, owner, session, &call)
             });
@@ -471,7 +514,7 @@ pub async fn run<'a>(
                 session_id: session.into(),
                 request_id: request.into(),
                 status: "blocked".into(),
-                preview: crate::services::agent_types::ToolPreview {
+                preview: ToolPreview {
                     name: call.name.clone(),
                     path: call.arguments["path"].as_str().map(|path| {
                         path[..path.floor_char_boundary(AGENT_PERMISSION_PATH_BYTES.min(path.len()))]
@@ -485,6 +528,9 @@ pub async fn run<'a>(
                 error: None,
                 exit_code: None,
             };
+            if plan.as_ref().is_some_and(Result::is_err) {
+                preserve_request_source(&mut activity.preview, &call);
+            }
             let mut outcome = match (existing, plan) {
                 (Some(DirectoryTarget::Folder), _) => {
                     activity.status = "succeeded".into();
@@ -531,9 +577,9 @@ pub async fn run<'a>(
                 }
                 (None, Some(Err(problem))) => {
                     let (outcome, guidance) = match &problem {
-                        agent_tools::PrepareError::EditTargetNotFound => (
+                        agent_tools::PrepareError::EditTargetNotFound { .. } => (
                             "edit_text_not_found",
-                            "No file was changed. If the value is already correct, continue to the next task. Otherwise use a short exact snippet from the current read without its line number.",
+                            EDIT_RECOVERY_GUIDANCE,
                         ),
                         agent_tools::PrepareError::EditTargetAmbiguous => (
                             "edit_text_ambiguous",
@@ -547,20 +593,48 @@ pub async fn run<'a>(
                     activity.error = Some(problem.message().into());
                     job.push(activity).map_err(error)?;
                     notify(&publish, job);
-                    serde_json::json!({
+                    let mut response = serde_json::json!({
                         "status":status,"outcome":outcome,"changed":false,
                         "path":call.arguments["path"],"error":problem.message(),"guidance":guidance,
-                    }).to_string()
+                    });
+                    if let Some(path) = request_path.as_ref() {
+                        if let agent_tools::PrepareError::EditTargetNotFound { suggested_offset } = &problem {
+                            let previous = file_reads.remove(path);
+                            let offset = suggested_offset.or(previous.map(|(_, offset)| offset)).unwrap_or(1);
+                            let recovery = edit_recovery.entry(path.clone()).or_insert_with(|| EditRecovery {
+                                failed_anchors: HashSet::new(), offset, needs_read: true,
+                            });
+                            recovery.offset = offset;
+                            recovery.needs_read = true;
+                            if let Some(anchor) = rejected_anchor { recovery.failed_anchors.insert(anchor); }
+                        }
+                        if let Some((outcome, _)) = recovery_refusal {
+                            response["outcome"] = outcome.into();
+                            response["repeatSkipped"] = (outcome == "edit_repeat_skipped").into();
+                            response["guidance"] = EDIT_RECOVERY_GUIDANCE.into();
+                        }
+                        if let Some(recovery) = edit_recovery.get(path)
+                            .filter(|_| outcome == "edit_text_not_found" || recovery_refusal.is_some()) {
+                            response["nextTool"] = serde_json::json!({
+                                "name":"read_file",
+                                "arguments":{"path":call.arguments["path"],"offset":recovery.offset,"limit":12}
+                            });
+                        }
+                    }
+                    response.to_string()
                 }
                 (None, Some(Ok(plan))) => {
                     activity.preview = plan.preview();
+                    preserve_request_source(&mut activity.preview, &call);
                     let file_key = activity.preview.path.as_deref().map(tool_path_key);
-                    let observed = file_key.as_ref().and_then(|path| file_reads.get(path)).map(String::as_str);
+                    let observed = file_key.as_ref().and_then(|path| file_reads.get(path)).map(|(digest, _)| digest.as_str());
                     let fingerprint =
                         serde_json::to_string(plan.action()).map_err(|e| error(e.to_string()))?;
                     let unchanged = plan.unchanged_write();
                     let rewrite_needs_read = call.name == "write_file" && unchanged.is_none()
-                        && file_key.as_ref().is_some_and(|path| saved_files.contains(path))
+                        && file_key.as_ref().is_some_and(|path| {
+                            saved_files.contains(path) || edit_recovery.contains_key(path)
+                        })
                         && !plan.matches_current_read(observed);
                     let needs_read = rewrite_needs_read
                         || (call.name == "edit_file" && !plan.matches_current_read(observed));
@@ -571,6 +645,7 @@ pub async fn run<'a>(
                         let problem = "Read the current file before changing it again. Use edit_file for a targeted change.";
                         activity.status = "error".into();
                         activity.preview.diff = None;
+                        preserve_request_source(&mut activity.preview, &call);
                         activity.error = Some(problem.into());
                         job.push(activity).map_err(error)?;
                         notify(&publish, job);
@@ -811,14 +886,23 @@ pub async fn run<'a>(
                                         listed_directories = children;
                                         if let Some(path) = file_key {
                                             if let Some(digest) = read_digest.filter(|_| result.is_ok()) {
-                                                if file_reads.get(&path) != Some(&digest) {
+                                                if file_reads.get(&path).is_none_or(|(previous, _)| previous != &digest) {
                                                     file_write_feedback.remove(&path);
                                                 }
-                                                file_reads.insert(path, digest);
+                                                let offset = call.arguments["offset"].as_u64().unwrap_or(1) as usize;
+                                                file_reads.insert(path.clone(), (digest, offset));
+                                                if let Some(recovery) = edit_recovery.get_mut(&path).filter(|_| {
+                                                    result.as_ref().is_ok_and(|read| {
+                                                        read.output.split_once('\t').is_some_and(|(line, _)| line.parse::<usize>().is_ok())
+                                                    })
+                                                }) {
+                                                    recovery.needs_read = false;
+                                                }
                                             } else if matches!(call.name.as_str(), "edit_file" | "write_file" | "delete_file" | "copy_file") {
                                                 file_reads.remove(&path);
                                                 if result.is_ok() {
                                                     file_write_feedback.remove(&path);
+                                                    edit_recovery.remove(&path);
                                                     if call.name == "delete_file" {
                                                         saved_files.remove(&path);
                                                     } else {

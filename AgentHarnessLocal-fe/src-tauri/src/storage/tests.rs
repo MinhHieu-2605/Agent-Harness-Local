@@ -328,6 +328,16 @@ fn interrupted_stream_is_saved_once_and_never_overwrites_a_complete_or_newer_tur
 }
 
 #[test]
+fn background_running_can_be_disabled_and_reloaded() {
+    let temp = Temp::new();
+    let store = temp.store();
+    store.save_state(json!({"settings":{"allowBackgroundRunning":false}})).unwrap();
+    assert!(store.save_state(json!({"settings":{"allowBackgroundRunning":"false"}})).is_err());
+    drop(store);
+    assert_eq!(temp.store().ui_settings().unwrap()["allowBackgroundRunning"], false);
+}
+
+#[test]
 fn interface_typography_survives_reopen_and_is_shared_with_standalone_ui() {
     let temp = Temp::new();
     let store = temp.store();

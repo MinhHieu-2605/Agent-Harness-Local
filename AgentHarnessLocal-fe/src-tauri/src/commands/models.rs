@@ -2,8 +2,9 @@
 use super::allowed;
 use crate::{
     config::MODEL_MAX_PROBES,
+    services::colab_mcp::{self, ColabMcp},
     services::models::{
-        connections, model_timeout, preflight,
+        connections, model_preview, model_timeout, preflight,
         types::{ConnectionConfig, ModelProbeRequest, ProbeError, ProbeResult},
     },
     NativeState,
@@ -76,6 +77,26 @@ pub(super) async fn model_preflight(
     .map_err(|_| ProbeError::new("internal", "Could not complete the model connection test."))??;
     preflight::check(&endpoint, seconds).await
 }
+#[tauri::command]
+pub(super) async fn model_preview_reply(
+    window: Webview,
+    app: AppHandle,
+    model_id: String,
+    prompt: String,
+) -> Result<String, ProbeError> {
+    allowed(&window)
+        .map_err(|_| ProbeError::new("permission", "This window cannot send model requests."))?;
+    let _permit = Permit::acquire()?;
+    let state = app.state::<NativeState>();
+    let seconds = model_timeout::configured(&state.store)?;
+    if model_id == colab_mcp::MODEL_ID {
+        model_preview::colab(&app.state::<ColabMcp>(), &prompt, seconds).await
+    } else {
+        let endpoint = state.store.model_endpoint(&model_id)?;
+        model_preview::endpoint(&endpoint, &prompt, seconds).await
+    }
+}
+
 async fn run<F>(job: F) -> Result<ProbeResult, ProbeError>
 where
     F: FnOnce() -> Result<ProbeResult, ProbeError> + Send + 'static,

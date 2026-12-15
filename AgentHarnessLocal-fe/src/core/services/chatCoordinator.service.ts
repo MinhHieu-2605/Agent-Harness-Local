@@ -2,9 +2,9 @@
 import {CHAT_ATTACHMENT_BYTES} from '../../config/chatApi.config';
 import type {ChatApiBridge,ChatPartial,ChatReply} from '../../config/chatApi.config';
 import type {ChatSession,ChatModel,ChatMessage} from '../../config/chat.config';
-import {chatApiError} from '../utils/chatApi.util';
+import {chatApiError,chatApiErrorCode} from '../utils/chatApi.util';
 interface Port {get:(id:string)=>ChatSession|undefined;model:(id:string|null)=>ChatModel|undefined;flush:(session:ChatSession)=>Promise<void>;commit:(session:ChatSession)=>Promise<void>;}
-interface Status {pending:boolean;error:string;partial?:ChatPartial;}
+interface Status {pending:boolean;error:string;errorCode?:string;partial?:ChatPartial;}
 interface Job {previousId?:string;requestId:string;cancelled:boolean;finished:boolean;settled:Promise<boolean>;partial?:ChatPartial;abort?:Promise<void>;decisions?:Set<string>;}
 const IDLE:Status={pending:false,error:''};
 export class ChatCoordinator {
@@ -12,6 +12,10 @@ export class ChatCoordinator {
  constructor(private api:Pick<ChatApiBridge,'begin'|'generate'|'cancel'|'release'|'respondApproval'>,private port:Port){}
  subscribe(listener:()=>void){this.listeners.add(listener);return()=>{this.listeners.delete(listener);};}
  getState(id:string){return this.states.get(id)??IDLE;}
+ dismissError(id:string, code:string){
+  const status=this.getState(id);
+  if(!status.pending&&status.errorCode===code)this.publish(id,IDLE);
+ }
  owns(id:string){return this.jobs.has(id);}
  canStop(id:string){const job=this.jobs.get(id);return !!job&&!job.cancelled&&!job.finished;}
  private publish(id:string,value:Status){this.states.set(id,value);for(const listener of this.listeners)listener();}
@@ -46,7 +50,8 @@ export class ChatCoordinator {
    this.publish(id,{pending:true,error:''});await this.commitReply(id,job,reply,false);this.publish(id,IDLE);return true;
   }catch(error){
    if(leased&&!job.finished){await this.capturePartial(id,job);if(job.partial&&(job.partial.content||job.partial.thinking||job.partial.activities?.length||job.partial.projectAnalysis)&&this.port.get(id)){this.publish(id,{pending:true,error:''});try{await this.commitReply(id,job,job.partial,true);}catch{resumable=false;error={code:'storage'};}}}
-   this.publish(id,{pending:false,error:chatApiError(job.cancelled&&resumable?{code:'cancelled'}:error)});return false;
+   const failure=job.cancelled&&resumable?{code:'cancelled'}:error;
+   this.publish(id,{pending:false,error:chatApiError(failure),errorCode:chatApiErrorCode(failure)});return false;
   }finally{
    if(leased)try{await this.api.release(id,job.requestId);}catch{resumable=false;}
    if(this.jobs.get(id)===job)this.jobs.delete(id);settle(resumable);for(const listener of this.listeners)listener();

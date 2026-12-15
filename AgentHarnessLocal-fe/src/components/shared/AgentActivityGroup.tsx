@@ -18,7 +18,7 @@ export function AgentActivityGroup({ count, active, pendingId, children }: Props
     if (active && pendingId && details.current) details.current.open = true;
   }, [active, pendingId]);
 
-  return <details ref={details} className="agent-activity-group" open={active}>
+  return <details ref={details} className="agent-activity-group" open>
     <summary>
       <Icon name="terminal" />
       <span>{t('Tool activity')}</span>

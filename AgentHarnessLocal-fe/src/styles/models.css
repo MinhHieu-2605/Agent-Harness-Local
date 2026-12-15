@@ -80,3 +80,65 @@
 .models-dialog .model-capability {margin:0;font-size:var(--font-body);}
 .models-dialog .ui-button {white-space:nowrap;}
 @container (max-width:420px) {.model-form-row {grid-template-columns:minmax(0,1fr);}}
+
+.model-preview-launcher {
+  position: fixed;
+  inset-inline-end: var(--space-dialog);
+  inset-block-end: var(--space-dialog);
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  inline-size: 3.5rem;
+  block-size: 3.5rem;
+  padding: 0;
+  border: var(--size-border) solid var(--color-button-primary-text);
+  border-radius: 50%;
+  background: var(--color-button-primary-bg);
+  color: var(--color-button-primary-text);
+  box-shadow: var(--shadow-menu);
+  cursor: pointer;
+}
+.model-preview-launcher:hover {background: var(--color-button-primary-hover);}
+.model-preview-launcher > .icon {inline-size: 1.75rem; block-size: 1.75rem;}
+.model-preview-launcher:disabled {cursor: default;}
+.model-preview-dialog {
+  inset: auto var(--space-dialog) var(--space-dialog) auto;
+  margin: 0;
+  width: min(25rem, calc(100vw - var(--space-dialog) * 2));
+  padding: var(--space-4);
+  box-sizing: border-box;
+}
+.model-preview-dialog .ui-dialog-heading {gap: var(--space-3);}
+.model-preview-dialog .ui-dialog-heading > .icon {flex: none; color: var(--color-accent-text);}
+.model-preview-dialog .ui-dialog-heading h2 {flex: 1; min-width: 0; overflow-wrap: anywhere;}
+.model-preview-picker {margin-block-start: var(--space-3);}
+.model-preview-picker > .option-menu-trigger {inline-size: 100%; min-inline-size: 0;}
+.model-preview-messages {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-block-size: min(9rem, 25dvh);
+  max-block-size: min(22rem, 50dvh);
+  overflow-y: auto;
+  margin-block: var(--space-4);
+  padding: var(--space-3);
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--radius-medium);
+  background: var(--color-sidebar);
+}
+.model-preview-message {
+  max-inline-size: 90%;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-medium);
+  background: var(--color-surface-raised);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.model-preview-message[data-role="user"] {align-self: flex-end; background: var(--color-active-bg);}
+.model-preview-status {margin: 0; font-size: var(--font-caption); overflow-wrap: anywhere;}
+.model-preview-status[role="status"] {color: var(--color-secondary);}
+.model-preview-composer {display: flex; align-items: center; gap: var(--space-2);}
+.model-preview-composer > .ui-input {flex: 1; min-width: 0;}
+.model-preview-composer > .ui-icon-button {flex: none;}

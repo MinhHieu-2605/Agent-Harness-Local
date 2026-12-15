@@ -1,4 +1,4 @@
-import {MODELS_SETTINGS_ROUTE} from '../config/settings.config';
+import {COLAB_RECONNECT_ROUTE,MODELS_SETTINGS_ROUTE} from '../config/settings.config';
 import {useModelSettingsNavigation} from '../effects/useModelSettingsNavigation.effect';
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: State giao diện, router và thành phần điều hướng ===
 import { useMotionPresence,useMotionChange } from '../effects/useMotionPresence.effect';
@@ -8,7 +8,8 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {useChatDeletionUndo} from '../core/hooks/useChatDeletionUndo.hook';
 import type { ChatChangeSelection } from '../config/agentActivity.config';
 import type { ChatAttachmentKind, ChatPageContext } from '../config/chat.config';
-import type { CodeFileSource, DirectorySelection } from '../config/folder.config';
+import type { CodeFileSource, DirectorySelection, FolderClipboardEntry, FolderClipboardMode, WorkspaceEntryOperation } from '../config/folder.config';
+import { hasCodeChanges } from '../core/utils/fileViewer.util';
 import { COLAB_ROUTE, NAVIGATION_ITEMS, SSH_ROUTE } from '../config/navigation.config';
 import type { SettingsSectionId } from '../config/settings.config';
 import { getSettingsSection } from '../core/utils/settings.util';
@@ -112,7 +113,7 @@ export function MainLayout() {
   const chatUndo = useChatDeletionUndo(activeChat);
   const detachedUndo = useChatDeletionUndo(detachedContext);
   const detachedSource = useProjectSourcePreview(detachedContext.session?.id);
-  const chatContext: ChatPageContext = {...activeChat, undo:chatUndo, onManageModels:()=>navigate(MODELS_SETTINGS_ROUTE), onOpenProjectSource: handleOpenProjectSource, onReviewChanges: handleReviewChanges};
+  const chatContext: ChatPageContext = {...activeChat, undo:chatUndo, onManageModels:()=>navigate(MODELS_SETTINGS_ROUTE), onReconnectModel:()=>navigate(COLAB_RECONNECT_ROUTE), onOpenProjectSource: handleOpenProjectSource, onReviewChanges: handleReviewChanges};
   const activeProject = chat.folders.find((project) => project.id === workspace.activeProjectId);
 
   // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Kéo panel chỉ cập nhật chiều rộng DOM ===
@@ -135,6 +136,39 @@ export function MainLayout() {
     workspace.selectPath(path);
     const source = workspace.getFileSource(path);
     if (source) handleOpenFile(source);
+  }
+  function handleEditTreeFile(path: string) {
+    fileViewer.setFolderMode('edit', workspace.activeProjectId ?? undefined);
+    handleSelectFile(path);
+  }
+  function workspaceFilesAt(paths: string[], projectId = workspace.activeProjectId) {
+    const affected = fileViewer.files.filter(file => {
+      const location = fileViewer.getFileLocation(file.id);
+      return location && location.projectId === projectId
+        && paths.some(path => location.path === path || location.path.startsWith(`${path}/`));
+    });
+    if (affected.some(file => file.saving || hasCodeChanges(file))) {
+      throw new Error('Save or discard changes before renaming or deleting this item.');
+    }
+    return affected;
+  }
+  async function handlePasteTreeEntry(mode: FolderClipboardMode, source: FolderClipboardEntry, destination: string, keepBoth: boolean) {
+    const parent = source.node.path.slice(0, source.node.path.lastIndexOf('/'));
+    const moving = mode === 'cut' && (source.projectId !== workspace.activeProjectId || parent !== destination);
+    const affected = moving ? workspaceFilesAt([source.node.path], source.projectId) : [];
+    const result = await workspace.pasteEntry(mode, source, destination, keepBoth);
+    if (result.status === 'done') for (const file of affected) fileViewer.closeFileIfClean(file.id);
+    return result;
+  }
+  async function handleWorkspaceMutation(path: string, entry: WorkspaceEntryOperation) {
+    const changesPath = entry.operation === 'rename' || entry.operation === 'trash';
+    const affected = changesPath ? workspaceFilesAt([path]) : [];
+    const nextPath = await workspace.mutateEntry(path, entry);
+    for (const file of affected) fileViewer.closeFileIfClean(file.id);
+    if (changesPath && workspace.selectedPath &&
+      (workspace.selectedPath === path || workspace.selectedPath.startsWith(`${path}/`))) workspace.selectPath(null);
+    if (nextPath && entry.operation === 'create-file') handleEditTreeFile(nextPath);
+    if (nextPath && entry.operation === 'rename' && !entry.directory && affected.length) handleSelectFile(nextPath);
   }
   function handleSelectCodeFile(id: string) {
     const location = fileViewer.getFileLocation(id);
@@ -280,7 +314,7 @@ export function MainLayout() {
         {isSettingsPage && <SettingsSidebar activeId={settingsSection.id} onSelect={handleSettingsSection} />}
       </aside>
       {detachedChat.error && <p className="chat-action-notice" role="alert">{detachedChat.error}</p>}
-      {detachedChat.target && <DetachedChatWindow target={detachedChat.target} context={{...detachedContext,undo:detachedUndo,onOpenProjectSource:detachedSource.open,sourcePreview:detachedSource.file,onCloseSourcePreview:detachedSource.close,onManageModels:()=>navigate(MODELS_SETTINGS_ROUTE)}} />}
+      {detachedChat.target && <DetachedChatWindow target={detachedChat.target} context={{...detachedContext,undo:detachedUndo,onOpenProjectSource:detachedSource.open,sourcePreview:detachedSource.file,onCloseSourcePreview:detachedSource.close,onManageModels:()=>navigate(MODELS_SETTINGS_ROUTE), onReconnectModel:()=>navigate(COLAB_RECONNECT_ROUTE)}} />}
       {windowControls.error && <p className="chat-action-notice" role="alert">{windowControls.error}</p>}
       <TooltipLayer />
       {detachedCode.error && <p className="chat-action-notice" role="alert">{t(detachedCode.error)}</p>}
@@ -322,7 +356,8 @@ export function MainLayout() {
         isOpen={sshFolderOpen} error={sshFolder.error} onExpand={sshFolder.expand} loading={sshFolder.loading}
         loadingPaths={sshFolder.loadingPaths} expandedPaths={sshFolder.expandedPaths}
         onToggleBranch={sshFolder.toggleBranch} treeKey={sshFolderId ?? undefined} onSelectPath={handleOpenSshFile} onRefresh={sshFolderId ? sshFolder.refresh : undefined}
-        onError={handleFolderError} onClose={handleCloseSshFolder} /> : <FolderWindow key="local" resizeHandle={<PanelResizeHandle handleRef={resize.folderHandleRef} side="folder" controls="folder-window" />} projectTitle={activeProject?.title} root={workspace.root} selectedPath={workspace.selectedPath} isOpen={visibleFolder} error={folderError ?? workspace.error} onExpand={workspace.loadBranch} loading={workspace.loading} loadingPaths={workspace.loadingPaths} expandedPaths={workspace.expandedPaths} onToggleBranch={workspace.toggleBranch} onSelectPath={handleSelectFile} onOpenFolder={handleOpenFolder} onError={handleFolderError} onClose={handleCloseFolder} />}
+        onError={handleFolderError} onClose={handleCloseSshFolder} /> : <FolderWindow key={`local:${workspace.activeProjectId ?? ''}`} resizeHandle={<PanelResizeHandle handleRef={resize.folderHandleRef} side="folder" controls="folder-window" />} projectTitle={activeProject?.title} root={workspace.root} selectedPath={workspace.selectedPath} isOpen={visibleFolder} error={folderError ?? workspace.error} onExpand={workspace.loadBranch} loading={workspace.loading} loadingPaths={workspace.loadingPaths} expandedPaths={workspace.expandedPaths} onToggleBranch={workspace.toggleBranch} onSelectPath={handleSelectFile} onOpenFolder={handleOpenFolder} onError={handleFolderError} onClose={handleCloseFolder} onMutation={workspace.canMutate ? handleWorkspaceMutation : undefined} onEditFile={handleEditTreeFile} onValidateTrash={workspaceFilesAt}
+          clipboard={workspace.folderClipboard} onCopyEntries={workspace.canMutate ? workspace.copyEntries : undefined} onPasteEntry={workspace.canMutate ? handlePasteTreeEntry : undefined} />}
     </div>
   );
 }

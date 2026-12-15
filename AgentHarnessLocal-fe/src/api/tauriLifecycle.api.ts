@@ -20,5 +20,6 @@ export const detachedChatExists = () => invoke<boolean>('chat_exists');
 export const closeDetachedChat = () => invoke('window_action', { target: 'chat', action: 'close' });
 
 // Giữ cửa sổ ẩn khi có kết nối và dùng lệnh riêng cho thao tác thoát hẳn.
-export const hasBackgroundConnections = () => invoke<boolean>('has_background_connections');
+export const backgroundCloseAction = () => invoke<'hide' | 'quit' | 'close'>('background_close_action');
+export const hideApexInBackground = () => invoke<void>('hide_apex_in_background');
 export const exitApex = () => invoke<void>('exit_apex');

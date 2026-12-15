@@ -12,7 +12,7 @@ export interface CodeModeStep {
   endLine?: number;
   count?: number;
 }
-export interface AgentActivity {id:string;toolCallId:string;sessionId:string;requestId:string;status:string;preview:{name:string;path?:string;sourcePath?:string;diff?:string;command?:string;shell?:string;workingDirectory?:string;query?:string;steps?:CodeModeStep[];};output:string;error?:string;exitCode?:number;}
+export interface AgentActivity {id:string;toolCallId:string;sessionId:string;requestId:string;status:string;preview:{name:string;path?:string;sourcePath?:string;diff?:string;command?:string;requestSource?:string;requestSourceTruncated?:boolean;shell?:string;workingDirectory?:string;query?:string;steps?:CodeModeStep[];};output:string;error?:string;exitCode?:number;}
 export interface ChatReply {activities?:AgentActivity[];projectAnalysis?:ProjectAnalysis;content:string;thinking?:string;thinkingMs?:number;modelId:string;modelName:string;}
 export interface ChatPartial extends ChatReply {sessionId:string;requestId:string;sequence:number;thinking:string;thinkingActive?:boolean;parentMessageId?:string;}
 export interface ChatApiBridge {recoverableDeletions?:(sessionId:string)=>Promise<string[]>;undoDeletion?:(sessionId:string,activityId:string)=>Promise<void>;respondApproval?:(sessionId:string,requestId:string,activityId:string,allow:boolean)=>Promise<void>;begin:(request:ChatBegin)=>Promise<void>;generate:(sessionId:string,requestId:string,regenerateMessageId?:string)=>Promise<ChatReply>;cancel:(sessionId:string,requestId:string)=>Promise<ChatPartial|null|undefined>;release:(sessionId:string,requestId:string)=>Promise<void>;onDelta:(callback:(partial:ChatPartial)=>void)=>()=>void;state:()=>Promise<ChatJob[]>;onChanged:(callback:(jobs:ChatJob[])=>void)=>()=>void;}

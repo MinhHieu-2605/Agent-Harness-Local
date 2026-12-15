@@ -6,7 +6,9 @@
 
 Phần native nằm trong `src-tauri/`, cạnh `src/`; 9 thư mục frontend giữ nguyên. Rust quản lý file, cửa sổ, lưu trữ, clipboard Terminal, HTTP chat và vòng lặp công cụ theo chế độ quyền của phiên.
 
-Khi có phiên SSH hoặc Colab còn hoạt động, nút **×** trên cửa sổ chính ẩn cửa sổ và giữ kết nối. Mở bằng shortcut hoặc chọn **Mở Apex Local** trong khay hệ thống sẽ đưa cùng cửa sổ trở lại. Giao diện của bản vừa cài xuất hiện khi tiến trình mới khởi động. Chọn **Thoát hẳn** trong khay để lưu trạng thái rồi đóng tiến trình và các kết nối. Nếu máy chủ SSH hoặc Colab đã ngắt phiên, cần kết nối lại.
+**Cài đặt chung → Cho phép chạy ngầm** bật mặc định. Khi có phiên SSH hoặc Colab còn hoạt động, nút **×** trên cửa sổ chính ẩn cửa sổ và giữ kết nối. Mở bằng shortcut hoặc chọn **Mở Apex Local** trong khay hệ thống sẽ đưa cùng cửa sổ trở lại. Khi tắt công tắc, nút **×** lưu trạng thái rồi thoát ứng dụng và đóng kết nối, giống mục **Thoát hẳn** trong khay. Giao diện của bản vừa cài xuất hiện khi tiến trình mới khởi động.
+
+**Giữ kết nối SSH** có ba lựa chọn: **Giữ tất cả** (mặc định), **Tắt** và **Chọn máy chủ**. Ở chế độ chọn, đánh dấu các máy đã lưu cần giữ. Apex kết thúc các phiên SSH còn lại khi đóng cửa sổ chính, kể cả khi Colab vẫn giữ app chạy ngầm. Lựa chọn được lưu theo hồ sơ SSH, áp dụng khi bấm **×**.
 
 Linux cần Rust stable, Node.js và GTK3/WebKitGTK4.1. Ubuntu/Debian:
 
@@ -191,6 +193,8 @@ Trong **Cài đặt → Giao diện → Chữ hiển thị**, chọn phông Inte
 ## Models và kết nối API
 **Cài đặt → Mô hình** gồm bảng kết nối API, bảng mô hình đã lưu và mục Google Colab. Nút **Thêm kết nối** và **Thêm mô hình** nằm phía trên bảng tương ứng. Google Colab hiển thị trạng thái kết nối và một thao tác theo trạng thái hiện tại. Chọn **Kết nối** để mở luồng kết nối hoặc **Kiểm tra** sau khi đã kết nối. Form kết nối nhận Base URL cùng máy, LAN, VPN hoặc cloud, chuẩn OpenAI-compatible, Ollama hoặc Anthropic và thông tin xác thực tùy chọn. API key được che mặc định và có nút hiện khi cần. Form mô hình nhận Model ID, tên hiển thị và khả năng Thinking. Xóa kết nối cần xác nhận và xóa cả các mô hình phụ thuộc.
 
+Nút nổi hình tròn **Thử phản hồi** ở góc dưới phải mở ô chat thử. Chọn mô hình đã lưu hoặc Colab trong ô thử. Mô hình mặc định được chọn trước nếu có. Mỗi lượt gửi chỉ chứa câu vừa nhập và chỉ dẫn trả lời theo ngôn ngữ của câu hỏi. Apex yêu cầu tắt Thinking theo adapter, không cung cấp công cụ và không lưu cuộc thử vào lịch sử chat. Ô thử chỉ giữ lượt gần nhất và xóa khi đóng.
+
 Cấu hình được lưu tại dữ liệu ứng dụng trên máy bằng Rust, không nằm trong mã nguồn. Chat chính/chat riêng đồng bộ danh sách model; model mặc định được gắn khi tạo chat, lựa chọn và Thinking lưu theo phiên. Mô hình không hỗ trợ sẽ khóa Thinking. Lưu cấu hình tham gia rào chắn đóng cửa sổ. Test connection kiểm tra endpoint metadata; Test model gửi một prompt kiểm tra ngắn đến đúng Model ID. Vòng lặp agent dùng các adapter hỗ trợ gọi công cụ.
 
 Bộ chọn model ở chat có nút **+ Add model**, dẫn tới Settings → Models; chat native tách riêng đưa cửa sổ chính về đúng mục này. Tên kết nối/nhà cung cấp, API format, tên model và Model ID đều nhập tay. Hosting, Authentication và chọn kết nối dùng menu của app. Add model luôn mở form kể cả chưa có kết nối; thêm kết nối trong cửa sổ con sẽ quay lại model với bản nháp được giữ nguyên.
@@ -225,6 +229,10 @@ Ctrl+V / Ctrl+Shift+V đọc GTK CLIPBOARD qua command native cố định và �
 Chat nhận SSE (OpenAI-compatible/Anthropic) hoặc NDJSON (Ollama) trực tiếp từ Rust và cập nhật nội dung ngay khi server gửi; không dùng hiệu ứng gõ giả. Thinking được cập nhật riêng. Stop/lỗi giữ phần đã nhận, Retry thay phần gián đoạn và không nhân đôi tin người dùng. Đóng/reload cửa sổ lưu phần đã nhận bằng revision và ID tin gốc. Server bỏ qua `stream: true` và trả JSON thường vẫn đọc được, nhưng chỉ hiển thị khi phản hồi đó hoàn tất.
 
 Cây Folder theo dự án của phiên chat đang chọn. New chat ngoài dự án mở cây trống; New chat trong dự án và chọn lại phiên thuộc dự án mở đúng cây tương ứng. Tạo dự án khi đang ở một chat đã thuộc dự án khác tạo phiên mới, giữ nguyên liên kết của phiên cũ. Kết quả mở thư mục trả về muộn không được thay cây của phiên mới.
+
+Cây dự án cục bộ hỗ trợ tạo tệp hoặc thư mục, đổi tên và xóa từ thanh công cụ hoặc menu ngữ cảnh. Khi focus hoặc con trỏ nằm trong cây, **Ctrl+A** chọn các mục đang hiển thị. **Ctrl+C**, **Ctrl+X** và **Ctrl+V** sao chép, cắt và dán các mục đã chọn. Khi trùng tên, chọn giữ cả hai, bỏ qua hoặc hủy dán. **Delete** mở xác nhận xóa.
+
+Khi lượt chat dùng Colab nhận lỗi mất kết nối, Apex hiện hộp thoại **Để sau** hoặc **Kết nối lại**. Chọn kết nối lại để mở phần Google Colab trong **Cài đặt → Mô hình**.
 
 Tin nhắn có icon Copy; phản hồi cuối có Regenerate. Tạo lại gửi lịch sử tới đúng câu hỏi cuối, giữ câu trả lời cũ nếu thất bại và chỉ thay khi thành công. Giờ gửi lưu theo từng tin nhắn mới; tin cũ không có timestamp sẽ không hiển thị giờ phỏng đoán. Clipboard của chat trên Linux dùng GTK qua IPC tin cậy, độc lập với cửa sổ sở hữu Terminal.
 
@@ -277,6 +285,8 @@ Nếu Ollama kết thúc một lượt chỉ có Thinking, chưa gửi văn bả
 
 Apex cho phép model tiếp tục qua nhiều vòng và gửi nhiều lời gọi trong cùng một phản hồi. Các thao tác được xử lý lần lượt theo quyền của phiên. Ngữ cảnh và đầu ra vẫn có giới hạn dung lượng. Yêu cầu ghi nội dung đã có nhận kết quả `unchanged`. Khi cần đọc tệp trước khi sửa, model nhận kết quả `read_required` kèm hướng dẫn đọc hoặc chuyển sang bước khác. Apex gửi các kết quả này về model trong cùng lượt để tiếp tục công việc.
 
+Nếu `old_string` không khớp, Apex trả lỗi gốc và gợi ý vùng cần đọc lại bằng `read_file`. Trước khi tiếp tục thay đổi tệp đó, model phải đọc lại nội dung hiện hành. Model có thể dùng `edit_file` với đoạn chính xác hoặc gọi `write_file` nếu cần thay toàn bộ tệp. Cả hai vẫn đi qua chế độ quyền đang chọn.
+
 Mỗi command được duyệt chạy trong box mới, offline, không ghi về dự án gốc; box xóa khi xong hoặc Stop. Dùng `edit_file` để thay đúng đoạn văn bản trong tệp đã có, hoặc `write_file` để tạo tệp hay thay toàn bộ nội dung. `edit_file` yêu cầu model gọi `read_file` trực tiếp trong lượt hiện tại, kể cả khi bật Code Mode. Nếu nội dung đã đổi kể từ lần đọc, model phải đọc lại. `old_string` cần khớp duy nhất, trừ khi đặt `replace_all: true`. Các thao tác ghi áp dụng quyền phê duyệt của chat. Sau khi ghi, Apex đọc lại tệp để xác nhận kết quả trước khi báo thành công cho model. Executor recheck baseline ngay trước rename/unlink; đây không phải filesystem transaction CAS chống mọi thay đổi đồng thời từ tiến trình ngoài. Tệp mới dùng NOREPLACE để không ghi đè file vừa xuất hiện.
 
 Duyệt chỉ nhận ID/true-false từ UI sở hữu lượt chạy; payload nằm trong Rust. Lịch sử và cửa sổ xem từ xa không thể duyệt lại. Stop, đóng/reload owner hoặc đổi mode/root sẽ hủy pending/run; thao tác đã commit được giữ trạng thái thật trước snapshot hủy. Activities lưu cùng message, kể cả phản hồi chỉ có công cụ hoặc bị gián đoạn; Retry/Regenerate giữ lịch sử thao tác và không khôi phục quyền cũ. Thinking/signature Anthropic được giữ native qua tool rounds, không đưa chữ ký/opaque blocks sang UI.
@@ -286,7 +296,9 @@ Sơ đồ chi tiết: [Luồng duyệt từng thao tác](docs/superpowers/specs/
 Trong box Linux, lệnh `python` được ánh xạ riêng sang Python 3 khi runtime có sẵn, nên các đoạn Bash như `python sort_words.py` chạy được cả qua Run thủ công và agent đã được duyệt. Không tạo alias hoặc sửa PATH trên máy chủ; lệnh gợi ý mới của agent ưu tiên `python3`.
 
 
-Khung kết quả Run thủ công và agent dùng chung `.ui-result-branch` trong `shared-controls.css`, lề duy nhất `--space-result-indent` (theo lề control 12px). Nội dung ngắn tự co, nội dung dài giới hạn theo `--size-content-preview` và cuộn; Terminal chính không thay đổi. Inline xterm đo buffer gồm dòng wrap và kích thước cell thực, không giữ khung cố định 200px; mã thoát nằm ở footer, không chèn thông báo giả vào stdout.
+Trong **Hoạt động công cụ**, Apex mở nhóm mặc định và hiển thị trực tiếp tên tool, đường dẫn, lệnh terminal hoặc script Code Mode, diff và log gốc. Nếu công cụ ghi hoặc chạy mã bị từ chối trước khi có diff hay lệnh đã xác thực, bản ghi hiện đoạn mã Apex đã nhận, trong giới hạn lưu trữ. Nhãn **Thành công** hoặc **Thất bại**, cùng mã thoát nếu có, nằm ở chân thẻ. Những bản ghi cũ chỉ hiển thị dữ liệu đã lưu từ lúc chạy.
+
+Khối log giữ khoảng trắng và xuống dòng. Nội dung dài có thể cuộn, còn bản ghi vượt giới hạn được rút ngắn. Khung Run thủ công vẫn có phiên đầu ra xterm và nút Stop riêng.
 
 Run thủ công đã hoàn tất/Stop lưu transcript UTF-8 được bỏ ANSI/OSC, mã thoát và nguồn dự án vào `session.codeRuns` (8 kết quả gần nhất). Completion callback gắn phiên gốc, ghép snapshot mới nhất, không khôi phục phiên đã xóa; thoát tự nhiên vẫn đọc hết đuôi output trước khi đóng PTY. Lượt gửi chat kế tiếp tự bổ sung 4 kết quả gần nhất như dữ liệu không tin cậy, có cờ cắt ngắn theo giới hạn byte của config Rust; không tạo quyền duyệt và không tự khởi động request AI. Kết quả trước khi có tính năng này không được tái tạo từ màn hình; chạy lại để ghi vào context. Lưu context giữ dữ liệu trong phiên, không giữ box hoặc ghi tệp box về dự án gốc.
 
@@ -299,6 +311,12 @@ Bật **Code Mode** trong ô chat của một phiên có dự án. Model chọn 
 - **Java** nhận một tệp nguồn có `public static void main(String[] args)`. Dùng `java.nio.file` để xem bản sao dự án tại `/workspace` và `System.out.println` để trả kết quả. Cần JDK từ phiên bản 17 trở lên, cài trên hệ thống hoặc đặt tại `~/.local/lib/agent-harness-local/jdk`. Nội dung nguồn dùng cú pháp Java 17.
 
 Cả hai chạy trên bản sao dự án chỉ đọc trong box Bubblewrap ngoại tuyến. Apex giới hạn thời gian, bộ nhớ và đầu ra, rồi trả phần đầu ra cho model. Kết nối API model do Apex quản lý bên ngoài box.
+
+### Lỗi thiếu thư viện Python trong box
+
+Code Mode dùng Python hệ thống trong box, với cờ cách ly `-I`. Apex không tự kích hoạt môi trường ảo của dự án hay cài các gói trong `requirements.txt`. Nếu script báo `ModuleNotFoundError: No module named 'flask'`, chạy ứng dụng bằng Python trong môi trường ảo qua terminal của dự án sau khi cài các phụ thuộc. `run_command` của agent cũng chạy trong box offline riêng, nên việc cài bằng terminal dự án và chạy lại Code Mode không tự chuyển các thư viện vào box.
+
+Apex gửi đầu ra lỗi và mã thoát về model. Tính năng phát hiện script Code Mode lặp hiện theo dõi trường hợp script thoát thành công nhưng không sinh đầu ra. Model vẫn có thể gửi lại script đã thất bại với cùng lỗi import.
 
 | Công cụ | Phạm vi hiện tại |
 |---|---|

@@ -11,6 +11,8 @@ import { createProjectSourceFile, loadingCodeFile } from '../utils/projectSource
 export function useFileViewer(projectId: string | null = null) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: ID không dựa vào basename, mỗi yêu cầu có phiên bản ===
   const [state, dispatch] = useReducer(fileViewerReducer, INITIAL_FILE_VIEWER);
+  const files = useRef(state.files);
+  files.current = state.files;
   const [preferencesReady, setPreferencesReady] = useState(false);
   const [storageError, setStorageError] = useState<string | null>(null);
   const sources = useRef(new Map<string, CodeFileSource>());
@@ -71,6 +73,12 @@ export function useFileViewer(projectId: string | null = null) {
   }
   // Đóng tab chỉ bỏ tham chiếu trong bộ nhớ, không xóa file thật.
   function closeFile(id: string) { if (saving.current.has(id)) return; sources.current.delete(id); dispatch({ type: 'close', id }); }
+  function closeFileIfClean(id: string) {
+    const file = files.current.find(item => item.id === id);
+    if (!file || file.saving || saving.current.has(id) || hasCodeChanges(file)) return false;
+    closeFile(id);
+    return true;
+  }
   // Reload giữ định danh và không cấp thêm đường dẫn mới cho bridge.
   function reloadFile(id: string) { const source = sources.current.get(id); if (source) void loadFile(source, false); }
   // Lưu snapshot theo file; giữ phần người dùng vừa sửa tiếp trong lúc chờ Save.
@@ -90,7 +98,7 @@ export function useFileViewer(projectId: string | null = null) {
   }
   // Edit/View thuộc cả cây dự án; bản nháp vẫn được giữ riêng cho từng file.
   function editFile(id: string, draft: string) { dispatch({ type: 'edit', id, draft }); }
-  function setFolderMode(mode: CodeEditorMode) { dispatch({ type: 'mode', scopeId, mode }); }
+  function setFolderMode(mode: CodeEditorMode, targetScope = scopeId) { dispatch({ type: 'mode', scopeId: targetScope, mode }); }
   // Chuyển màn xem không tháo state của chat hoặc dữ liệu code.
   function showChat() { dispatch({ type: 'view', view: 'chat' }); }
   function showBrowser() { dispatch({type:'view',view:'browser'}); }
@@ -98,5 +106,5 @@ export function useFileViewer(projectId: string | null = null) {
   function selectFile(id: string, reveal = true) { dispatch({ type: 'select', id, reveal }); }
   // Trả vị trí cây theo ID tab để layout đồng bộ highlight mà không đọc lại file.
   function getFileLocation(id: string) { const source = sources.current.get(id); return source && !source.citation ? { projectId: source.projectId, path: source.path } : null; }
-  return { mode, storageError, hasUnsavedChanges, editFile, setFolderMode, saveFile, getFileLocation, ...state, openFile, openProjectSource, openBrowserFiles, closeFile, reloadFile, showChat, showCode, showBrowser, selectFile };
+  return { mode, storageError, hasUnsavedChanges, editFile, setFolderMode, saveFile, getFileLocation, ...state, openFile, openProjectSource, openBrowserFiles, closeFile, closeFileIfClean, reloadFile, showChat, showCode, showBrowser, selectFile };
 }

@@ -2,7 +2,7 @@
 use super::{error, Store};
 use crate::services::terminal::SshConnection;
 use rusqlite::params;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
 pub struct SshProfile {
@@ -11,7 +11,34 @@ pub struct SshProfile {
     pub connection: SshConnection,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SshBackgroundPreference {
+    mode: SshBackgroundMode,
+    pub(crate) profile_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum SshBackgroundMode {
+    All,
+    Off,
+    Selected,
+}
+
 impl Store {
+    pub(crate) fn background_ssh_targets(&self, settings: &serde_json::Value) -> Result<Option<Vec<SshConnection>>, String> {
+        let Some(value) = settings.get("sshBackground") else { return Ok(None); };
+        let preference: SshBackgroundPreference = serde_json::from_value(value.clone()).map_err(error)?;
+        match preference.mode {
+            SshBackgroundMode::All => Ok(None),
+            SshBackgroundMode::Off => Ok(Some(Vec::new())),
+            SshBackgroundMode::Selected => Ok(Some(self.ssh_profiles()?.into_iter()
+                .filter(|profile| preference.profile_ids.contains(&profile.id))
+                .map(|profile| profile.connection).collect())),
+        }
+    }
+
     pub fn ssh_profiles(&self) -> Result<Vec<SshProfile>, String> {
         let connection = self.lock()?;
         let mut statement = connection

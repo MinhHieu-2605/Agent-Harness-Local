@@ -1,7 +1,7 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Capability gốc thư mục đến từ native, không nhận đường dẫn renderer ===
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FOLDER_SYNC_INTERVAL_MS } from '../../config/folder.config';
-import type { CodeFileSource, DirectorySelection } from '../../config/folder.config';
+import type { CodeFileSource, DirectorySelection, FileTreeNode, FolderClipboard, FolderClipboardEntry, FolderClipboardMode, WorkspaceEntryOperation } from '../../config/folder.config';
 import { mergeFolderListing } from '../utils/mergeFolderListing.util';
 import { buildFileTree } from '../utils/buildFileTree.util';
 import { persistStorageMutation } from '../services/sessionPersistence.service';
@@ -11,6 +11,7 @@ export function useWorkspaceFolder() {
   const [selectionsByProject, setSelectionsByProject] = useState<Record<string, DirectorySelection>>({});
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [folderClipboard, setFolderClipboard] = useState<FolderClipboard | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expandedPaths, setExpandedPaths] = useState<ReadonlySet<string>>(() => new Set());
@@ -172,5 +173,63 @@ export function useWorkspaceFolder() {
     return {projectId: activeProjectId, id:`${activeProjectId}:${nodePath}`, name:relativePath.split('/').pop() ?? relativePath, path:nodePath, workspaceId:selection.workspaceId, relativePath,
       ...(readable && 'arrayBuffer' in readable ? {browserFile:readable as File} : readable ? {browserHandle:readable} : {})};
   }
-  return {getFileSource, root, activeProjectId, selectedPath, openFolder, openProject, closeProject, loadBranch, loading, error, loadingPaths, expandedPaths, toggleBranch, selectPath:setSelectedPath};
+  const canMutate = !!selection?.workspaceId && typeof window !== 'undefined' && !!window.desktop?.mutateWorkspaceEntry;
+
+  function copyEntries(mode: FolderClipboardMode, nodes: FileTreeNode[]) {
+    if (!activeProjectId || !selection?.workspaceId || !window.desktop?.transferWorkspaceEntry || !nodes.length) return;
+    const { workspaceId, name } = selection;
+    setFolderClipboard({ mode, entries: nodes.map(node => ({
+      projectId: activeProjectId, workspaceId, node, relativePath: node.path.slice(name.length + 1),
+    })) });
+  }
+
+  async function pasteEntry(mode: FolderClipboardMode, source: FolderClipboardEntry, path: string, keepBoth: boolean) {
+    const transfer = window.desktop?.transferWorkspaceEntry;
+    const projectId = activeProjectId;
+    if (!transfer || !projectId || !selection?.workspaceId) throw new Error('Choose a folder first.');
+    const prefix = `${selection.name}/`;
+    if (path !== selection.name && !path.startsWith(prefix)) throw new Error('Choose a folder first.');
+    const relativePath = path === selection.name ? '' : path.slice(prefix.length);
+    const result = await transfer({
+      mode, sourceWorkspaceId: source.workspaceId, sourcePath: source.relativePath,
+      destinationWorkspaceId: selection.workspaceId, destinationPath: relativePath,
+      directory: source.node.kind === 'directory', keepBoth,
+    });
+    if (result.status === 'conflict') return result;
+    if (mode === 'cut') {
+      setFolderClipboard(current => {
+        if (current?.mode !== 'cut') return current;
+        const entries = current.entries.filter(entry => entry !== source);
+        return entries.length ? {mode: 'cut', entries} : null;
+      });
+      const previous = selections.current[source.projectId];
+      if (previous?.workspaceId === source.workspaceId) {
+        const sourceParent = source.relativePath.split('/').slice(0, -1).join('/');
+        if (source.projectId !== projectId || sourceParent !== relativePath) {
+          await refreshDirectory(source.projectId, previous, sourceParent, 'change');
+        }
+      }
+    }
+    if (active.current === projectId) toggleBranch(path, true);
+    await refreshDirectory(projectId, selection, relativePath, 'change');
+    return result;
+  }
+
+  async function mutateEntry(path: string, entry: WorkspaceEntryOperation) {
+    const mutate = window.desktop?.mutateWorkspaceEntry;
+    const projectId = activeProjectId;
+    if (!mutate || !projectId || !selection?.workspaceId) throw new Error('Choose a folder first.');
+    const prefix = `${selection.name}/`;
+    if (path !== selection.name && !path.startsWith(prefix)) throw new Error('Choose a folder first.');
+    const relativePath = path === selection.name ? '' : path.slice(prefix.length);
+    const creating = entry.operation === 'create-file' || entry.operation === 'create-folder';
+    const relativeParent = creating ? relativePath : relativePath.split('/').slice(0, -1).join('/');
+    await mutate({ ...entry, workspaceId: selection.workspaceId, relativePath });
+    if (active.current === projectId && creating) toggleBranch(path, true);
+    await refreshDirectory(projectId, selection, relativeParent, 'change');
+    if (active.current !== projectId || !('name' in entry)) return null;
+    return [selection.name, relativeParent, entry.name].filter(Boolean).join('/');
+  }
+
+  return {getFileSource, root, activeProjectId, selectedPath, openFolder, openProject, closeProject, loadBranch, loading, error, loadingPaths, expandedPaths, toggleBranch, canMutate, mutateEntry, folderClipboard, copyEntries, pasteEntry, selectPath:setSelectedPath};
 }

@@ -14,7 +14,7 @@ fn output_until(session:&Session,text:&str)->String{
 fn a_local_shell_does_not_keep_apex_in_the_background() {
     let manager = Terminals::default();
     let session = test_session(&manager, &std::env::temp_dir());
-    assert!(!manager.has_live_ssh());
+    assert!(!manager.background_ssh(None).unwrap().0);
     manager.close(&session.id, true).unwrap();
 }
 
@@ -204,16 +204,17 @@ fn ssh_new_tab_keeps_the_existing_session_and_gets_its_own_pty() {
     let home = std::env::temp_dir();
     // Giữ hai tiến trình tại gate để kiểm tra vòng đời tab mà không kết nối mạng.
     let first = terminals.create_ssh(home.clone(), server.clone(), false).unwrap();
-    let second = terminals.create_ssh(home, server, true).unwrap();
+    let second = terminals.create_ssh(home, server.clone(), true).unwrap();
     assert_ne!(first.id, second.id);
     assert_ne!(terminals.get(&first.id).unwrap().pid, terminals.get(&second.id).unwrap().pid);
     assert_eq!(first.ssh.unwrap().tab_number, 1);
     assert_eq!(second.ssh.unwrap().tab_number, 2);
     terminals.close(&first.id, true).unwrap();
     assert_eq!(terminals.get(&second.id).unwrap().metadata().exit_code, None);
-    assert!(terminals.has_live_ssh());
+    assert!(terminals.background_ssh(Some(&[server])).unwrap().0);
+    assert_eq!(terminals.background_ssh(Some(&[])).unwrap(), (false, vec![second.id.clone()]));
     terminals.close(&second.id, true).unwrap();
-    assert!(!terminals.has_live_ssh());
+    assert!(!terminals.background_ssh(None).unwrap().0);
 }
 
 #[test]

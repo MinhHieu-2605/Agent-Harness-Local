@@ -86,6 +86,26 @@ pub(super) async fn workspace_list(
     .await
 }
 #[tauri::command]
+pub(super) async fn workspace_mutate(window: Webview, app: AppHandle, request: Value) -> Result<Value, String> {
+    allowed(&window)?;
+    if window.label() != "main" {
+        return Err("Open the workspace in the main window.".into());
+    }
+    blocking(app, move |s| {
+        s.files.lock().map_err(|_| "File access is busy")?.mutate_workspace_entry(request)?;
+        Ok(Value::Null)
+    }).await
+}
+#[tauri::command]
+pub(super) async fn workspace_transfer(window: Webview, app: AppHandle, request: Value) -> Result<Value, String> {
+    allowed(&window)?;
+    if window.label() != "main" {
+        return Err("Open the workspace in the main window.".into());
+    }
+    blocking(app, move |s| s.files.lock().map_err(|_| "File access is busy")?
+        .transfer_workspace_entry(request)).await
+}
+#[tauri::command]
 pub(super) async fn file_read(
     window: Webview,
     app: AppHandle,

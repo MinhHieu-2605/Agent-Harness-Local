@@ -72,6 +72,8 @@ export interface ChatPageContext {
   sending?:boolean;
   partial?:ChatPartial;
   requestError?:string;
+  requestErrorCode?:string;
+  onDismissRequestError?:(code:string)=>void;
   onStop?:()=>void;
   onRetry?:()=>void;
   onContinue?:()=>void;
@@ -89,6 +91,7 @@ export interface ChatPageContext {
   onModelChange: (modelId: string) => void;
   onThinkingChange: (value: boolean) => void;
   onManageModels?:()=>void;
+  onReconnectModel?:()=>void;
   onSend: () => void;
   onAddAttachments: (files: File[], kind: ChatAttachmentKind) => void;
   onRemoveAttachment: (id: string) => void;

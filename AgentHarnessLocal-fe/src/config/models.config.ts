@@ -26,6 +26,8 @@ export interface ModelProbeRequest {connection:ModelConnection;modelId:string;}
 export interface ModelProbeResult {latencyMs:number;modelId?:string;}
 export type TestConnection=(connection:ModelConnection)=>Promise<ModelProbeResult>;
 export type TestModel=(request:ModelProbeRequest)=>Promise<ModelProbeResult>;
+export const MODEL_PREVIEW_MAX_LENGTH = 2000;
+export type PreviewModelReply = (modelId: string, prompt: string) => Promise<string>;
 export const MODEL_PREFLIGHT_STAGES=[
  {id:'catalog',label:'Model ID'},
  {id:'stream',label:'Streaming response'},

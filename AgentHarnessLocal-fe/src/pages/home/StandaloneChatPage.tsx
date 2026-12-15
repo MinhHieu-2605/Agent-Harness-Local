@@ -24,8 +24,8 @@ export function StandaloneChatPage({ sessionId }: StandaloneChatPageProps) {
   const [navigationError, setNavigationError] = useState('');
 
   // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Mở cài đặt model và lưu bản sao phiên ===
-  function manageModels() {
-    void window.desktop?.openModelSettings?.().catch(() => setNavigationError('Could not open model settings.'));
+  function manageModels(focusColab = false) {
+    void window.desktop?.openModelSettings?.(focusColab).catch(() => setNavigationError('Could not open model settings.'));
   }
 
   function saveAsNewSession() { void chat.saveAsNewSession(); }
@@ -34,6 +34,6 @@ export function StandaloneChatPage({ sessionId }: StandaloneChatPageProps) {
   return <div className="detached-chat-root"><TooltipLayer />
     {navigationError&&<p className="chat-action-notice" role="alert">{t(navigationError)}</p>}
     {chat.storageError && <p className="chat-action-notice" role="alert">{chat.storageError}{chat.conflictSessionIds.length > 0 && <button className="ui-button" type="button" onClick={saveAsNewSession}>{t("Save as new chat")}</button>}</p>}
-    {chat.storageLoading || context.loading ? <p className="code-view-message" role="status">{t("Loading chat…")}</p> : context.session ? <ChatWindow {...context} undo={undo} onOpenProjectSource={source.open} sourcePreview={source.file} onCloseSourcePreview={source.close} onManageModels={manageModels} headingActions={<WindowControls {...controls} />} /> : <><header className="chat-window-heading"><h1>{t("Chat deleted")}</h1><WindowControls {...controls} /></header><p className="code-view-message">{t("This chat has been deleted.")}</p></>}
+    {chat.storageLoading || context.loading ? <p className="code-view-message" role="status">{t("Loading chat…")}</p> : context.session ? <ChatWindow {...context} undo={undo} onOpenProjectSource={source.open} sourcePreview={source.file} onCloseSourcePreview={source.close} onManageModels={manageModels} onReconnectModel={() => manageModels(true)} headingActions={<WindowControls {...controls} />} /> : <><header className="chat-window-heading"><h1>{t("Chat deleted")}</h1><WindowControls {...controls} /></header><p className="code-view-message">{t("This chat has been deleted.")}</p></>}
   </div>;
 }

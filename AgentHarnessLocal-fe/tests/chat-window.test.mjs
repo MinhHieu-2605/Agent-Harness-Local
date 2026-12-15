@@ -24,6 +24,19 @@ before(async () => {
 after(async () => { await server?.close(); });
 const noop = () => {};
 
+test('a disconnected Colab chat shows the shared reconnect dialog instead of an inline error', async () => {
+  const { ChatRequestStatus } = await server.ssrLoadModule('/src/components/shared/ChatRequestStatus.tsx');
+  const html = renderToStaticMarkup(createElement(ChatRequestStatus, {
+    pending: false, canRetry: false, error: 'Connect a Colab notebook in Settings → Models.',
+    errorCode: 'colab_disconnected', onReconnect: noop, onDismissError: noop,
+  }));
+  assert.match(html, /<dialog[^>]*role="alertdialog"/);
+  assert.match(html, /Connection lost/);
+  assert.match(html, />Later<\/button>/);
+  assert.match(html, />Reconnect<\/button>/);
+  assert.doesNotMatch(html, /Connect a Colab notebook in Settings/);
+});
+
 test('chưa có mô hình: ô chọn trống, nút gửi khóa, vẫn nhập bản nháp được', () => {
   const html = renderToStaticMarkup(createElement(ChatComposer, {
     draft: 'Yêu cầu chưa gửi', approvalMode: 'ask', modelId: null, models: [],

@@ -10,6 +10,17 @@ test('Settings section lookup defaults safely and preserves valid IDs',async()=>
  assert.equal(getSettingsSection('unknown').id,'general');
  assert.equal(getSettingsSection('appearance').label,'Appearance');
 });
+test('General settings render the background switch enabled by default',async()=>{
+ const {createElement}=await import('react');
+ const {renderToStaticMarkup}=await import('react-dom/server');
+ const {MemoryRouter}=await import('react-router-dom');
+ const {SettingsPage}=await server.ssrLoadModule('/src/pages/settings/SettingsPage.tsx');
+ const html=renderToStaticMarkup(createElement(MemoryRouter,null,createElement(SettingsPage)));
+ assert.match(html,/<button[^>]*role="switch"[^>]*aria-checked="true"/);
+ assert.match(html,/Allow background running/);
+ assert.match(html,/<button[^>]*aria-label="Keep SSH connections"[^>]*><span>Keep all<\/span>/);
+ assert.match(html,/Choose servers/);
+});
 test('Settings sidebar renders grouped searchable navigation, no chat or archive actions',async()=>{
  const {createElement}=await import('react');const {renderToStaticMarkup}=await import('react-dom/server');
  const {SettingsSidebar}=await server.ssrLoadModule('/src/components/shared/SettingsSidebar.tsx');

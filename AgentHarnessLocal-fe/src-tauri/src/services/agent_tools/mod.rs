@@ -30,7 +30,7 @@ pub(in crate::services) const FILE_EDIT_VERIFIED: &str = "File edited and verifi
 pub enum PrepareError {
     Blocked(String),
     Failed(String),
-    EditTargetNotFound,
+    EditTargetNotFound { suggested_offset: Option<usize> },
     EditTargetAmbiguous,
 }
 
@@ -38,7 +38,7 @@ impl PrepareError {
     pub fn message(&self) -> &str {
         match self {
             Self::Blocked(message) | Self::Failed(message) => message,
-            Self::EditTargetNotFound => "old_string does not match any text in the file.",
+            Self::EditTargetNotFound { .. } => "old_string does not match any text in the file.",
             Self::EditTargetAmbiguous => "old_string matches more than once in the file.",
         }
     }
@@ -442,7 +442,9 @@ fn prepare_edit(args: EditArgs, mut preview: ToolPreview, permit: Permit) -> Res
         if Path::new(&args.path).extension().is_none_or(|ext| !ext.eq_ignore_ascii_case("json"))
             || !json_edit_is_already_applied(&old, &from, &to)
         {
-            return Err(PrepareError::EditTargetNotFound);
+            return Err(PrepareError::EditTargetNotFound {
+                suggested_offset: nearby_edit_offset(&old, &from),
+            });
         }
         old
     } else if from == to {
@@ -469,6 +471,15 @@ fn prepare_edit(args: EditArgs, mut preview: ToolPreview, permit: Permit) -> Res
         target: Some(target),
         baseline: Some(baseline),
         payload: Payload::Write(content),
+    })
+}
+
+// A unique unchanged line is a hint for the next read, never a replacement match.
+fn nearby_edit_offset(content: &str, from: &str) -> Option<usize> {
+    from.lines().take(16).map(str::trim).filter(|line| line.len() >= 8).find_map(|anchor| {
+        let mut matches = content.lines().enumerate().filter(|(_, line)| line.trim() == anchor);
+        let (index, _) = matches.next()?;
+        matches.next().is_none().then(|| (index + 1).saturating_sub(3).max(1))
     })
 }
 

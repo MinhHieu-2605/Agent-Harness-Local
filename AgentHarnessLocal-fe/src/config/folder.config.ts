@@ -1,5 +1,5 @@
 import type {ChatApiBridge} from './chatApi.config';
-import type {TestConnection,TestModel,TestModelPreflight} from './models.config';
+import type {PreviewModelReply,TestConnection,TestModel,TestModelPreflight} from './models.config';
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Các hợp đồng UI/native dùng chung ===
 import type { FrameRate } from './appearance.config';
 import type { TerminalBridge } from './terminal.config';
@@ -47,6 +47,32 @@ export interface FileTreeDirectory {
 }
 
 export type FileTreeNode = FileTreeFile | FileTreeDirectory;
+export type WorkspaceEntryOperation =
+  | { operation: 'create-file' | 'create-folder'; name: string }
+  | { operation: 'rename'; name: string; directory: boolean }
+  | { operation: 'trash'; directory: boolean };
+export type FolderTreeAction = WorkspaceEntryOperation['operation'] | 'edit';
+export type FolderClipboardMode = 'copy' | 'cut';
+export interface FolderTransferRequest {
+  mode: FolderClipboardMode;
+  sourceWorkspaceId: string;
+  sourcePath: string;
+  destinationWorkspaceId: string;
+  destinationPath: string;
+  directory: boolean;
+  keepBoth: boolean;
+}
+export interface FolderTransferResult { status: 'done' | 'conflict'; name: string; }
+export interface FolderClipboardEntry {
+  projectId: string;
+  workspaceId: string;
+  node: FileTreeNode;
+  relativePath: string;
+}
+export interface FolderClipboard {
+  mode: FolderClipboardMode;
+  entries: FolderClipboardEntry[];
+}
 
 export type DesktopWindowTarget = 'main' | 'chat' | 'code-window';
 export interface DesktopWindowState { target: DesktopWindowTarget; isMaximized: boolean; }
@@ -92,13 +118,14 @@ export interface DesktopBridge {
   chat?:ChatApiBridge;
   testModelConnection?:TestConnection;
   testModel?:TestModel;
+  previewModelReply?:PreviewModelReply;
   testModelPreflight?:TestModelPreflight;
-  openModelSettings?:()=>Promise<void>;
+  openModelSettings?:(focusColab?:boolean)=>Promise<void>;
   openColab?:(notebookId?:string)=>Promise<void>;
   connectColab?:(notebookId?:string,reconnect?:boolean)=>Promise<ColabMcpStatus>;
   colabStatus?:()=>Promise<ColabMcpStatus>;
   checkColabModel?:()=>Promise<ColabMcpStatus>;
-  onOpenModelSettings?:(callback:()=>void)=>()=>void;
+  onOpenModelSettings?:(callback:(focusColab:boolean)=>void)=>()=>void;
   onBrowserOwnerChanged?: (callback: (detached:boolean)=>void) => ()=>void;
   browserControl?: (request: BrowserRequest) => Promise<BrowserSnapshot | null>;
   getSystemTheme?: () => Promise<'light' | 'dark'>;
@@ -116,6 +143,8 @@ export interface DesktopBridge {
   reopenProject?: (projectId: string) => Promise<DirectorySelection>;
   onWorkspaceChanged?: (callback: (change: { projectId: string; relativeParent: string }) => void) => () => void;
   listDirectory?: (request: { workspaceId: string; relativePath: string; listingVersion?: string }) => Promise<{ entries: DirectoryEntry[]; listingVersion?: string } | { unchanged: true; listingVersion: string }>;
+  mutateWorkspaceEntry?: (request: WorkspaceEntryOperation & { workspaceId: string; relativePath: string }) => Promise<void>;
+  transferWorkspaceEntry?: (request: FolderTransferRequest) => Promise<FolderTransferResult>;
   onStorageChanged?: (callback: (id?: string) => void) => () => void;
   pickFile: () => Promise<{ fileId: string; name: string; path: string } | null>;
   writeFile: (request: { fileId?: string; workspaceId?: string; relativePath?: string; content: string; expectedVersion: string }) => Promise<CodeFileResult>;

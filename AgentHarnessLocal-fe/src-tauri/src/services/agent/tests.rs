@@ -561,6 +561,54 @@ async fn native_model_write_waits_for_exact_owner_approval_then_returns_real_res
     assert_eq!(result(&requests[1])["status"], "succeeded");
 }
 #[tokio::test]
+async fn missing_edit_anchor_reports_recovery_and_allows_a_rewrite_after_reading() {
+    let f = Fixture::new();
+    let path = f.project.join("sensor.py");
+    let original = format!("{}def sample_sensor():\n    return 25\n", "# header\n".repeat(70));
+    fs::write(&path, &original).unwrap();
+    let mut session = f.store.load_session("s").unwrap();
+    session["revision"] = json!(2);
+    session["approvalMode"] = json!("full");
+    f.store.save_session(session).unwrap();
+    let mismatch = json!({"path":"sensor.py","old_string":"def sample_sensor():\n    return 20","new_string":"def sample_sensor():\n    return 30"});
+    let corrected = json!({"path":"sensor.py","old_string":"    return 25","new_string":"    return 30"});
+    let rewritten = original.replace("return 25", "return 35");
+    let (endpoint, server) = server(vec![
+        tool("read_file", json!({"path":"sensor.py","offset":65,"limit":8})),
+        tool("edit_file", mismatch.clone()),
+        tool("edit_file", json!({"path":"./sensor.py","old_string":mismatch["old_string"],"new_string":"unsafe alternative"})),
+        tool("write_file", json!({"path":"sensor.py","content":"overwrite"})),
+        tool("edit_file", corrected.clone()),
+        tool("read_file", json!({"path":"sensor.py","offset":68,"limit":12})),
+        tool("edit_file", corrected),
+        tool("edit_file", mismatch),
+        tool("read_file", json!({"path":"sensor.py","offset":1,"limit":100})),
+        tool("write_file", json!({"path":"sensor.py","content":rewritten})),
+        finished(),
+    ]);
+    let reply = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "edit-recovery", &endpoint, &messages(), false, Arc::new(|_| {})).await.unwrap();
+    assert_eq!(fs::read_to_string(path).unwrap(), rewritten);
+    assert_eq!(reply.activities.iter().filter(|activity| {
+        activity.preview.name == "write_file" && activity.status == "succeeded"
+    }).count(), 1);
+    assert_eq!(reply.activities[1].preview.request_source.as_deref(), Some("def sample_sensor():\n    return 30"));
+    assert_eq!(reply.activities[3].preview.request_source.as_deref(), Some("overwrite"));
+    assert!(reply.activities[6].preview.diff.is_some());
+    let requests = server.join().unwrap();
+    let failure = result(&requests[2]);
+    assert_eq!(failure["outcome"], "edit_text_not_found");
+    assert_eq!(failure["nextTool"]["name"], "read_file");
+    assert_eq!(failure["nextTool"]["arguments"]["path"], "sensor.py");
+    assert_eq!(failure["nextTool"]["arguments"]["offset"], 68);
+    assert_eq!(result(&requests[3])["repeatSkipped"], true);
+    assert_eq!(result(&requests[4])["outcome"], "edit_recovery_read_required");
+    assert_eq!(result(&requests[5])["outcome"], "edit_recovery_read_required");
+    assert_eq!(result(&requests[7])["verified"], true);
+    assert_eq!(result(&requests[10])["status"], "succeeded");
+}
+
+#[tokio::test]
 async fn edit_mismatch_is_an_error_and_matching_config_allows_the_next_file() {
     let f = Fixture::new();
     let config = f.project.join("config.json");
@@ -569,7 +617,8 @@ async fn edit_mismatch_is_an_error_and_matching_config_allows_the_next_file() {
     let (endpoint, server) = server(vec![
         tool("read_file", json!({"path":"config.json"})),
         tool("edit_file", json!({"path":"config.json","old_string":"\"sampling_interval\": 10","new_string":"\"sampling_interval\": 15"})),
-        tool("edit_file", json!({"path":"config.json","old_string":"\"sampling_interval\": 10","new_string":"\"sampling_interval\": 5"})),
+        tool("read_file", json!({"path":"config.json","offset":1,"limit":10})),
+        tool("edit_file", json!({"path":"config.json","old_string":"\"sampling_interval\": 5","new_string":"\"sampling_interval\": 5"})),
         tool("read_file", json!({"path":"a.txt"})),
         finished(),
     ]);
@@ -579,13 +628,13 @@ async fn edit_mismatch_is_an_error_and_matching_config_allows_the_next_file() {
     ).await.unwrap();
     assert_eq!(fs::read_to_string(config).unwrap(), original);
     assert_eq!(reply.activities.iter().map(|a| a.status.as_str()).collect::<Vec<_>>(),
-        ["succeeded", "error", "succeeded", "succeeded"]);
+        ["succeeded", "error", "succeeded", "succeeded", "succeeded"]);
     let requests = server.join().unwrap();
     let failed = result(&requests[2]);
     assert_eq!(failed["outcome"], "edit_text_not_found");
     assert_eq!(failed["changed"], false);
     assert!(failed["error"].as_str().unwrap().contains("old_string"));
-    let unchanged = result(&requests[3]);
+    let unchanged = result(&requests[4]);
     assert_eq!(unchanged["outcome"], "unchanged");
     assert_eq!(unchanged["changed"], false);
     assert!(unchanged["guidance"].as_str().unwrap().contains("next"));

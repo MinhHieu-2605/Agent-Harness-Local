@@ -16,7 +16,19 @@ export const SETTINGS_SECTIONS = [
 ] as const satisfies readonly { id: string; label: string; icon: IconName; group: typeof SETTINGS_GROUPS[number] }[];
 export type SettingsSectionId = typeof SETTINGS_SECTIONS[number]['id'];
 
+export const SSH_BACKGROUND_OPTIONS = [
+  { value: 'all', label: 'Keep all' },
+  { value: 'off', label: 'Off' },
+  { value: 'selected', label: 'Choose servers' },
+] as const;
+export interface SshBackgroundPreference {
+  mode: typeof SSH_BACKGROUND_OPTIONS[number]['value'];
+  profileIds: string[];
+}
+export const DEFAULT_SSH_BACKGROUND: SshBackgroundPreference = { mode: 'all', profileIds: [] };
+
 export const MODELS_SETTINGS_ROUTE='/settings?section=models';
+export const COLAB_RECONNECT_ROUTE=`${MODELS_SETTINGS_ROUTE}&focus=colab`;
 
 export const APPROVAL_POLICY_ROWS = [
   { action: 'Read, list and search project files', ask: 'Allowed', assisted: 'Allowed', full: 'Allowed' },

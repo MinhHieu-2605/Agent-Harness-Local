@@ -1,7 +1,7 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Điều phối vòng đời native qua API desktop ===
 import {
-  browserWindowState, closeDetachedChat, detachedChatExists, dockBrowserWindow,
-  dockTerminalWindow, emit, exitApex, getCurrentWindow, hasBackgroundConnections, listen, terminalWindowState,
+  backgroundCloseAction, browserWindowState, closeDetachedChat, detachedChatExists, dockBrowserWindow,
+  dockTerminalWindow, emit, exitApex, getCurrentWindow, hideApexInBackground, listen, terminalWindowState,
 } from '../../api/tauriLifecycle.api';
 import { isCodeWindowOpen } from '../../api/codeWindow.api';
 import { queueCodeAction } from '../hooks/useStandaloneCode.hook';
@@ -57,10 +57,14 @@ export async function installTauriLifecycle(flush: () => Promise<void>, installD
 
   // Ẩn cửa sổ giữ nguyên kết nối và state của renderer; thoát hẳn chạy luồng lưu hiện có.
   async function closeOrHide(quit: boolean) {
-    if (current.label === 'main' && !quit && await hasBackgroundConnections().catch(() => false)) {
+    if (current.label === 'main' && !quit) {
       await flush();
-      await current.hide();
-      return;
+      const action = await backgroundCloseAction();
+      if (action === 'hide') {
+        await hideApexInBackground();
+        return;
+      }
+      quit = action === 'quit';
     }
     if (current.label === 'code-window') {
       try { await queueCodeAction({ kind: 'dock' }); }
@@ -71,7 +75,7 @@ export async function installTauriLifecycle(flush: () => Promise<void>, installD
       if (quit) {
         window.alert('Dock the detached code editor before quitting Apex Local.');
       } else {
-        await current.hide();
+        await hideApexInBackground();
       }
       return;
     }
@@ -100,7 +104,7 @@ export async function installTauriLifecycle(flush: () => Promise<void>, installD
       const browser = await browserWindowState();
       const terminal = await terminalWindowState();
       if (browser?.detached || terminal.detached) {
-        await current.hide();
+        await hideApexInBackground();
         if (root) root.inert = false;
         return;
       }

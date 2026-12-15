@@ -3,6 +3,7 @@ pub mod connections;
 pub mod preflight;
 pub mod types;
 pub(crate) mod model_timeout;
+pub(crate) mod model_preview;
 pub(crate) mod validation;
 mod http;
 mod catalog;

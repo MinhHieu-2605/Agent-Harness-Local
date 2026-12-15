@@ -37,11 +37,11 @@ pub(super) async fn summarize(endpoint: &ChatEndpoint, prompt: &str) -> Result<S
         .map(|reply| reply.content)
 }
 
-async fn send_request(
+pub(super) async fn send_request(
     endpoint: &ChatEndpoint,
     messages: &[ChatTurn],
     thinking: bool,
-    summary_tokens: Option<u32>,
+    output_tokens: Option<u32>,
     mut emit: impl FnMut(StreamChunk) + Send,
 ) -> Result<ChatReply, ProbeError> {
     let (protocol, base) = validation::connection(&endpoint.connection)?;
@@ -61,7 +61,7 @@ async fn send_request(
         .map_err(http::network_error)?;
     let url = http::endpoint(&base, protocol, true);
     let mut body = chat_adapters::body(protocol, endpoint, messages, thinking);
-    if let Some(tokens) = summary_tokens {
+    if let Some(tokens) = output_tokens {
         if protocol == Protocol::Ollama {
             body["options"]["num_predict"] = tokens.into();
         } else {

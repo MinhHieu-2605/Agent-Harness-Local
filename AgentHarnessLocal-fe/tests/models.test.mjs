@@ -109,3 +109,22 @@ test('model forms use app dropdowns and keep provider, API format and model IDs 
  const model=renderToStaticMarkup(createElement(ModelEntryDialog,{catalog:{connections:[],models:[],defaultModelId:null},busy:false,error:'',onSave:async()=>{},onClose:()=>{},onAddConnection:()=>{}}));
  assert.match(model,/name="model-name"/);assert.match(model,/name="model-id"/);assert.match(model,/model-add-connection/);assert.match(model,/Add a connection before saving a model/);
 });
+
+test('model preview has a single floating launcher outside the model tables', async () => {
+ const {createElement} = await import('react');
+ const {renderToStaticMarkup} = await import('react-dom/server');
+ const {ModelsSettings} = await server.ssrLoadModule('/src/components/shared/ModelsSettings.tsx');
+ const catalog = {
+  connections: [],
+  models: [{id:'first',name:'First model'}, {id:'second',name:'Second model'}],
+  defaultModelId: 'first',
+ };
+ const colab = {status:{phase:'connected',model:'ready'}, operation:null,error:'',onAction:async()=>{}};
+ const html = renderToStaticMarkup(createElement(ModelsSettings,{
+  catalog, colab, ready:true, saving:false, error:'', onChange:async()=>{}, onPreviewReply:async()=> '',
+ }));
+ assert.equal((html.match(/aria-haspopup="dialog"/g) ?? []).length,1);
+ assert.match(html,/class="model-preview-launcher"[^>]*aria-label="Test chat"/);
+ assert.doesNotMatch(html,/<table[^>]*>(?:(?!<\/table>)[\s\S])*aria-haspopup="dialog"/);
+ assert.doesNotMatch(html,/<dialog/);
+});

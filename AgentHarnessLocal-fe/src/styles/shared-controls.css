@@ -17,6 +17,7 @@
 .ui-dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-control-icon); }
 .ui-dialog-heading h2 { margin: 0; font-size: var(--font-panel-heading); font-weight: 500; line-height: 1.5; }
 .ui-dialog-body { padding-block: var(--space-dialog); }
+.ui-delete-items { max-block-size: 12rem; overflow: auto; overflow-wrap: anywhere; padding-inline-start: var(--space-dialog); }
 .ui-field { display: grid; gap: var(--space-2); line-height: 1.5; }
 .ui-input { width: 100%; min-width: 0; height: var(--size-input); padding: 0 var(--space-control-inline); border: var(--size-border) solid var(--color-border); border-radius: var(--radius-medium); background: var(--color-sidebar); color: var(--color-text); font: inherit; }
 /* Select dùng chung: bỏ mũi tên phụ thuộc hệ điều hành, icon 16px cách mép phải đúng token 12px. */

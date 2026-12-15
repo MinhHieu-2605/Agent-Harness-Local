@@ -1,5 +1,19 @@
 import assert from 'node:assert/strict';import {test,before,after} from 'node:test';import {createServer} from 'vite';
 let server;before(async()=>{server=await createServer({server:{middlewareMode:true,ws:false,hmr:false}});});after(async()=>server.close());
+test('dismissing a Colab connection error leaves the draft and permits a new notice on retry', async () => {
+ const {ChatCoordinator}=await server.ssrLoadModule('/src/core/services/chatCoordinator.service.ts');
+ const session={id:'s',draft:'Keep this draft',modelId:'m',messages:[],attachments:[]};
+ const controller=new ChatCoordinator({
+  begin:async()=>{throw {code:'colab_disconnected'}}, generate:async()=>{}, cancel:async()=>{}, release:async()=>{},
+ },{get:()=>session,model:()=>({id:'m'}),flush:async()=>{},commit:async()=>assert.fail('must keep the original draft')});
+ await controller.send('s');
+ assert.equal(controller.getState('s').errorCode,'colab_disconnected');
+ controller.dismissError('s','colab_disconnected');
+ assert.equal(controller.getState('s').error,'');
+ assert.equal(session.draft,'Keep this draft');
+ await controller.send('s');
+ assert.equal(controller.getState('s').errorCode,'colab_disconnected');
+});
 test('chat coordinator reserves before consuming the draft and saves the real model response',async()=>{
  const {ChatCoordinator}=await server.ssrLoadModule('/src/core/services/chatCoordinator.service.ts');const calls=[];let session={id:'s',title:'Chat',draft:'Hello',modelId:'m',thinking:false,codeMode:true,messages:[],attachments:[]};
  const api={begin:async r=>{calls.push('begin');assert.equal(session.draft,'Hello');assert.equal(r.modelId,'m');},generate:async()=>{calls.push('generate');assert.equal(session.draft,'');assert.equal(session.messages[0].content,'Hello');assert.equal(session.messages[0].codeMode,true);return {content:'Real reply',thinkingMs:2345,modelId:'manual-id',modelName:'My model'};},cancel:async()=>{},release:async()=>{calls.push('release');}};

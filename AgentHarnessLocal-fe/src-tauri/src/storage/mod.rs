@@ -141,7 +141,7 @@ impl Store {
         let data: Option<String>=connection.query_row("SELECT data FROM app_state WHERE id=1",[],|row|row.get(0)).optional().map_err(error)?;
         let value: Value=data.map(|text|serde_json::from_str(&text)).transpose().map_err(error)?.unwrap_or_else(||json!({}));
         let mut settings=serde_json::Map::new();
-        for key in ["theme","language","dayStart","nightStart","frameRate","motion","uiFont","uiFontSize","browserBookmarks"] {if let Some(item)=value.get("settings").and_then(|settings|settings.get(key)){settings.insert(key.into(),item.clone());}}
+        for key in ["theme","language","dayStart","nightStart","frameRate","motion","uiFont","uiFontSize","browserBookmarks","allowBackgroundRunning","sshBackground"] {if let Some(item)=value.get("settings").and_then(|settings|settings.get(key)){settings.insert(key.into(),item.clone());}}
         Ok(Value::Object(settings))
     }
     pub(crate) fn model_timeout_seconds(&self) -> Result<Option<u32>, String> {
@@ -243,6 +243,14 @@ impl Store {
                 .map_err(|_| "Invalid default approval mode".to_string())?;
         }
         if let Some(settings) = state.get("settings") {
+            if let Some(value) = settings.get("sshBackground") {
+                let preference: ssh::SshBackgroundPreference = serde_json::from_value(value.clone())
+                    .map_err(|_| "Invalid SSH background preference".to_string())?;
+                for id in preference.profile_ids { valid_id(&id)?; }
+            }
+            if settings.get("allowBackgroundRunning").is_some_and(|value| !value.is_boolean()) {
+                return Err("Invalid background running preference".into());
+            }
             if ["modelTimeoutSeconds", "colabModelTimeoutSeconds"].into_iter().filter_map(|key| settings.get(key)).any(|value| {
                 !value.is_null() && !value.as_u64().is_some_and(|n| n > 0 && u32::try_from(n).is_ok())
             }) {

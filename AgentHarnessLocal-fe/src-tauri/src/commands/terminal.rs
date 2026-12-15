@@ -5,7 +5,7 @@ use serde::{Serialize,Deserialize};
 use std::sync::{Mutex,atomic::{AtomicBool,Ordering}};
 use tauri::{Manager,Emitter,Webview,WebviewUrl,WebviewWindowBuilder};
 const HOST:&str="terminal-window";
-pub struct TerminalRuntime {pub sessions:Terminals,pub detached:AtomicBool,active:Mutex<Option<String>>,ssh_active:Mutex<Option<String>>,ssh_profiles_change:Mutex<()>,ssh_file_save:Mutex<()>,shells:Mutex<Vec<ShellInfo>>}
+pub struct TerminalRuntime {pub sessions:Terminals,pub detached:AtomicBool,active:Mutex<Option<String>>,ssh_active:Mutex<Option<String>>,pub(super) ssh_profiles_change:Mutex<()>,ssh_file_save:Mutex<()>,shells:Mutex<Vec<ShellInfo>>}
 impl Default for TerminalRuntime {fn default()->Self{Self{sessions:Terminals::default(),detached:false.into(),active:Mutex::new(None),ssh_active:Mutex::new(None),ssh_profiles_change:Mutex::new(()),ssh_file_save:Mutex::new(()),shells:Mutex::new(terminal::shells())}}}
 #[derive(Serialize)]
 #[serde(rename_all="camelCase")]

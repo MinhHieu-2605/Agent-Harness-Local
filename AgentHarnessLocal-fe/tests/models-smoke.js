@@ -7,13 +7,44 @@
  const submit=async()=>{await pause(30);document.querySelector('dialog[open] form').requestSubmit();await wait(()=>!document.querySelector('dialog[open]'));};
  try{
   await wait(()=>document.querySelector('.chat-composer'));const boot=await invoke('storage_bootstrap'),restart=boot.settings.smokeBrowserUrl==='models-restart';await settings();
+  const previewBase = boot.settings.smokeBrowserUrl?.startsWith('http://127.0.0.1:') ? boot.settings.smokeBrowserUrl : null;
   if(!restart){
-   stage='connection form and key visibility';button('Add connection').click();await wait(()=>document.querySelector('input[name="connection-name"]'));input('[name="connection-name"]','LAN server');input('[name="base-url"]','http://192.168.1.10:1234/v1');
+   stage='connection form and key visibility';button('Add connection').click();await wait(()=>document.querySelector('input[name="connection-name"]'));input('[name="connection-name"]','LAN server');input('[name="base-url"]',previewBase??'http://192.168.1.10:1234/v1');
    document.querySelector('dialog[open] .option-menu-trigger[aria-label="Authentication"]').click();(await wait(()=>[...document.querySelectorAll('.option-menu:popover-open button')].find(b=>b.textContent.trim()==='Bearer token'))).click();await wait(()=>document.querySelector('dialog[open] [name="api-key"]'));input('[name="api-key"]','fixture-key-not-real');const key=document.querySelector('dialog[open] [name="api-key"]');assert(key.type==='password','key hidden initially');document.querySelector('[aria-label="Show API key"]').click();await wait(()=>key.type==='text');document.querySelector('[aria-label="Hide API key"]').click();await wait(()=>key.type==='password');await submit();assert(!document.querySelector('.models-table').textContent.includes('fixture-key'),'table never displays key');
    stage='cancel has no side effects';button('Add connection').click();await wait(()=>document.querySelector('dialog[open]'));button('Cancel').click();assert((await invoke('storage_bootstrap')).settings.modelCatalog.connections.length===1,'cancel does not save');
    for(const [name,id,thinking] of [['Qwen Think','qwen-think',true],['Qwen Standard','qwen-standard',false]]){
     stage='separate model form';button('Add model').click();await wait(()=>document.querySelector('dialog[open] [name="model-name"]'));assert(!document.querySelector('dialog[open] [name="api-key"]'),'model form is separate from API form');input('[name="model-name"]',name);input('[name="model-id"]',id);if(thinking)document.querySelector('dialog[open] [name="model-thinking"]').click();await submit();
    }
+  }
+  if (previewBase && !restart) {
+   stage='one-shot model preview';
+   const open = document.querySelector('.model-preview-launcher');
+   const circle = open.getBoundingClientRect();
+   assert(!open.closest('table') && circle.width===circle.height && getComputedStyle(open).borderRadius==='50%','launch is a floating circular button');
+   const sessionsBefore = (await invoke('storage_bootstrap')).sessions;
+   assert(!document.querySelector('.model-preview-dialog'),'preview stays hidden before clicking');
+   open.click();
+   const dialog = await wait(()=>document.querySelector('.model-preview-dialog[open]'));
+   const field = dialog.querySelector('input');
+   assert(document.activeElement===field,'preview focuses message input');
+   const bounds = dialog.getBoundingClientRect();
+   assert(bounds.right<=innerWidth && bounds.bottom<=innerHeight,'preview sits inside the window');
+   assert(dialog.querySelector('.option-menu-trigger').textContent.trim()==='Qwen Think','defaults to the configured model');
+   for (const [prompt, answer] of [['Chào bạn!', 'Xin chào!'], ['Say hello.', 'Hello!']]) {
+    if (prompt==='Say hello.') {
+     dialog.querySelector('.option-menu-trigger').click();
+     (await wait(()=>[...dialog.querySelectorAll('.option-menu:popover-open button')].find(button=>button.textContent.trim()==='Qwen Standard'))).click();
+     await wait(()=>dialog.querySelector('.option-menu-trigger').textContent.trim()==='Qwen Standard'
+       && !dialog.querySelector('.model-preview-message'));
+    }
+    input('input',prompt);
+    (await wait(()=>dialog.querySelector('button[type="submit"]:not(:disabled)'))).click();
+    await wait(()=>dialog.querySelector('.model-preview-message:not([data-role="user"])')?.textContent===answer);
+    assert(dialog.querySelectorAll('.model-preview-message').length===2,'only the latest exchange is displayed');
+   }
+   dialog.querySelector('[aria-label="Close dialog"]').click();
+   await wait(()=>!document.querySelector('.model-preview-dialog[open]'));
+   assert(JSON.stringify((await invoke('storage_bootstrap')).sessions)===JSON.stringify(sessionsBefore),'preview leaves chat storage untouched');
   }
   stage='compact table headers';
   const executionSettings=await wait(()=>document.querySelector('section[aria-label="Execution settings"]'));

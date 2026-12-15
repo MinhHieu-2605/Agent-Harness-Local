@@ -3,12 +3,14 @@ import { APPEARANCE_STORAGE_KEY, DEFAULT_APPEARANCE } from '../../config/appeara
 import type { AppearancePreferences } from '../../config/appearance.config';
 import {APPROVAL_OPTIONS, DEFAULT_APPROVAL_MODE} from '../../config/chat.config';
 import type {ApprovalMode} from '../../config/chat.config';
+import { DEFAULT_SSH_BACKGROUND, SSH_BACKGROUND_OPTIONS } from '../../config/settings.config';
+import type { SshBackgroundPreference } from '../../config/settings.config';
 import { normalizeAppearance } from '../utils/appearance.util';
 import { persistStorageMutation, storageBootstrap } from '../services/sessionPersistence.service';
 
 // === [TẦNG 3 - BỐI CẢNH HỆ THỐNG & STORE]: Snapshot bất biến cho các cửa sổ React ===
-type Preferences = AppearancePreferences & {defaultApprovalMode: ApprovalMode};
-const defaultPreferences: Preferences = {...DEFAULT_APPEARANCE, defaultApprovalMode: DEFAULT_APPROVAL_MODE};
+type Preferences = AppearancePreferences & {defaultApprovalMode: ApprovalMode; allowBackgroundRunning: boolean; sshBackground: SshBackgroundPreference};
+const defaultPreferences: Preferences = {...DEFAULT_APPEARANCE, defaultApprovalMode: DEFAULT_APPROVAL_MODE, allowBackgroundRunning: true, sshBackground: DEFAULT_SSH_BACKGROUND};
 let snapshot = { preferences: defaultPreferences, ready: false, error: '' };
 let nativeRate:AppearancePreferences['frameRate']|undefined;
 let nativeRateQueue:Promise<void>=Promise.resolve();
@@ -26,7 +28,15 @@ function publish(next: typeof snapshot) {
 function normalizePreferences(value: unknown): Preferences {
   const mode = value && typeof value === 'object' && 'defaultApprovalMode' in value ? value.defaultApprovalMode : undefined;
   const defaultApprovalMode = APPROVAL_OPTIONS.find(option => option.id === mode)?.id ?? DEFAULT_APPROVAL_MODE;
-  return {...normalizeAppearance(value), defaultApprovalMode};
+  const allowBackgroundRunning = !(value && typeof value === 'object' &&
+    'allowBackgroundRunning' in value && value.allowBackgroundRunning === false);
+  const ssh = value && typeof value === 'object' && 'sshBackground' in value ? value.sshBackground : null;
+  const modeChoice = ssh && typeof ssh === 'object' && 'mode' in ssh ? ssh.mode : undefined;
+  const profileIds = ssh && typeof ssh === 'object' && 'profileIds' in ssh && Array.isArray(ssh.profileIds)
+    ? ssh.profileIds.filter((id): id is string => typeof id === 'string')
+    : [];
+  const sshBackground = { mode: SSH_BACKGROUND_OPTIONS.find(option => option.value === modeChoice)?.value ?? 'all', profileIds };
+  return {...normalizeAppearance(value), defaultApprovalMode, allowBackgroundRunning, sshBackground};
 }
 
 function cache(preferences: Preferences) { try { localStorage.setItem(APPEARANCE_STORAGE_KEY,JSON.stringify(preferences)); } catch { /* Native vẫn là nguồn chính khi cache trình duyệt không khả dụng. */ } }
@@ -38,6 +48,14 @@ export function updateAppearance(patch: Partial<AppearancePreferences>) {
 
 export function updateDefaultApprovalMode(defaultApprovalMode: ApprovalMode) {
   updatePreferences({defaultApprovalMode});
+}
+
+export function updateBackgroundRunning(allowBackgroundRunning: boolean) {
+  updatePreferences({allowBackgroundRunning});
+}
+
+export function updateSshBackground(sshBackground: SshBackgroundPreference) {
+  updatePreferences({sshBackground});
 }
 
 function updatePreferences(patch: Partial<Preferences>) {

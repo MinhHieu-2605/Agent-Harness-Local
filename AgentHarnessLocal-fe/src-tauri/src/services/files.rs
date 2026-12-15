@@ -14,6 +14,8 @@ use std::{
     process::Command,
 };
 use uuid::Uuid;
+#[path = "workspace_entries.rs"]
+mod workspace_entries;
 const MAX_BYTES: usize = 1024 * 1024;
 const MAX_LINES: usize = 20_000;
 const MAX_IMAGE_BYTES: usize = 10 * MAX_BYTES;

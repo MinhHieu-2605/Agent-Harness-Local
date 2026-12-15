@@ -42,10 +42,18 @@ pub struct ToolPreview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_source: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub request_source_truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_directory: Option<String>,
 }
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CodeModeTool {
