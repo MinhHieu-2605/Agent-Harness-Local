@@ -65,7 +65,7 @@ class _ApexStopAfterTool(StoppingCriteria):
         return _apex_has_one_tool_call(tokenizer.decode(generated, skip_special_tokens=True))
 
 _apex_request = json.loads(base64.b64decode('{payload}'))
-_apex_prompt = tokenizer.apply_chat_template(_apex_request['messages'], tools=_apex_request['tools'], tokenize=False, add_generation_prompt=True, enable_thinking=_apex_request['thinking'])
+_apex_prompt = tokenizer.apply_chat_template(_apex_request['messages'], tools=_apex_request.get('tools'), tokenize=False, add_generation_prompt=True, enable_thinking=_apex_request['thinking'])
 _apex_inputs = tokenizer(_apex_prompt, return_tensors='pt', add_special_tokens=False).to(model.device)
 _apex_length = _apex_inputs['input_ids'].shape[1]
 if _apex_length > _apex_request['inputTokens']:

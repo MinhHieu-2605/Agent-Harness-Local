@@ -99,8 +99,14 @@ pub(super) async fn chat_generate(
     let updates: crate::services::agent::Publisher = std::sync::Arc::new(move |update| {
         let runtime = publish_app.state::<ChatRuntime>();
         let partial = match update {
+            crate::services::agent::AgentUpdate::RollbackResponse(bytes) => {
+                runtime.rollback_response(&publish_owner, &publish_id, &publish_request, bytes)
+            }
             crate::services::agent::AgentUpdate::Text(delta) => {
                 runtime.append(&publish_owner, &publish_id, &publish_request, delta)
+            }
+            crate::services::agent::AgentUpdate::PromptDocuments(documents) => {
+                runtime.set_prompt_documents(&publish_owner, &publish_id, &publish_request, documents)
             }
             crate::services::agent::AgentUpdate::Activities(items) => {
                 runtime.set_activities(&publish_owner, &publish_id, &publish_request, items)

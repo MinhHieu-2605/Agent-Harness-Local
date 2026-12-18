@@ -25,7 +25,7 @@ pub fn messages(session: &Value) -> Result<Vec<ChatTurn>, ProbeError> {
     let rows: Vec<&Value> = rows.iter().filter(|row| {
         let interrupted = row["role"] == "assistant" && row["interrupted"] == true;
         let has_text = row["content"].as_str().is_some_and(|text| !text.trim().is_empty());
-        let has_activities = row["activities"].as_array().is_some_and(|items| !items.is_empty());
+        let has_activities = row["activities"].as_array().is_some_and(|items| items.iter().any(|a| a["preview"]["name"] != "model_diagnostic"));
         !interrupted || has_text || has_activities
     }).collect();
     if rows.is_empty() || rows.len() > MODEL_CHAT_MESSAGES {
@@ -48,11 +48,17 @@ pub fn messages(session: &Value) -> Result<Vec<ChatTurn>, ProbeError> {
         if let Some(activities) = row
             .get("activities")
             .and_then(Value::as_array)
-            .filter(|items| !items.is_empty())
+            .filter(|items| items.iter().any(|a| a["preview"]["name"] != "model_diagnostic"))
         {
             let mut empty_box_runs = 0;
             let mut compact: Vec<_> = activities.iter().filter_map(|activity| {
-                if activity["preview"]["name"] == "code_mode" {
+                if activity["preview"]["name"] == "model_diagnostic" { return None; }
+                // Giữ thông tin tra cứu, tránh gửi lại XML cũ trong các lượt tiếp theo.
+                if activity["preview"]["name"].as_str().is_some_and(|n| n=="tool_catalog" || crate::services::tool_catalog::is_lookup(n)) {
+                    Some(Cow::Owned(serde_json::json!({
+                        "preview":activity["preview"], "status":activity["status"], "error":activity["error"]
+                    })))
+                } else if activity["preview"]["name"] == "code_mode" {
                     if row["interrupted"] == true && activity["status"] == "succeeded"
                         && activity["output"].as_str().is_some_and(|output| output.trim().is_empty())
                     {

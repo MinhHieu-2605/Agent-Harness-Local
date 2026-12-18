@@ -1,16 +1,16 @@
 ---
 name: ui-components
-description: Áp dụng hệ thống giao diện chung khi tạo, chỉnh sửa hoặc rà soát component React trong Apex Local.
+description: Apply the shared design system when creating, changing, or reviewing React components in Apex Local.
 metadata:
   globs: "src/components/**/*.tsx;src/layouts/**/*.tsx;src/pages/**/*.tsx"
 ---
 
-# Tầng 2 · Quy tắc cốt lõi
+# Layer 2 · Core rules
 
-Skill này giúp dùng cùng component, icon và màu ngữ nghĩa khi thêm hoặc sửa giao diện Apex Local.
+Use consistent components, icons, and semantic colors when adding or changing Apex Local interfaces.
 
-- **UI-01 · Thành phần chung.** Kiểm tra [thư mục UI chung](../../../../../src/components/ui) trước khi tạo một biến thể mới. Dùng props và hành vi sẵn có khi chúng đáp ứng yêu cầu.
-- **UI-02 · Màu theo hành động.** Xóa dùng màu đỏ, dừng hoặc ngắt kết nối dùng màu vàng, trạng thái đã kết nối dùng màu xanh. Dùng [token giao diện của app](../../../../../src/styles/tokens.css).
-- **UI-03 · Xác nhận xóa.** Khi luồng yêu cầu xác nhận, gọi hành động xóa từ callback xác nhận. Nút Hủy, nút đóng và Escape chỉ đóng hộp thoại.
+- **UI-01 · Shared components.** Check the [shared UI folder](../../../../../src/components/ui) before creating a variant. Reuse existing props and behavior when they meet the requirements.
+- **UI-02 · Action colors.** Use red for deletion, yellow for stopping or disconnecting, and green for connected status. Use the [app's design tokens](../../../../../src/styles/tokens.css).
+- **UI-03 · Confirm deletion.** When confirmation is required, invoke deletion from the confirmation callback. Cancel, Close, and Escape only dismiss the dialog.
 
-Nếu cần triển khai thao tác xóa, đọc [hướng dẫn nút và xác nhận](../../../layer-3/frontend/ui-components/delete-action.md).
+For delete actions, read the [button and confirmation guide](../../../layer-3/frontend/ui-components/delete-action.md).

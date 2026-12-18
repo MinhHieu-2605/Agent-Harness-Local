@@ -216,7 +216,9 @@ async fn compaction_reuses_saved_summary_and_preserves_original_session() {
     let body: Value = serde_json::from_str(text.split("\r\n\r\n").nth(1).unwrap()).unwrap();
     let wire = body["messages"].as_array().unwrap();
     assert_eq!(wire.iter().filter(|turn| turn["role"] == "system").count(), 1);
-    assert!(wire[0]["content"].as_str().unwrap().contains("The user wants the inventory test."));
+    assert!(wire[0]["content"].as_str().unwrap().starts_with(crate::services::tool_catalog::root()));
+    assert!(wire[0]["content"].as_str().unwrap().ends_with("</runtime_environment>"));
+    assert!(wire[1]["content"].as_str().unwrap().contains("The user wants the inventory test."));
     assert!(!text.contains("Earlier message 0"));
     assert_eq!(wire.last().unwrap()["content"], "Now rerun it");
     assert_eq!(reply.content, "I remember the inventory test.");

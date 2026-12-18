@@ -55,7 +55,11 @@ fn history_bytes(row: &Value) -> usize {
     let content = row["content"].as_str().map_or(0, str::len);
     let activity = row
         .get("activities")
-        .map_or(0, |value| value.to_string().len());
+        .and_then(Value::as_array)
+        .into_iter().flatten()
+        .filter(|item| !matches!(item["preview"]["name"].as_str(),Some("tool_catalog"|"get_environment"|"read_mode"|"read_tool_catalog"|"read_tool_guide"|"model_diagnostic")))
+        .map(|item| item.to_string().len() + 1)
+        .sum::<usize>();
     let attachments = files(row)
         .map(|file| file["data"].as_str().map_or(0, str::len))
         .sum::<usize>();
@@ -97,6 +101,7 @@ fn summary_row(row: &Value) -> String {
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|item| !matches!(item["preview"]["name"].as_str(),Some("tool_catalog"|"get_environment"|"read_mode"|"read_tool_catalog"|"read_tool_guide"|"model_diagnostic")))
         .take(4)
         .map(|item| {
             json!({
@@ -168,6 +173,7 @@ fn compact_interrupted_attempts(rows: &mut Vec<Value>, first: usize, regeneratin
         row["activities"].as_array().into_iter().flatten().rev()
     }) {
         let name = activity["preview"]["name"].as_str().unwrap_or_default();
+        if matches!(name,"tool_catalog"|"get_environment"|"read_mode"|"read_tool_catalog"|"read_tool_guide"|"model_diagnostic") { continue; }
         let path = activity["preview"]["path"].as_str().unwrap_or_default();
         let status = activity["status"].as_str().unwrap_or_default();
         let target = activity["preview"]["command"].as_str()

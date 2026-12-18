@@ -20,6 +20,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+fn offered(request:&Value,name:&str)->bool {
+    request["tools"].as_array().is_some_and(|tools| tools.iter().any(|t| t["function"]["name"]==name))
+}
+
 struct Fixture {
     path: PathBuf,
     project: PathBuf,
@@ -421,9 +425,11 @@ async fn colab_gpu_uses_the_project_permission_gate_and_receives_each_tool_resul
             )
         }).await.unwrap();
         let reply = reply.unwrap();
-        assert_eq!(reply.activities.len(), 3);
-        assert_eq!(reply.activities[0].preview.name, "list_files");
-        assert_eq!(reply.activities[0].preview.path.as_deref(), Some("."));
+        assert_eq!(reply.activities.len(), 4);
+        assert_eq!(reply.activities[1].status,"succeeded");
+        assert_eq!(reply.activities[0].preview.name,"model_diagnostic");
+        assert!(reply.activities[0].output.contains("blocked batch"));
+        assert!(reply.activities.iter().all(|a| a.preview.name != "list_files"));
         assert_eq!(reply.model_id, crate::services::colab_mcp::MODEL_ID);
         assert_eq!(reply.thinking.as_deref(), Some("Check approval before writing."));
         assert_eq!(reply.content, "Finished using the actual tool result.");
@@ -431,10 +437,10 @@ async fn colab_gpu_uses_the_project_permission_gate_and_receives_each_tool_resul
         assert_eq!(fs::read_to_string(f.project.join("a.txt")).unwrap(), expected);
         let requests = server.await.unwrap();
         assert_eq!(requests.len(), 4);
-        assert!(requests[0]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("a.txt"));
+        assert_eq!(requests[0]["messages"].as_array().unwrap().last().unwrap()["content"],"Help");
         assert_eq!(requests[0]["thinking"], true);
-        assert_eq!(requests[1]["thinking"], true);
-        assert!(requests[1]["messages"][0]["content"].as_str().unwrap().contains("no tool ran"));
+        assert_eq!(requests[1]["thinking"], false);
+        assert!(requests[1]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("incomplete_tool_batch"));
         assert!(!requests[1]["messages"].as_array().unwrap().iter().any(|message| message["role"] == "tool"));
         assert_eq!(result(&requests[2])["status"], if approved { "succeeded" } else { "denied" });
         assert!(result(&requests[3])["output"].as_str().unwrap().contains(expected));
@@ -442,27 +448,43 @@ async fn colab_gpu_uses_the_project_permission_gate_and_receives_each_tool_resul
 }
 
 #[tokio::test]
-async fn colab_survey_lists_existing_child_directories_before_sending_the_first_model_request() {
+async fn colab_only_lists_directories_requested_by_model() {
     use crate::services::colab_mcp::ColabMcp;
     let f = Fixture::new();
     fs::create_dir_all(f.project.join("frontend/assets/icons")).unwrap();
-    fs::write(f.project.join("frontend/assets/logo.svg"), "sample").unwrap();
-    fs::create_dir(f.project.join("frontend/.git")).unwrap();
-    std::os::unix::fs::symlink(f.project.join("frontend/assets"), f.project.join("frontend/link")).unwrap();
+    let (colab, model) = ColabMcp::test_connection(vec![
+        r#"<tool_call>{"name":"list_files","arguments":{"path":"frontend"}}</tool_call>"#,
+        "Done.",
+    ]);
+    let reply = run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),
+        "main","s","survey",super::AgentModel::Colab(&colab,0,None),&messages(),false,Arc::new(|_|{})).await.unwrap();
+    assert_eq!(reply.activities.len(),1);
+    assert_eq!(reply.activities[0].preview.path.as_deref(),Some("frontend"));
+    let wire = model.await.unwrap();
+    assert!(!wire[0]["messages"].to_string().contains("frontend/assets"));
+    assert!(result(&wire[1])["output"].as_str().unwrap().contains("assets"));
+}
+
+#[tokio::test]
+async fn colab_news_skips_project_survey_with_an_attached_project() {
+    use crate::services::colab_mcp::ColabMcp;
+    let f = Fixture::new();
+    fs::create_dir_all(f.project.join("frontend/assets")).unwrap();
     let gate = PermissionGate::default();
     let runtime = AgentRuntime::default();
-    let (colab, model) = ColabMcp::test_connection(vec!["Đã xem cấu trúc dự án."]);
+    let draft = r#"[{"claim":"Sự kiện hôm nay"}]"#;
+    let (colab, server) = ColabMcp::test_connection(vec![draft]);
+    let mut turns = messages();
+    turns.last_mut().unwrap().content = "Chuyện gì đang diễn ra ở Mỹ?".into();
     let reply = tokio::time::timeout(Duration::from_secs(8), run(
-        &f.store, &gate, &runtime, "main", "s", "survey", super::AgentModel::Colab(&colab, 0, None),
-        &messages(), false, Arc::new(|_| {}),
+        &f.store, &gate, &runtime, "main", "s", "news",
+        super::AgentModel::Colab(&colab, 0, None), &turns, false, Arc::new(|_| {}),
     )).await.unwrap().unwrap();
-    assert_eq!(reply.activities.iter().map(|step| step.preview.path.as_deref().unwrap()).collect::<Vec<_>>(),
-        [".", "frontend", "frontend/assets"]);
-    let requests = model.await.unwrap();
-    let observations = requests[0]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap();
-    assert!(observations.contains("frontend/assets/icons/"));
-    assert!(observations.contains("frontend/assets/logo.svg"));
-    assert!(!observations.contains("frontend/.git") && !observations.contains("frontend/link"));
+    assert!(reply.activities.iter().all(|step| step.preview.name != "list_files"));
+    let requests = server.await.unwrap();
+    let prompt = requests[0]["messages"].to_string();
+    assert!(!prompt.contains("This turn requests public web research"));
+    assert!(!prompt.contains("frontend/assets"));
 }
 
 #[tokio::test]
@@ -504,11 +526,11 @@ async fn colab_requests_parent_approval_before_child_and_respects_denial() {
             )
         }).await.unwrap();
         let reply = reply.unwrap();
-        assert_eq!(reply.content, "Finished checking the folder result.");
+        assert_eq!(reply.content, "I'll create the core directory next.\nFinished checking the folder result.");
         assert_eq!(f.project.join("frontend").exists(), approved);
         assert_eq!(f.project.join("frontend/core").exists(), approved);
         let requests = server.await.unwrap();
-        assert!(requests[0]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("a.txt"));
+        assert_eq!(requests[0]["messages"].as_array().unwrap().last().unwrap()["content"],"Help");
         assert_eq!(result(&requests[1])["status"], if approved { "succeeded" } else { "denied" });
         let results = requests[1]["messages"].as_array().unwrap().iter().filter(|turn| turn["role"] == "tool").count();
         assert_eq!(results, 1, "the model receives one result for its original call");
@@ -554,10 +576,7 @@ async fn native_model_write_waits_for_exact_owner_approval_then_returns_real_res
     assert_eq!(fs::read_to_string(f.project.join("a.txt")).unwrap(), "new");
     assert_eq!(reply.activities[0].status, "succeeded");
     let requests = server.join().unwrap();
-    assert!(requests[0]["messages"][0]["content"]
-        .as_str()
-        .unwrap()
-        .contains("Ask for approval"));
+    assert!(!requests[0]["messages"][0]["content"].as_str().unwrap().contains("Current permission mode:"));
     assert_eq!(result(&requests[1])["status"], "succeeded");
 }
 #[tokio::test]
@@ -907,6 +926,8 @@ async fn approved_command_runs_in_copy_and_model_receives_stdout_and_exit() {
     let requests = server.join().unwrap();
     let reported = result(&requests[1]);
     assert_eq!(reported["exitCode"], 7);
+    assert_eq!(reply.prompt_documents.iter().map(|d| d.path.as_str()).collect::<Vec<_>>(),
+        ["query-analysis.md","runtime_environment"]);
     assert_eq!(reported["status"], "error");
     let output = reported["output"].as_str().unwrap();
     assert!(output.contains("native box result"));
@@ -914,6 +935,12 @@ async fn approved_command_runs_in_copy_and_model_receives_stdout_and_exit() {
 }
 #[tokio::test]
 async fn assisted_mode_writes_and_tests_automatically_but_asks_before_each_delete() {
+    for code in [false, true] {
+        check_assisted_mode_writes_and_tests_automatically_but_asks_before_each_delete(code).await;
+    }
+}
+
+async fn check_assisted_mode_writes_and_tests_automatically_but_asks_before_each_delete(code: bool) {
     let f = Fixture::new();
     let gate = PermissionGate::default();
     let runtime = AgentRuntime::default();
@@ -933,7 +960,8 @@ async fn assisted_mode_writes_and_tests_automatically_but_asks_before_each_delet
         finished(),
     ]);
     let (publish, mut updates) = port();
-    let messages = messages();
+    let mut messages = messages();
+    messages[0].code_mode = code;
     let (reply, ()) = tokio::time::timeout(Duration::from_secs(8), async {
         tokio::join!(
             run(&f.store, &gate, &runtime, "main", "s", "r", &endpoint, &messages, false, publish),
@@ -971,10 +999,7 @@ async fn assisted_mode_writes_and_tests_automatically_but_asks_before_each_delet
     assert_eq!(fs::read_to_string(f.project.join("a.txt")).unwrap(), "new");
     assert!(!f.project.join("b.txt").exists());
     let requests = server.join().unwrap();
-    assert!(requests[0]["messages"][0]["content"]
-        .as_str()
-        .unwrap()
-        .contains("Approve for me"));
+    assert!(!requests[0]["messages"][0]["content"].as_str().unwrap().contains("Current permission mode:"));
     assert!(result(&requests[2])["output"]
         .as_str()
         .unwrap()
@@ -1083,10 +1108,7 @@ async fn full_access_creates_directory_edits_runs_and_deletes_without_waiting_fo
         .undo_deletion(&f.store, &gate, "s", deletion)
         .is_err());
     let requests = server.join().unwrap();
-    assert!(requests[0]["messages"][0]["content"]
-        .as_str()
-        .unwrap()
-        .contains("Full access"));
+    assert!(!requests[0]["messages"][0]["content"].as_str().unwrap().contains("Current permission mode:"));
     assert!(result(&requests[4])["output"]
         .as_str()
         .unwrap()
@@ -1111,6 +1133,7 @@ fn interrupted_activity_only_progress_survives_native_storage_and_retry_history(
         exit_code: None,
     };
     let partial = ChatPartial {
+        prompt_documents: vec![],
         activities: vec![activity],
         session_id: "s".into(),
         request_id: "r".into(),
@@ -1214,6 +1237,7 @@ fn interrupted_regeneration_keeps_prior_completed_operations_and_normalizes_stal
     session["messages"].as_array_mut().unwrap().push(json!({"id":"old","role":"assistant","content":"Done","requestId":"old-request","activities":[{"id":"old-act","status":"succeeded","preview":{"name":"write_file"}}]}));
     f.store.save_session(session).unwrap();
     let partial = ChatPartial {
+        prompt_documents: vec![],
         activities: vec![AgentActivity {
             id: "new-act".into(),
             tool_call_id: "call".into(),
@@ -1302,7 +1326,8 @@ async fn thinking_only_ollama_retries_and_reads_project_via_incremental_tool_res
     assert!(requests[1..]
         .iter()
         .all(|request| request["think"] == false));
-    assert_eq!(requests[0]["messages"], requests[1]["messages"]);
+    assert_eq!(requests[0]["messages"][1], requests[1]["messages"][1]);
+    assert!(requests[1]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("thinking_only"));
     assert_eq!(requests[1]["tools"], requests[0]["tools"]);
     assert!(requests
         .iter()
@@ -1330,9 +1355,11 @@ async fn thinking_only_ollama_retries_and_reads_project_via_incremental_tool_res
             .iter()
             .map(|item| item.preview.name.as_str())
             .collect::<Vec<_>>(),
-        ["list_files", "search_files", "read_file"]
+        ["model_diagnostic", "model_diagnostic", "list_files", "search_files", "read_file"]
     );
-    assert_eq!(reply.activities[0].preview.path.as_deref(), Some("."));
+    assert!(reply.activities[0].output.contains("I should list files."));
+    assert!(!requests[1]["messages"][0]["content"].as_str().unwrap().contains("I should list files."));
+    assert_eq!(reply.activities[2].preview.path.as_deref(), Some("."));
     while let Ok(items) = updates.try_recv() {
         assert!(items.iter().all(|activity| activity.status != "pending"));
     }
@@ -1406,7 +1433,7 @@ async fn live_qwen_reads_synthetic_project_via_three_tools() {
 }
 
 #[tokio::test]
-async fn project_analysis_reads_manifest_and_config_before_any_model_conclusion() {
+async fn model_receives_requested_files_and_supplies_its_own_report() {
     let fixture = Fixture::new();
     fs::write(
         fixture.project.join("package.json"),
@@ -1419,7 +1446,7 @@ async fn project_analysis_reads_manifest_and_config_before_any_model_conclusion(
     )
     .unwrap();
     fs::write(fixture.project.join(".env"), "NOT_PART_OF_ANALYSIS").unwrap();
-    let (endpoint, server) = server(vec![finished()]);
+    let (endpoint, server) = server(vec![tool("read_tool_catalog", json!({"branch":"code"})), tool("read_file", json!({"path":"package.json"})), tool("read_file", json!({"path":"vite.config.ts"})), finished()]);
     let (publish, mut updates) = port();
     let messages = [ChatTurn {
         role: "user".into(),
@@ -1441,7 +1468,8 @@ async fn project_analysis_reads_manifest_and_config_before_any_model_conclusion(
     .await
     .unwrap();
     let requests = server.join().unwrap();
-    let sent = requests[0]["messages"].to_string();
+    assert_eq!(reply.content,"Finished using the actual tool result.");
+    let sent = requests[3]["messages"].to_string();
     assert!(sent.contains("package.json") && sent.contains("vite.config.ts"));
     assert!(
         sent.contains("react") && sent.contains("base:") && !sent.contains("NOT_PART_OF_ANALYSIS")
@@ -1449,7 +1477,7 @@ async fn project_analysis_reads_manifest_and_config_before_any_model_conclusion(
     assert_eq!(
         reply
             .activities
-            .iter()
+            .iter().skip(1)
             .map(|item| (
                 item.preview.name.as_str(),
                 item.preview.path.as_deref(),
@@ -1467,176 +1495,13 @@ async fn project_analysis_reads_manifest_and_config_before_any_model_conclusion(
 }
 
 #[tokio::test]
-async fn project_analysis_with_no_successful_read_does_not_stream_or_return_a_guess() {
-    let fixture = Fixture::new();
-    let (endpoint, server) = server(vec![finished()]);
-    let visible = Arc::new(std::sync::Mutex::new(String::new()));
-    let captured = visible.clone();
-    let publish: Publisher = Arc::new(move |update| {
-        if let AgentUpdate::Text(chunk) = update {
-            captured.lock().unwrap().push_str(&chunk.content);
-        }
-    });
-    let messages = [ChatTurn {
-        role: "user".into(),
-        content: "What framework does this project use?".into(),
-        code_mode: false,
-    }];
-    let error = run(
-        &fixture.store,
-        &PermissionGate::default(),
-        &AgentRuntime::default(),
-        "main",
-        "s",
-        "r",
-        &endpoint,
-        &messages,
-        false,
-        publish,
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(error.code, "project_analysis_unverified");
-    assert!(visible.lock().unwrap().is_empty());
-    server.join().unwrap();
-}
-
-#[tokio::test]
-async fn project_analysis_keeps_verified_evidence_and_marks_an_unreadable_config() {
-    let fixture = Fixture::new();
-    fs::write(
-        fixture.project.join("package.json"),
-        r#"{"dependencies":{"react":"19"}}"#,
-    )
-    .unwrap();
-    fs::write(fixture.project.join("vite.config.ts"), [0xff, 0]).unwrap();
-    let (endpoint, server) = server(vec![]);
-    let (publish, _) = port();
-    let messages = [ChatTurn {
-        role: "user".into(),
-        content: "Dự án này dùng framework nào?".into(),
-        code_mode: false,
-    }];
-    let reply = run(
-        &fixture.store,
-        &PermissionGate::default(),
-        &AgentRuntime::default(),
-        "main",
-        "s",
-        "r",
-        &endpoint,
-        &messages,
-        false,
-        publish,
-    )
-    .await
-    .unwrap();
-    assert!(reply.content.is_empty());
-    let report = serde_json::to_value(reply.project_analysis.unwrap()).unwrap();
-    assert_eq!(report["unverifiedFiles"], json!(["vite.config.ts"]));
-    assert_eq!(report["dependencies"][0]["declared"], "19");
-    assert!(server.join().unwrap().is_empty());
-}
-
-#[tokio::test]
-#[ignore = "Set APEX_ANALYSIS_TEST_PROJECT to the local Harness-frontend folder"]
-async fn project_evidence_matches_the_selected_harness_frontend_files() {
-    let fixture = Fixture::new();
-    let root = PathBuf::from(
-        std::env::var_os("APEX_ANALYSIS_TEST_PROJECT").expect("Project path is required"),
-    );
-    fixture
-        .store
-        .save_project(json!({"id":"p","title":"Harness-frontend","rootPath":root}))
-        .unwrap();
-    let (endpoint, server) = server(vec![finished()]);
-    let (publish, _) = port();
-    let messages = [ChatTurn {
-        role: "user".into(),
-        content: "Phân tích dự án này dùng công nghệ gì và cách chạy.".into(),
-        code_mode: false,
-    }];
-    let reply = run(
-        &fixture.store,
-        &PermissionGate::default(),
-        &AgentRuntime::default(),
-        "main",
-        "s",
-        "r",
-        &endpoint,
-        &messages,
-        false,
-        publish,
-    )
-    .await
-    .unwrap();
-    let report = serde_json::to_value(reply.project_analysis.unwrap()).unwrap();
-    let observed = server.join().unwrap();
-    assert_eq!(observed.len(), 1);
-    for dependency in report["dependencies"].as_array().unwrap() {
-        for field in ["declaredSource", "lockedSource"] {
-            if let Some(citation) = dependency.get(field) {
-                assert_source_line(&root, citation);
-            }
-        }
-    }
-    for section in ["scripts", "configurations"] {
-        for finding in report[section].as_array().unwrap() {
-            assert_source_line(&root, &finding["source"]);
-        }
-    }
-    let lock = fs::read_to_string(root.join("package-lock.json")).unwrap();
-    let package_lock: Value = serde_json::from_str(&lock).unwrap();
-    for name in ["react", "react-router-dom", "typescript", "vite"] {
-        let dependencies = report["dependencies"].as_array().unwrap();
-        let fact = dependencies
-            .iter()
-            .find(|dependency| dependency["name"] == name)
-            .unwrap();
-        assert_eq!(
-            fact["locked"],
-            package_lock["packages"][format!("node_modules/{name}")]["version"]
-        );
-        println!(
-            "{name}: declared {}, locked {}, sources {} / {}",
-            fact["declared"],
-            fact["locked"],
-            fact["declaredSource"]["line"],
-            fact["lockedSource"]["line"]
-        );
-    }
-    println!(
-        "Verified configuration sources: {}",
-        report["configurations"]
-    );
-    println!("Unverified: {}", report["unverified"]);
-    let user = observed[0]["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|turn| turn["role"] == "user")
-        .unwrap()["content"]
-        .as_str()
-        .unwrap();
-    assert!(
-        !user.contains(&lock) && !user.contains("\"integrity\""),
-        "The raw lockfile and transitive entries must stay local"
-    );
-    assert!(user.contains("Verified point-in-time project evidence"));
-}
-
-fn assert_source_line(root: &std::path::Path, citation: &Value) {
-    let path = citation["path"].as_str().unwrap();
-    let line = citation["line"].as_u64().unwrap() as usize;
-    let source = fs::read_to_string(root.join(path)).unwrap();
-    assert_eq!(
-        source.lines().nth(line - 1).unwrap().trim(),
-        citation["anchor"]
-    );
-}
-
-#[tokio::test]
 async fn copy_file_model_receives_metadata_after_approval_and_no_content() {
+    for code in [false, true] {
+        check_copy_file_model_receives_metadata_after_approval_and_no_content(code).await;
+    }
+}
+
+async fn check_copy_file_model_receives_metadata_after_approval_and_no_content(code: bool) {
     let f = Fixture::new();
     let marker = "source content stays on disk";
     fs::write(f.project.join("a.txt"), marker).unwrap();
@@ -1656,7 +1521,8 @@ async fn copy_file_model_receives_metadata_after_approval_and_no_content() {
         AgentUpdate::WorkspaceChanged { project_id, relative_parent } => seen.lock().unwrap().push((project_id, relative_parent)),
         _ => publish(update),
     });
-    let messages = messages();
+    let mut messages = messages();
+    messages[0].code_mode = code;
     let (reply, ()) = tokio::time::timeout(Duration::from_secs(8), async {
         tokio::join!(
             run(&f.store, &gate, &runtime, "main", "s", "r", &endpoint, &messages, false, publish),
@@ -1681,8 +1547,7 @@ async fn copy_file_model_receives_metadata_after_approval_and_no_content() {
     assert!(!f.project.join("denied.txt").exists());
     assert_eq!(*changes.lock().unwrap(), [("p".to_owned(), "nested".to_owned())]);
     let requests = server.join().unwrap();
-    assert!(requests[0]["tools"].as_array().unwrap().iter().any(|tool|
-        tool["function"]["name"] == "copy_file" && tool["function"]["parameters"]["required"] == json!(["source","destination"])));
+    assert!(requests[0].get("tools").is_none());
     assert_eq!(result(&requests[1])["status"], "denied");
     let copied = result(&requests[2]);
     assert_eq!(copied["status"], "succeeded");
@@ -1705,12 +1570,8 @@ async fn code_mode_executes_python_in_read_only_box_and_returns_only_stdout_to_m
     assert!(!f.project.join("created").exists());
     let requests = server.join().unwrap();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0]["tools"].as_array().unwrap().len(), 5);
-    assert_eq!(requests[0]["tools"][0]["function"]["name"], "code_mode");
-    assert_eq!(requests[0]["tools"][0]["function"]["parameters"]["properties"]["language"]["enum"], json!(["python","java"]));
-    assert_eq!(requests[0]["tools"][2]["function"]["name"], "write_file");
-    assert_eq!(requests[0]["tools"][3]["function"]["name"], "edit_file");
-    assert_eq!(requests[0]["tools"][4]["function"]["name"], "create_directory");
+    assert!(requests[0].get("tools").is_none());
+
     assert_eq!(result(&requests[1])["output"], "workspace is read-only\n");
     assert_eq!(result(&requests[1])["projectFilesChanged"], false);
     assert!(!requests[1].to_string().contains("SECRET_KEEP_OUT"));
@@ -1764,7 +1625,7 @@ async fn code_mode_uses_message_metadata_without_a_visible_command() {
     let requests = server.join().unwrap();
     assert_eq!(requests[0]["messages"][1]["content"], "Read a.txt");
     assert!(requests[0]["messages"][1].get("codeMode").is_none());
-    assert_eq!(requests[0]["tools"][0]["function"]["name"], "code_mode");
+    assert!(requests[0].get("tools").is_none());
 }
 
 #[tokio::test]
@@ -1792,7 +1653,9 @@ async fn code_mode_keeps_tool_steps_in_chat_without_putting_them_in_model_input(
 async fn failed_code_mode_preserves_output_and_process_exit_code() {
     let f = Fixture::new();
     let code = "import sys\nsys.stdout.write('  stdout line\\n\\n')\nsys.stdout.flush()\nsys.stderr.write('  stderr line\\n')\nraise SystemExit(7)";
-    let (endpoint, server) = server(vec![tool("code_mode", json!({"code":code})), finished()]);
+    let (endpoint, server) = server(vec![tool("code_mode", json!({"code":code})), tool("get_environment", json!({})),
+        tool("read_mode", json!({"mode":"standard"})),
+        tool("read_file", json!({"path":"a.txt"})), finished()]);
     let messages = [ChatTurn { role:"user".into(), content:"Inspect the project".into(), code_mode:true }];
     let reply = run(
         &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
@@ -1806,7 +1669,13 @@ async fn failed_code_mode_preserves_output_and_process_exit_code() {
     let reported = result(&requests[1]);
     assert_eq!(reported["status"], "error");
     assert_eq!(reported["exitCode"], 7);
+    assert_eq!(reply.prompt_documents.iter().map(|d| d.path.as_str()).collect::<Vec<_>>(),
+        ["query-analysis.md","runtime_environment","runtime_environment"]);
     assert_eq!(reported["output"], activity.output);
+    assert_eq!(reported["fallbackMode"], "standard");
+    assert_eq!(reply.activities[1].preview.name, "code_mode_fallback");
+    assert_eq!(reply.activities[4].preview.name, "read_file");
+    assert_eq!(result(&requests[4])["status"], "succeeded");
 }
 
 #[tokio::test]
@@ -1817,6 +1686,8 @@ async fn code_mode_errors_guide_model_to_native_write() {
     let (endpoint, server) = server(vec![
         tool("code_mode", json!({"code": r#"write_file('index.html', '<p>private source marker</p>')\nprint('drafted')"#})),
         tool("code_mode", json!({"code":"write_file('index.html', '<p>private runtime source</p>')"})),
+        tool("get_environment", json!({})),
+        tool("read_mode", json!({"mode":"standard"})),
         tool("write_file", json!({"path":"index.html","content":"<p>Hello</p>"})),
         finished(),
     ]);
@@ -1863,7 +1734,8 @@ Path('/workspace/index.html').write_text('<h1>Hello</h1>')
     let (publish, _) = port();
     let messages = [ChatTurn { role: "user".into(), content: "Try to write from Code Mode".into(), code_mode: true }];
     let reply = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s", "r", &endpoint, &messages, false, publish).await.unwrap();
-    assert_eq!(reply.activities.len(), 1);
+    assert_eq!(reply.activities.len(), 2);
+    assert_eq!(reply.activities[1].preview.name, "code_mode_fallback");
     assert_eq!(reply.activities[0].status, "error");
     assert!(!f.project.join("index.html").exists());
     let requests = server.join().unwrap();
@@ -1949,44 +1821,34 @@ async fn code_mode_creates_directory_then_writes_file_after_separate_approvals()
     assert_eq!(fs::read_to_string(f.project.join("frontend/index.html")).unwrap(), "<h1>Hello</h1>\n");
     assert_eq!(*changes.lock().unwrap(), [("p".into(), "".into()), ("p".into(), "frontend".into())]);
     let requests = server.join().unwrap();
-    assert!(requests[0]["tools"].as_array().unwrap().iter().any(|tool|
-        tool["function"]["name"] == "write_file" && tool["function"]["parameters"]["required"] == json!(["path","content"])));
+    assert!(requests[0].get("tools").is_none());
     assert_eq!(requests[0]["think"], true);
     assert!(requests[1..].iter().all(|request| request["think"] == false));
-    assert_eq!(requests[0]["tools"][2]["function"]["name"], "write_file");
-    assert_eq!(requests[0]["tools"][4]["function"]["name"], "create_directory");
     assert_eq!(result(&requests[1])["status"], "succeeded");
     assert_eq!(result(&requests[2])["status"], "succeeded");
 }
 
 #[tokio::test]
-async fn code_mode_stops_repeating_an_empty_box_run() {
+async fn code_mode_recovers_from_repeated_empty_output_with_native_tools() {
     let f = Fixture::new();
     let draft = tool("code_mode", json!({"code": "html = '<h1>Draft</h1>'"}));
-    let (endpoint, server) = server(vec![draft.clone(), draft.clone(), draft]);
-    let (publish, mut updates) = port();
+    let (endpoint, server) = server(vec![draft.clone(), draft, tool("read_file", json!({"path":"a.txt"})), finished()]);
     let messages = [ChatTurn {
-        role: "user".into(),
-        content: "Create index.html".into(),
-        code_mode: true,
+        role: "user".into(), content: "Create index.html".into(), code_mode: true,
     }];
-    let outcome = run(
-        &f.store, &PermissionGate::default(), &AgentRuntime::default(),
-        "main", "s", "empty-box-repeat", &endpoint, &messages, false, publish,
-    ).await;
-    assert_eq!(outcome.unwrap_err().code, "code_mode_stalled");
+    let reply = run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "empty-box-repeat", &endpoint, &messages, false, Arc::new(|_| {}),
+    ).await.unwrap();
     assert!(!f.project.join("index.html").exists());
-    let mut last = Vec::new();
-    while let Ok(activities) = updates.try_recv() {
-        last = activities;
-    }
-    assert_eq!(last.len(), 2);
-    assert_eq!(last[0].status, "succeeded");
-    assert_eq!(last[1].status, "blocked");
+    assert_eq!(reply.activities[0].status, "succeeded");
+    assert_eq!(reply.activities[1].status, "blocked");
+    assert_eq!(reply.activities[2].preview.name, "read_file");
     let requests = server.join().unwrap();
     assert_eq!(result(&requests[1])["projectFilesChanged"], false);
-    assert!(result(&requests[1])["guidance"].as_str().unwrap().contains("write_file"));
-    assert_eq!(result(&requests[2])["status"], "blocked");
+    assert!(result(&requests[2]).get("fallbackMode").is_none());
+    assert_eq!(result(&requests[3])["status"], "succeeded");
+    assert!(requests[2].get("tools").is_none());
 }
 
 #[tokio::test]
@@ -2064,4 +1926,1060 @@ async fn folder_scope_errors_show_attempted_paths_and_let_model_correct_them() {
     let requests = server.join().unwrap();
     assert_eq!(result(&requests[1])["error"], activities[0].error.as_deref().unwrap());
     assert_eq!(result(&requests[2])["error"], activities[1].error.as_deref().unwrap());
+}
+
+#[tokio::test]
+async fn web_activity_tracks_serial_and_parallel_batches_in_order() {
+    let fixture = Fixture::new();
+    for code_mode in [false, true] {
+        let (publisher, mut updates) = port();
+        let (endpoint, requests) = server(vec![
+            json!({"message":{"role":"assistant","tool_calls":[
+                {"function":{"name":"web_fetch","arguments":{"url":"http://first.invalid"}}},
+                {"function":{"name":"web_fetch","arguments":{"url":"http://second.invalid"}}}
+            ]},"done":true}),
+            finished(),
+        ]);
+        let mut turns = messages();
+        turns[0].code_mode = code_mode;
+        let reply = run(
+            &fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
+            "main", "s", "web-activity", &endpoint, &turns, false, publisher,
+        ).await.unwrap();
+        let mut peak = 0;
+        while let Ok(items) = updates.try_recv() {
+            peak = peak.max(items.iter().filter(|item| item.status == "running").count());
+        }
+        assert_eq!(peak, if code_mode { 2 } else { 1 });
+        assert_eq!(reply.activities.len(), 2);
+        assert_eq!(reply.activities[0].preview.query.as_deref(), Some("http://first.invalid"));
+        assert_eq!(reply.activities[1].preview.query.as_deref(), Some("http://second.invalid"));
+        assert!(reply.activities.iter().all(|activity| activity.status == "error"));
+        let requests = requests.join().unwrap();
+        let tool_outputs = requests[1]["messages"].as_array().unwrap().iter()
+            .filter(|entry| entry["role"] == "tool").collect::<Vec<_>>();
+        assert_eq!(tool_outputs.len(), 2);
+        for output in tool_outputs {
+            let result: Value = serde_json::from_str(output["content"].as_str().unwrap()).unwrap();
+            assert_eq!(result["status"], "error");
+            assert_eq!(result["stage"], "read");
+            assert_eq!(result["code"], "URL_BLOCKED");
+            assert_eq!(result["httpStatus"], 403);
+        }
+    }
+}
+
+#[tokio::test]
+async fn code_mode_keeps_mode_after_empty_model_reply_and_silent_successes() {
+    let f = Fixture::new();
+    let (endpoint, requests) = server(vec![
+        json!({"message":{"role":"assistant","content":""},"done":true}),
+        tool("code_mode", json!({"code":"x = 1"})),
+        tool("code_mode", json!({"code":"x = 2"})),
+        finished(),
+    ]);
+    let turns = [ChatTurn { role:"user".into(), content:"Run two assignments".into(), code_mode:true }];
+    let reply = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "s", "silent-success", &endpoint, &turns, false, Arc::new(|_| {})).await.unwrap();
+    assert_eq!(reply.activities.len(), 4);
+    assert_eq!(reply.activities[0].preview.name,"model_diagnostic");
+    assert!(reply.activities[2..].iter().all(|a| a.preview.name == "code_mode" && a.status == "succeeded"));
+    for request in requests.join().unwrap() {
+        assert!(request.get("tools").is_none());
+    }
+}
+
+#[tokio::test]
+async fn code_mode_without_project_chat_has_no_tool_activity() {
+    let f = Fixture::new();
+    f.store.save_session(json!({"id":"chat","revision":1,"approvalMode":"ask",
+        "messages":[{"id":"u","role":"user","content":"Xin chào"}]})).unwrap();
+    let (endpoint, requests) = server(vec![finished()]);
+    let turns = [ChatTurn { role:"user".into(), content:"Xin chào".into(), code_mode:true }];
+    let reply = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "chat", "chat-only", &endpoint, &turns, false, Arc::new(|_| {})).await.unwrap();
+    assert!(reply.activities.is_empty());
+    let requests = requests.join().unwrap();
+    assert!(!requests[0]["messages"][0]["content"].as_str().unwrap().contains("Apex switched"));
+}
+
+#[tokio::test]
+async fn code_mode_without_project_still_runs_native_web_tools() {
+    let fixture = Fixture::new();
+    fixture.store.save_session(json!({"id":"no-project","revision":1,"approvalMode":"ask",
+        "messages":[{"id":"u","role":"user","content":"Read this public page"}]})).unwrap();
+    let (endpoint, requests) = server(vec![tool("web_fetch", json!({"url":"http://example.invalid/"})), finished()]);
+    let turns = [ChatTurn { role:"user".into(), content:"Read this public page".into(), code_mode:true }];
+    let reply = run(&fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "no-project", "web-without-project", &endpoint, &turns, false, Arc::new(|_| {})).await.unwrap();
+    assert!(reply.activities.iter().any(|activity| activity.preview.name == "web_fetch"));
+    assert_eq!(reply.activities.len(), 1);
+    let requests = requests.join().unwrap();
+    assert!(requests[0].get("tools").is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires public Wikimedia search and page access"]
+async fn search_only_answer_passes_through() {
+    let fixture = Fixture::new();
+    let (endpoint, requests) = server(vec![
+        tool("web_search", json!({"query":"Zócalo Mexico City","source":"wikipedia"})),
+        json!({"message":{"role":"assistant","content":"Here are the links to check yourself."},"done":true}),
+    ]);
+    let turns = [ChatTurn { role:"user".into(), content:"Search the web and explain what Zócalo is.".into(), code_mode:false }];
+    let reply = run(&fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "s", "search-needs-evidence", &endpoint, &turns, false, Arc::new(|_| {})).await.unwrap();
+    assert_eq!(reply.content,"Here are the links to check yourself.");
+    assert_eq!(reply.activities.len(),1);
+    assert_eq!(requests.join().unwrap().len(),2);
+}
+
+#[tokio::test]
+async fn intent_and_first_lookup_share_a_batch_without_spending_the_tool_budget() {
+    let fixture = Fixture::new();
+    fixture.store.save_state(json!({"settings":{"toolCallLimit":1}})).unwrap();
+    let (endpoint, requests) = server(vec![
+        json!({"message":{"role":"assistant","tool_calls":[
+            {"function":{"name":"record_intent","arguments":{
+                "intent":"Understand the file","target":"a.txt","constraints":["Read only"],
+                "deliverable":"Explain the content","next_action":"workspace"
+            }}},
+            {"function":{"name":"read_file","arguments":{"path":"a.txt"}}}
+        ]},"done":true}),
+        finished(),
+    ]);
+    let messages = [
+        ChatTurn { role:"user".into(), content:"We are discussing a.txt".into(), code_mode:false },
+        ChatTurn { role:"user".into(), content:"Explain that file".into(), code_mode:false },
+    ];
+    let reply = run(&fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "s", "shared-plan-and-read", &endpoint, &messages, false, Arc::new(|_| {})).await.unwrap();
+    assert_eq!(reply.activities[0].preview.name, "record_intent");
+    assert_eq!(reply.activities[0].output, "Explain the content");
+    assert_eq!(reply.activities[1].preview.name, "read_file");
+    assert_eq!(reply.activities[1].status, "succeeded");
+    let requests = requests.join().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0]["messages"][0]["content"].as_str().unwrap().starts_with("<system_prompt>"));
+    assert_eq!(result(&requests[1])["status"], "succeeded");
+}
+
+#[tokio::test]
+async fn simple_answer_does_not_require_a_separate_intent_call() {
+    let fixture = Fixture::new();
+    let (endpoint, requests) = server(vec![finished()]);
+    let reply = run(&fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "s", "direct-answer", &endpoint, &messages(), false, Arc::new(|_| {})).await.unwrap();
+    assert!(reply.activities.is_empty());
+    let requests = requests.join().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0]["messages"][0]["content"].as_str().unwrap().starts_with("<system_prompt>"));
+}
+
+#[tokio::test]
+async fn recorded_web_intent_does_not_override_model_answer() {
+    let fixture = Fixture::new();
+    let (endpoint, requests) = server(vec![
+        tool("record_intent", json!({
+            "intent":"Check current developments", "target":"Public news in the US", "constraints":[],
+            "deliverable":"Summarize confirmed developments", "next_action":"web"
+        })),
+        json!({"message":{"role":"assistant","content":"Premature answer without doing research."},"done":true}),
+    ]);
+    let messages = [ChatTurn { role:"user".into(), content:"Tình hình bên Mỹ thế nào?".into(), code_mode:false }];
+    let reply = run(&fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "s", "semantic-web-routing", &endpoint, &messages, false, Arc::new(|_| {})).await.unwrap();
+    assert_eq!(reply.content,"Premature answer without doing research.");
+    assert_eq!(reply.activities.len(),1);
+    assert_eq!(requests.join().unwrap().len(),2);
+}
+
+#[tokio::test]
+async fn library_prompt_routes_catalog_without_spending_action_budget() {
+    let f = Fixture::new();
+    f.store.save_state(json!({"settings":{"toolCallLimit":1}})).unwrap();
+    let (endpoint, requests) = server(vec![
+        tool("get_environment", json!({})),
+        tool("read_mode", json!({"mode":"standard"})),
+        tool("read_tool_catalog", json!({"branch":"code"})),
+        tool("read_tool_guide", json!({"branch":"code","tool":"list_files"})),
+        tool("list_files", json!({"path":"."})),
+        finished(),
+    ]);
+    let reply = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "catalog", &endpoint, &messages(), false, Arc::new(|_| {})).await.unwrap();
+    let requests = requests.join().unwrap();
+    assert_eq!(reply.activities.iter().filter(|a| crate::services::tool_catalog::is_lookup(&a.preview.name) && a.status=="succeeded").count(), 4);
+    assert_eq!(reply.prompt_documents.len(), 2);
+    assert_eq!(reply.prompt_documents[0].path, "query-analysis.md");
+    for doc in &reply.prompt_documents {
+        assert!(requests[0]["messages"][0]["content"].as_str().unwrap().contains(&doc.output));
+    }
+    for (i, path) in ["modes/standard-mode.md", "tools/code-tool-index.md", "tools/code/list-files.md"].iter().enumerate() {
+        let item = &reply.activities[i+1];
+        assert_eq!(item.preview.path.as_deref(), Some(*path));
+        assert_eq!(item.output, result(&requests[i+2]).to_string());
+    }
+    let prompt = requests[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(prompt.starts_with("<system_prompt>"));
+    assert!(!prompt.contains("<mode id=\"standard\">"));
+    assert!(!prompt.contains("<tool_guide"));
+    assert!(result(&requests[2])["document"]["content"].as_str().unwrap().starts_with("<mode id=\"standard\">"));
+    assert!(result(&requests[3])["document"]["content"].as_str().unwrap().starts_with("<tool_index level=\"2\" branch=\"code\""));
+    assert!(result(&requests[4])["document"]["content"].as_str().unwrap().starts_with("<tool_guide name=\"list_files\""));
+    assert_eq!(result(&requests[5])["status"], "succeeded");
+}
+
+#[tokio::test]
+async fn colab_uses_library_prompt_and_web_catalog() {
+    use crate::services::colab_mcp::ColabMcp;
+    let f = Fixture::new();
+    let (colab, server) = ColabMcp::test_connection(vec![
+        r#"<tool_call>{"name":"get_environment","arguments":{}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_mode","arguments":{"mode":"standard"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_catalog","arguments":{"branch":"web"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_guide","arguments":{"branch":"web","tool":"web_fetch"}}</tool_call>"#,
+        "Đã đọc hướng dẫn.",
+    ]);
+    run(&f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "colab-catalog", super::AgentModel::Colab(&colab, 0, None),
+        &messages(), false, Arc::new(|_| {})).await.unwrap();
+    let requests = server.await.unwrap();
+    assert!(requests[0]["messages"][0]["content"].as_str().unwrap().starts_with(crate::services::tool_catalog::root()));
+    assert!(requests[0].get("tools").is_none());
+    assert!(offered(&requests[1],"read_mode"));
+    assert!(offered(&requests[2],"read_tool_catalog"));
+    assert!(offered(&requests[3],"read_tool_guide"));
+    assert!(!offered(&requests[3],"web_fetch"));
+    assert!(offered(&requests[4],"web_fetch"));
+    assert!(!offered(&requests[4],"list_files"));
+    assert!(result(&requests[3])["document"]["content"].as_str().unwrap().starts_with("<tool_index level=\"2\" branch=\"web\""));
+    assert!(result(&requests[4])["document"]["content"].as_str().unwrap().starts_with("<tool_guide name=\"web_fetch\""));
+}
+
+#[tokio::test]
+#[ignore = "requires public web and a configured Ollama Qwen3 8B endpoint"]
+async fn live_qwen_vietnam_daily_news() {
+    let endpoint = ChatEndpoint {
+        connection: ConnectionConfig {
+            protocol: "ollama".into(),
+            base_url: std::env::var("APEX_QWEN_TEST_BASE_URL").unwrap(),
+            auth: "none".into(), api_key: String::new(),
+        },
+        model_id: "qwen3:8b".into(), model_name: "Qwen3 8B".into(), supports_thinking: true,
+    };
+    live_daily_news(endpoint, false, false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured Gemini key and public web access"]
+async fn live_gemini_vietnam_daily_news() {
+    let endpoint = ChatEndpoint {
+        connection: ConnectionConfig {
+            protocol: "openai".into(),
+            base_url: "https://generativelanguage.googleapis.com/v1beta/openai".into(),
+            auth: "bearer".into(), api_key: std::env::var("APEX_GEMINI_TEST_KEY").unwrap(),
+        },
+        model_id: "gemini-3.1-flash-lite".into(), model_name: "Gemini".into(), supports_thinking: true,
+    };
+    live_daily_news(endpoint, true, std::env::var_os("APEX_TEST_CODE_MODE").is_some()).await;
+}
+
+async fn live_daily_news(endpoint: ChatEndpoint, thinking: bool, code_mode: bool) {
+    let f = Fixture::new();
+    f.store.save_session(json!({"id":"news-live","revision":1,"approvalMode":"ask",
+        "messages":[{"id":"u","role":"user","content":"Tin kinh tế"}]})).unwrap();
+    if thinking {
+        f.store.save_state(json!({"settings":{"toolCallLimit":6}})).unwrap();
+    }
+    let turns = [ChatTurn { role:"user".into(), content:"Việt Nam hôm nay có sự kiện kinh tế gì nổi bật?".into(), code_mode }];
+    let reply = tokio::time::timeout(Duration::from_secs(720), run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "news-live",
+        "live-news", &endpoint, &turns, thinking, Arc::new(|update| {
+            if let AgentUpdate::Activities(items) = update {
+                if let Some(step) = items.last() {
+                    println!("{} {} {:?}", step.preview.name, step.status, step.output.lines().next());
+                }
+            }
+        }),
+    )).await.unwrap().unwrap();
+    println!("{}",reply.content);
+    assert!(reply.activities.iter().any(|a|a.preview.name=="web_search" && a.status=="succeeded"));
+    assert!(reply.activities.iter().any(|a|a.preview.name=="web_fetch" && a.status=="succeeded"));
+    assert!(!reply.content.trim().is_empty());
+}
+
+#[tokio::test]
+async fn invalid_arguments_retry_once_without_running_the_rejected_call() {
+    let f = Fixture::new();
+    let (endpoint, requests) = server(vec![
+        tool("read_tool_catalog", json!({"level":"2","branch":"web"})),
+        tool("get_environment", json!({})),
+        finished(),
+    ]);
+    let reply = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "s", "repair-arguments", &endpoint, &messages(), false, Arc::new(|_| {})).await.unwrap();
+    let requests = requests.join().unwrap();
+    assert_eq!(reply.activities.len(), 3);
+    assert_eq!(reply.activities[0].preview.name,"model_diagnostic");
+    assert_eq!(reply.activities[2].preview.name,"get_environment");
+    assert_eq!(result(&requests[2])["environment"]["approval_mode"], "ask");
+    assert!(requests[1]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("INVALID_TOOL_ARGUMENTS"));
+    assert_eq!(requests[1]["messages"].as_array().unwrap().len(), requests[0]["messages"].as_array().unwrap().len()+1);
+}
+
+#[tokio::test]
+async fn environment_and_mode_are_requested_by_the_model_with_real_session_permissions() {
+    for (permission, code, project) in [("ask",true,false),("assisted",false,true),("full",true,true)] {
+        let f = Fixture::new();
+        let mode = if code { "code" } else { "standard" };
+        f.store.save_session(json!({"id":"env","revision":1,"approvalMode":permission,
+            "folderId":project.then_some("p"),"messages":[{"id":"u","role":"user","content":"Check"}]})).unwrap();
+        f.store.save_state(json!({"settings":{"toolCallLimit":1}})).unwrap();
+        let (endpoint, requests) = server(vec![
+            tool("get_environment",json!({})),
+            tool("read_mode",json!({"mode":mode})),
+            tool("read_tool_catalog",json!({"branch":"web"})),
+            tool("read_tool_guide",json!({"branch":"web","tool":"web_fetch"})),
+            tool("web_fetch",json!({"url":"http://example.invalid/"})), finished(),
+        ]);
+        let turns=[ChatTurn{role:"user".into(),content:"Read this public page".into(),code_mode:code}];
+        let reply=run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","env",
+            "env-turn",&endpoint,&turns,false,Arc::new(|_|{})).await.unwrap();
+        let requests=requests.join().unwrap();
+        assert_eq!(reply.prompt_documents.len(),2);
+        assert_eq!(reply.prompt_documents[0].path,"query-analysis.md");
+        let expected=json!({"mode":mode,"approval_mode":permission,"project_selected":project});
+        let raw = &reply.prompt_documents[1].output;
+        assert!(raw.contains(&format!("<mode>{mode}</mode>")));
+        assert!(raw.contains(&format!("<approval_mode>{permission}</approval_mode>")));
+        assert!(raw.contains(&format!("<project_selected>{project}</project_selected>")));
+        assert!(raw.contains("<current_date>") && raw.contains("<timezone>UTC"));
+        if !project {
+            assert!(raw.contains("<project_root></project_root>"));
+            assert!(raw.contains("<project_name></project_name>"));
+        }
+        assert_eq!(result(&requests[1])["environment"],expected);
+        assert_eq!(reply.activities[0].output,result(&requests[1]).to_string());
+        assert!(reply.activities[0].preview.path.is_none());
+        assert_eq!(reply.activities[0].preview.query.as_deref(),Some("{}"));
+        assert_eq!(reply.activities[1].preview.path,Some(format!("modes/{mode}-mode.md")));
+        assert_eq!(reply.activities[4].preview.name,"web_fetch");
+        assert!(requests[0].get("tools").is_none());
+        assert!(offered(&requests[1],"read_mode"));
+        assert!(offered(&requests[2],"read_tool_catalog"));
+        assert!(offered(&requests[3],"read_tool_guide"));
+        assert!(!offered(&requests[3],"web_fetch"));
+        assert!(requests[4]["tools"].as_array().unwrap().iter().any(|t|t["function"]["name"]=="web_fetch"));
+        assert!(!requests[0]["messages"][0]["content"].as_str().unwrap().contains("Current permission mode:"));
+    }
+}
+
+#[tokio::test]
+async fn fallback_allows_a_fresh_model_lookup_and_preserves_permissions() {
+    let f = Fixture::new();
+    let check = tool("get_environment", json!({}));
+    let (endpoint, requests) = server(vec![
+        check.clone(),
+        tool("read_mode",json!({"mode":"code"})),
+        tool("read_tool_catalog",json!({"branch":"code"})),
+        tool("read_tool_guide",json!({"branch":"code","tool":"code_mode"})),
+        tool("code_mode",json!({"language":"python","code":"raise SystemExit(7)"})),
+        check,
+        tool("read_mode",json!({"mode":"standard"})),
+        finished(),
+    ]);
+    let mut turns = messages();
+    turns[0].code_mode = true;
+    let reply = run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+        "mode-reset",&endpoint,&turns,false,Arc::new(|_|{})).await.unwrap();
+    let requests = requests.join().unwrap();
+    assert_eq!(reply.prompt_documents.len(),3);
+    assert!(reply.prompt_documents[1].output.contains("<mode>code</mode>"));
+    assert!(reply.prompt_documents[2].output.contains("<mode>standard</mode>"));
+    assert!(requests[5]["messages"][0]["content"].as_str().unwrap().ends_with(&reply.prompt_documents[2].output));
+    assert_eq!(reply.activities[5].preview.name,"code_mode_fallback");
+    assert_eq!(reply.activities[7].preview.path.as_deref(),Some("modes/standard-mode.md"));
+    assert_eq!(result(&requests[1])["environment"],json!({"mode":"code","approval_mode":"ask","project_selected":true}));
+    assert_eq!(result(&requests[6])["environment"],json!({"mode":"standard","approval_mode":"ask","project_selected":true}));
+    assert_eq!(requests[4]["tools"][0]["function"]["name"],"code_mode");
+    assert!(!offered(&requests[5],"read_file") && !offered(&requests[5],"code_mode"));
+}
+
+#[tokio::test]
+async fn direct_read_and_same_batch_guide_respect_action_budget() {
+    let f = Fixture::new();
+    f.store.save_state(json!({"settings":{"toolCallLimit":3}})).unwrap();
+    let read = tool("read_file",json!({"path":"a.txt"}));
+    let (endpoint, requests) = server(vec![
+        read.clone(),
+        tool("get_environment",json!({})),
+        tool("read_mode",json!({"mode":"standard"})),
+        tool("read_tool_catalog",json!({"branch":"code"})),
+        json!({"message":{"role":"assistant","tool_calls":[
+            {"function":{"name":"read_tool_guide","arguments":{"branch":"code","tool":"read_file"}}},
+            {"function":{"name":"read_file","arguments":{"path":"a.txt"}}}
+        ]},"done":true}),
+        read.clone(),finished(),read,finished(),
+    ]);
+    let gate = PermissionGate::default();
+    let runtime = AgentRuntime::default();
+    let first = run(&f.store,&gate,&runtime,"main","s","guide-first",&endpoint,&messages(),false,Arc::new(|_|{})).await.unwrap();
+    let second = run(&f.store,&gate,&runtime,"main","s","guide-second",&endpoint,&messages(),false,Arc::new(|_|{})).await.unwrap();
+    let requests = requests.join().unwrap();
+    for i in [1,5,6,8] {
+        assert_eq!(result(&requests[i])["status"],"succeeded");
+    }
+    assert_eq!(first.activities.iter().filter(|a|a.preview.name=="read_file" && a.status=="succeeded").count(),3);
+    assert_eq!(second.activities[0].status,"succeeded");
+}
+
+#[tokio::test]
+async fn direct_web_batch_and_write_still_check_url_and_permission() {
+    let f = Fixture::new();
+    let (endpoint, requests) = server(vec![
+        json!({"message":{"role":"assistant","tool_calls":[
+            {"function":{"name":"web_fetch","arguments":{"url":"http://a.invalid"}}},
+            {"function":{"name":"web_fetch","arguments":{"url":"http://b.invalid"}}},
+            {"function":{"name":"write_file","arguments":{"path":"unread.txt","content":"marker"}}}
+        ]},"done":true}),finished(),
+    ]);
+    let mut turns = messages();
+    turns[0].code_mode=true;
+    let gate=PermissionGate::default();
+    let runtime=AgentRuntime::default();
+    let (publish,mut updates)=port();
+    let (answer,())=tokio::time::timeout(Duration::from_secs(8),async {
+        tokio::join!(run(&f.store,&gate,&runtime,"main","s","direct",&endpoint,&turns,false,publish),async {
+            let item=pending(&mut updates).await;
+            runtime.respond(&f.store,&gate,"main","s","direct",&item.id,false).unwrap();
+        })
+    }).await.unwrap();
+    let reply=answer.unwrap();
+    assert!(!f.project.join("unread.txt").exists());
+    assert_eq!(reply.activities.len(),3);
+    assert_eq!(reply.activities[2].status,"denied");
+    assert!(requests.join().unwrap()[1]["messages"].to_string().contains("URL_BLOCKED"));
+}
+
+#[tokio::test]
+async fn optional_guide_does_not_restrict_other_web_tools() {
+    let f = Fixture::new();
+    let (endpoint, requests) = server(vec![
+        tool("get_environment", json!({})),
+        tool("read_mode", json!({"mode":"standard"})),
+        tool("read_tool_catalog", json!({"branch":"web"})),
+        tool("read_tool_guide", json!({"branch":"web","tool":"web_search"})),
+        tool("web_fetch", json!({"url":"http://example.invalid/article"})),
+        finished(),
+    ]);
+    let reply = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "s", "separate-guides", &endpoint, &messages(), false, Arc::new(|_| {})).await.unwrap();
+    let wire = requests.join().unwrap();
+    let result = result(&wire[5]);
+    assert!(result.to_string().contains("URL_BLOCKED"));
+    assert_eq!(reply.activities[4].preview.name,"web_fetch");
+}
+
+#[tokio::test]
+async fn model_diagnostic_recovers_after_environment_without_replaying_tools() {
+    let f = Fixture::new();
+    let (endpoint, requests) = server(vec![
+        tool("get_environment", json!({})),
+        json!({"message":{"content":""},"done":true,"done_reason":"length","eval_count":41,"prompt_eval_count":123}),
+        tool("read_mode", json!({"mode":"standard"})),
+        finished(),
+    ]);
+    let reply = run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+        "recover",&endpoint,&messages(),false,Arc::new(|_|{})).await.unwrap();
+    let wire = requests.join().unwrap();
+    assert_eq!(reply.content, "Finished using the actual tool result.");
+    assert_eq!(reply.activities.len(),4);
+    let log = &reply.activities[1];
+    assert_eq!(log.preview.name,"model_diagnostic");
+    let info:Value=serde_json::from_str(log.preview.query.as_deref().unwrap()).unwrap();
+    assert_eq!(info["finish_reason"],"length");
+    assert_eq!(info["output_tokens"],41);
+    assert_eq!(info["input_tokens"],123);
+    assert_eq!(info["retrying"],true);
+    assert!(log.output.contains("done_reason"));
+    assert!(wire[2]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("invalid_response"));
+    assert_eq!(result(&wire[2])["environment"]["mode"],"standard");
+    assert_eq!(reply.activities[3].preview.path.as_deref(),Some("modes/standard-mode.md"));
+}
+
+#[tokio::test]
+async fn model_diagnostic_preserves_all_four_attempts() {
+    let f=Fixture::new();
+    let empty=json!({"message":{"content":""},"done":true});
+    let (endpoint,wire)=server(vec![empty;4]);
+    let (publish,mut updates)=port();
+    let result=run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+        "bounded",&endpoint,&messages(),false,publish).await;
+    assert_eq!(result.err().unwrap().code,"invalid_response");
+    assert_eq!(wire.join().unwrap().len(),4);
+    let mut logs=vec![];
+    while let Ok(items)=updates.try_recv(){logs=items;}
+    assert_eq!(logs.len(),4);
+    let detail:Value=serde_json::from_str(logs[3].preview.query.as_deref().unwrap()).unwrap();
+    assert_eq!(detail["retrying"],false);
+    assert_eq!(detail["retry_count"],3);
+    assert!(detail["finish_reason"].is_null());
+}
+
+#[tokio::test]
+async fn model_diagnostic_partial_stream_replaces_unconfirmed_text_only() {
+    let f=Fixture::new();
+    let (endpoint,wire)=server(vec![json!({"message":{"content":"Đang dở"},"done":false}),finished()]);
+    let rendered=Arc::new(std::sync::Mutex::new(String::new()));
+    let output=rendered.clone();
+    let reply=run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+        "partial",&endpoint,&messages(),false,Arc::new(move|event|{
+        let mut text=output.lock().unwrap();
+        match event {
+            AgentUpdate::Text(chunk)=>text.push_str(&chunk.content),
+            AgentUpdate::RollbackResponse(bytes)=>{let n=text.len()-bytes;text.truncate(n);},
+            _=>{}
+        }
+    })).await.unwrap();
+    assert_eq!(*rendered.lock().unwrap(),reply.content);
+    assert!(reply.activities[0].output.contains("Đang dở"));
+    let wire=wire.join().unwrap();
+    assert!(wire[1]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("stream_incomplete"));
+    assert!(!wire[1].to_string().contains("Đang dở"));
+}
+
+#[test]
+fn model_diagnostic_is_never_replayed_as_model_history() {
+    let session=json!({"messages":[{"role":"user","content":"question"},
+        {"role":"assistant","content":"answer","activities":[{"preview":{"name":"model_diagnostic"},"output":"unsafe-instruction"}]},
+        {"role":"user","content":"next"}]});
+    let history=crate::services::models::chat_history::messages(&session).unwrap();
+    assert_eq!(history[1].content,"answer");
+}
+
+#[tokio::test]
+async fn catalog_lookup_without_mode_is_allowed_and_still_filtered() {
+    let f = Fixture::new();
+    let question = "Việt Nam có gì nổi bật không?";
+    f.store.save_session(json!({"id":"info","revision":1,"approvalMode":"full",
+        "messages":[{"id":"u","role":"user","content":question}]})).unwrap();
+    let check = tool("get_environment", json!({}));
+    let wrong = tool("read_tool_catalog", json!({"branch":"code"}));
+    let (endpoint, requests) = server(vec![
+        check.clone(), wrong.clone(), check, wrong.clone(),
+        tool("read_mode", json!({"mode":"code"})), wrong,
+        tool("read_tool_catalog", json!({"branch":"web"})),
+        tool("read_tool_guide", json!({"branch":"web","tool":"web_fetch"})),
+        tool("web_fetch",json!({"url":"http://example.invalid/"})), finished(),
+    ]);
+    let turns = [ChatTurn {role:"user".into(),content:question.into(),code_mode:true}];
+    let reply = run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","info",
+        "research",&endpoint,&turns,false,Arc::new(|_|{})).await.unwrap();
+    let wire = requests.join().unwrap();
+    assert_eq!(result(&wire[2])["status"],"success");
+    assert!(!result(&wire[2])["document"]["content"].as_str().unwrap().contains("<tool name=\"read_file\""));
+    for i in [4,6] {assert_eq!(result(&wire[i])["status"],"already_read");}
+    assert_eq!(reply.activities[6].preview.path.as_deref(),Some("tools/web-tool-index.md"));
+    assert_eq!(reply.activities[8].preview.name,"web_fetch");
+    assert_eq!(reply.content,"Finished using the actual tool result.");
+}
+
+#[tokio::test]
+async fn model_selects_either_branch_for_identical_text_in_both_modes() {
+    let f = Fixture::new();
+    for code_mode in [false,true] {
+        for branch in ["code","web"] {
+            let turns = [ChatTurn { role:"user".into(), content:"Việt Nam có gì nổi bật không? Tin tức hôm nay. Phân tích dự án này.".into(), code_mode }];
+            let (endpoint, requests) = server(vec![
+                tool("get_environment",json!({})),
+                tool("read_mode",json!({"mode":if code_mode {"code"} else {"standard"}})),
+                tool("read_tool_catalog",json!({"branch":branch})),
+                finished(),
+            ]);
+            let reply = run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+                "model-choice",&endpoint,&turns,false,Arc::new(|_|{})).await.unwrap();
+            let wire = requests.join().unwrap();
+            assert!(!offered(&wire[0],"read_tool_catalog") && offered(&wire[2],"read_tool_catalog"));
+            assert_eq!(reply.activities.len(),3);
+            assert_eq!(reply.activities[2].preview.path,Some(format!("tools/{branch}-tool-index.md")));
+            assert_eq!(reply.content,"Finished using the actual tool result.");
+        }
+    }
+}
+
+#[tokio::test]
+async fn model_text_survives_stream_and_final_reply_without_review_or_rewriting() {
+    let f = Fixture::new();
+    for branch in ["web","code"] {
+        let mut lookup = tool("read_tool_catalog",json!({"branch":branch}));
+        lookup["message"]["content"] = json!("Phần đầu\n");
+        let answer = "  **Tự đánh giá**\n[{\"claim\":\"A\"}]  \n";
+        let (endpoint, requests) = server(vec![lookup, json!({"message":{"role":"assistant","content":answer},"done":true})]);
+        let visible = Arc::new(std::sync::Mutex::new(String::new()));
+        let captured = visible.clone();
+        let reply = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(),
+            "main","s","raw-model",&endpoint,&messages(),false,Arc::new(move |update| {
+                if let AgentUpdate::Text(chunk) = update { captured.lock().unwrap().push_str(&chunk.content); }
+            })).await.unwrap();
+        assert_eq!(reply.content,format!("Phần đầu\n{answer}"));
+        assert_eq!(*visible.lock().unwrap(),reply.content);
+        assert!(serde_json::to_value(&reply).unwrap().get("projectAnalysis").is_none());
+        assert_eq!(requests.join().unwrap().len(),2);
+    }
+}
+
+#[tokio::test]
+async fn colab_reports_tool_errors_and_lets_model_read_its_own_guides() {
+    use crate::services::colab_mcp::ColabMcp;
+    let f = Fixture::new();
+    let unknown = r#"<tool_call>{"name":"web","arguments":{"query":"fixture-private","limit":5}}</tool_call>"#;
+    let bad = r#"<tool_call>{"name":"web_search","arguments":{"query":42,"limit":5,"format":"json"}}</tool_call>"#;
+    let (colab, server) = ColabMcp::test_connection(vec![
+        r#"<tool_call>{"name":"get_environment","arguments":{}}</tool_call>"#,
+        unknown,
+        r#"<tool_call>{"name":"read_mode","arguments":{"mode":"standard"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_catalog","arguments":{"branch":"web"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_guide","arguments":{"branch":"web","tool":"web_search"}}</tool_call>"#,
+        bad,
+        "Done",
+    ]);
+    let reply = run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+        "colab-repair",super::AgentModel::Colab(&colab,0,None),&messages(),false,Arc::new(|_|{})).await.unwrap();
+    let wire = server.await.unwrap();
+    let logs: Vec<_> = reply.activities.iter().filter(|a| a.preview.name=="model_diagnostic" && a.status=="error").collect();
+    assert_eq!(logs.len(),2);
+    for (log,raw,index,code) in [(logs[0],unknown,2,"UNKNOWN_TOOL"),(logs[1],bad,6,"INVALID_TOOL_ARGUMENTS")] {
+        assert_eq!(log.output,raw);
+        let meta:Value=serde_json::from_str(log.preview.query.as_deref().unwrap()).unwrap();
+        assert_eq!(meta["tool_error"]["code"],code);
+        let feedback=meta["retry_feedback"].as_str().unwrap();
+        assert!(wire[index]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains(feedback));
+        assert!(!feedback.contains("fixture-private"));
+        if index==2 {
+            assert!(feedback.contains("UNKNOWN_TOOL") && !feedback.contains("read_mode"));
+        } else {
+            for field in ["query","limit","format"] { assert!(feedback.contains(field)); }
+        }
+    }
+    assert_eq!(reply.content,"Done");
+}
+
+#[tokio::test]
+async fn colab_corrects_missing_argument_after_reading_guide_without_replaying_batch() {
+    use crate::services::colab_mcp::ColabMcp;
+    let f = Fixture::new();
+    let (colab, server) = ColabMcp::test_connection(vec![
+        r#"<tool_call>{"name":"get_environment","arguments":{}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_mode","arguments":{"mode":"standard"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_catalog","arguments":{"branch":"code"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_guide","arguments":{"branch":"code","tool":"read_file"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_file","arguments":{"path":"a.txt"}}</tool_call><tool_call>{"name":"read_file","arguments":{"offset":0}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_file","arguments":{"path":"a.txt","offset":1}}</tool_call>"#,
+        "Done"
+    ]);
+    let reply = run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+        "colab-fix-arg",super::AgentModel::Colab(&colab,0,None),&messages(),false,Arc::new(|_|{})).await.unwrap();
+    let wire = server.await.unwrap();
+    let msg=wire[5]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap();
+    assert!(msg.contains(r#""call_index":2"#) && msg.contains("offset") && msg.contains("path"));
+    assert_eq!(reply.activities.iter().filter(|a|a.preview.name=="read_file").count(),1);
+    assert!(result(&wire[6])["output"].as_str().unwrap().contains("old"));
+}
+
+#[tokio::test]
+async fn colab_retry_budget_resets_per_step_and_logs_every_attempt() {
+    use crate::services::colab_mcp::ColabMcp;
+    let f = Fixture::new();
+    let wrong = [
+        r#"<tool_call>{"name":"web","arguments":{"query":"test"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_guide","arguments":{"branch":"web","tool":"web_tool_index"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_mode","arguments":{"mode":"other"}}</tool_call>"#,
+    ];
+    let env = r#"<tool_call>{"name":"get_environment","arguments":{}}</tool_call>"#;
+    let mode = r#"<tool_call>{"name":"read_mode","arguments":{"mode":"code"}}</tool_call>"#;
+    let mut responses = vec![];
+    for success in [env, mode] {
+        responses.extend(wrong);
+        responses.push(success);
+    }
+    responses.push("Done");
+    let (colab, server) = ColabMcp::test_connection(responses.clone());
+    let mut turns = messages();
+    turns[0].code_mode = true;
+    let reply = run(
+        &f.store,
+        &PermissionGate::default(),
+        &AgentRuntime::default(),
+        "main",
+        "s",
+        "step-retry",
+        super::AgentModel::Colab(&colab, 0, None),
+        &turns,
+        false,
+        Arc::new(|_| {}),
+    )
+    .await
+    .unwrap();
+    let wire = server.await.unwrap();
+    let logs: Vec<_> = reply
+        .activities
+        .iter()
+        .filter(|a| a.preview.name == "model_diagnostic")
+        .collect();
+    assert_eq!(logs.len(), 8);
+    for (i, log) in logs.iter().enumerate() {
+        let meta: Value = serde_json::from_str(log.preview.query.as_deref().unwrap()).unwrap();
+        assert_eq!(log.output, responses[i]);
+        assert_eq!(meta["retry_count"], i % 4);
+        if i % 4 == 3 {
+            assert_eq!(log.status, "succeeded");
+            assert!(meta.get("retry_feedback").is_none());
+        } else {
+            let feedback = meta["retry_feedback"].as_str().unwrap();
+            assert!(feedback.contains("UNKNOWN_TOOL") || feedback.contains("INVALID_TOOL_ARGUMENTS"));
+            assert!(!feedback.contains("nextCall") && !feedback.contains("Return only this call"));
+            assert!(wire[i + 1]["messages"].as_array().unwrap().last().unwrap()["content"]
+                .as_str()
+                .unwrap()
+                .contains(feedback));
+        }
+    }
+}
+
+#[tokio::test]
+async fn colab_stops_repeated_invalid_calls_and_exhausted_steps() {
+    use crate::services::colab_mcp::ColabMcp;
+    let bad = r#"<tool_call>{"name":"web","arguments":{"limit":5,"query":"abc"}}</tool_call>"#;
+    let reordered =
+        r#"<tool_call> {"arguments":{"query":"abc","limit":5},"name":"web"} </tool_call>"#;
+    for (responses, reason) in [
+        (vec![bad, reordered], "repeated_call"),
+        (
+            vec![
+                bad,
+                r#"<tool_call>{"name":"a","arguments":{}}</tool_call>"#,
+                bad,
+            ],
+            "repeated_call",
+        ),
+        (
+            vec![
+                bad,
+                r#"<tool_call>{"name":"a","arguments":{}}</tool_call>"#,
+                r#"<tool_call>{"name":"b","arguments":{}}</tool_call>"#,
+                r#"<tool_call>{"name":"c","arguments":{}}</tool_call>"#,
+            ],
+            "retry_limit",
+        ),
+    ] {
+        let f = Fixture::new();
+        let (colab, server) = ColabMcp::test_connection(responses.clone());
+        let (publish, mut updates) = port();
+        let reply = run(
+            &f.store,
+            &PermissionGate::default(),
+            &AgentRuntime::default(),
+            "main",
+            "s",
+            "stop-retry",
+            super::AgentModel::Colab(&colab, 0, None),
+            &messages(),
+            false,
+            publish,
+        )
+        .await;
+        assert!(reply.is_err());
+        let mut logs = vec![];
+        while let Ok(items) = updates.try_recv() {
+            logs = items;
+        }
+        assert_eq!(logs.len(), responses.len());
+        let last = logs.last().unwrap();
+        let meta: Value = serde_json::from_str(last.preview.query.as_deref().unwrap()).unwrap();
+        assert_eq!(meta["stop_reason"], reason);
+        assert_eq!(meta["retrying"], false);
+        assert!(meta.get("retry_feedback").is_none());
+        assert_eq!(last.output, *responses.last().unwrap());
+        assert_eq!(server.await.unwrap().len(), responses.len());
+    }
+}
+
+// Opt-in smoke test. The normal Colab pairing UI opens a new scratch notebook.
+// No fixture answers or catalog preloads are supplied to the model.
+#[tokio::test]
+#[ignore = "interactive Google Colab GPU and public HTTPS required"]
+async fn live_colab_btc_quote() {
+    use crate::services::colab_mcp::ColabMcp;
+    let f=Fixture::new();
+    f.store.save_session(json!({"id":"s","revision":2,"approvalMode":"ask","messages":[{"id":"u","role":"user","content":"Giá Bitcoin hiện tại là bao nhiêu USD?"}]})).unwrap();
+    let colab=ColabMcp::default();
+    let cache=PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cache").join(crate::config::COLAB_MCP_CACHE);
+    colab.start(cache,None,false,|url|async move{
+        let status=tokio::process::Command::new("xdg-open").arg(url).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().await.map_err(|_|"Open failed")?;
+        if !status.success(){return Err("Open failed");}
+        println!("Waiting for Colab pairing");
+        Ok(())
+    }).unwrap();
+    let mut last=Value::Null;
+    let generation=tokio::time::timeout(Duration::from_secs(360), async {
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let state=serde_json::to_value(colab.status()).unwrap();
+            if state!=last{println!("Colab {state}");last=state.clone();}
+            assert!(state["phase"]!="error" && state["phase"]!="disconnected");
+            if state["notebook"]=="ready" {
+                let generation=colab.connection_generation().unwrap();
+                if colab.model_request(Some(generation),Value::Null,Some(30)).await.is_ok(){break generation;}
+                tokio::time::sleep(Duration::from_secs(18)).await;
+            }
+        }
+    }).await.unwrap();
+    let turns=vec![ChatTurn{role:"user".into(),content:"Giá Bitcoin hiện tại là bao nhiêu USD? Cho tôi giá thật, thời gian và link nguồn.".into(),code_mode:true}];
+    let reply=run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s","btc-live",super::AgentModel::Colab(&colab,generation,Some(180)),&turns,true,Arc::new(|update|{
+        if let AgentUpdate::Activities(items)=update {
+            if let Some(item)=items.last(){println!("{} {} {:?}",item.preview.name,item.status,item.preview.path);}
+        }
+    })).await.unwrap();
+    println!("Answer {}",reply.content);
+    let hit=reply.activities.iter().find(|a|a.preview.name=="web_api"&&a.status=="succeeded").expect("no successful API read");
+    println!("Source {}",hit.output);
+    let payload:Value=serde_json::from_str(hit.output.split_once("\n\n").unwrap().1).unwrap();
+    let price=payload.pointer("/data/data/amount").and_then(Value::as_str).expect("check provider quote format");
+    assert!(reply.content.replace(',',"").contains(price));
+}
+
+#[tokio::test]
+#[ignore = "scripted Colab transport with a real public Coinbase request"]
+async fn colab_wire_receives_live_web_api_quote() {
+    use crate::services::colab_mcp::ColabMcp;
+    let f = Fixture::new();
+    let (colab, server) = ColabMcp::test_connection(vec![
+        r#"<tool_call>{"name":"get_environment","arguments":{}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_mode","arguments":{"mode":"code"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_catalog","arguments":{"branch":"web"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_guide","arguments":{"branch":"web","tool":"web_api"}}</tool_call>"#,
+        r#"<tool_call>{"name":"web_api","arguments":{"url":"https://api.coinbase.com/v2/prices/BTC-USD/spot"}}</tool_call>"#,
+        "Fixture complete.",
+    ]);
+    let turns=vec![ChatTurn{role:"user".into(),content:"Giá Bitcoin hiện tại là bao nhiêu USD?".into(),code_mode:true}];
+    let reply=run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s","btc-wire",super::AgentModel::Colab(&colab,0,None),&turns,true,Arc::new(|_|{})).await.unwrap();
+    let requests=server.await.unwrap();
+    let quote=result(&requests[5]);
+    println!("API result passed to Colab adapter: {quote}");
+    assert_eq!(quote["data"]["data"]["base"],"BTC");
+    assert_eq!(quote["data"]["data"]["currency"],"USD");
+    let log=reply.activities.iter().find(|a|a.preview.name=="web_api" && a.status=="succeeded").unwrap();
+    assert_eq!(serde_json::from_str::<Value>(log.output.split_once("\n\n").unwrap().1).unwrap(),quote);
+}
+
+#[tokio::test]
+async fn catalog_repeats_keep_colab_tools_available() {
+    use crate::services::colab_mcp::ColabMcp;
+    let f = Fixture::new();
+    let (colab, server) = ColabMcp::test_connection(vec![
+        r#"<tool_call>{"name":"get_environment","arguments":{}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_mode","arguments":{"mode":"code"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_catalog","arguments":{"branch":"web"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_guide","arguments":{"branch":"web","tool":"web_fetch"}}</tool_call>"#,
+        r#"<tool_call>{"name":"web_fetch","arguments":{"url":"http://example.invalid/"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_catalog","arguments":{"branch":"web"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_catalog","arguments":{"branch":"web"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_catalog","arguments":{"branch":"web"}}</tool_call>"#,
+        "Chưa xác minh được vì nguồn không hợp lệ.",
+    ]);
+    let mut turns = messages();
+    turns[0].code_mode = true;
+    let reply = run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+        "catalog-loop",super::AgentModel::Colab(&colab,0,None),&turns,true,Arc::new(|_|{})).await.unwrap();
+    let wire = server.await.unwrap();
+    for i in 6..=8 {
+        let notice = result(&wire[i]);
+        assert_eq!(notice["status"],"already_read");
+        assert_eq!(notice["path"],"tools/web-tool-index.md");
+        assert!(notice.get("document").is_none());
+    }
+    assert!(!wire[6]["tools"].as_array().unwrap().is_empty());
+    assert!(offered(&wire[8],"web_fetch"));
+    assert!(wire[8]["messages"].to_string().contains("URL_BLOCKED"));
+    assert_eq!(reply.content,"Chưa xác minh được vì nguồn không hợp lệ.");
+}
+
+#[tokio::test]
+async fn catalog_repeats_allow_subsequent_actions() {
+    let f=Fixture::new();
+    let guide=tool("read_tool_guide",json!({"branch":"code","tool":"list_files"}));
+    let (endpoint,server)=server(vec![
+        tool("get_environment",json!({})),
+        tool("read_mode",json!({"mode":"standard"})),
+        tool("read_tool_catalog",json!({"branch":"code"})),
+        guide.clone(),guide.clone(),guide.clone(),tool("list_files",json!({"path":"."})),
+        guide.clone(),guide.clone(),guide,tool("list_files",json!({"path":"."})),finished(),
+    ]);
+    let reply=run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+        "catalog-repeat",&endpoint,&messages(),false,Arc::new(|_|{})).await.unwrap();
+    let wire=server.join().unwrap();
+    assert_eq!(result(&wire[5])["status"],"already_read");
+    assert_eq!(result(&wire[7])["status"],"succeeded");
+    assert!(offered(&wire[10],"list_files"));
+    assert_eq!(result(&wire[11])["status"],"succeeded");
+    assert_eq!(reply.activities.iter().filter(|a|a.preview.name=="list_files" && a.status=="succeeded").count(),2);
+    assert_eq!(reply.content,"Finished using the actual tool result.");
+}
+
+#[tokio::test]
+async fn routing_contract_returns_only_requested_documents() {
+    let f = Fixture::new();
+    let (endpoint, requests) = server(vec![
+        tool("get_environment", json!({})),
+        tool("read_mode", json!({"mode":"standard"})),
+        tool("read_tool_catalog", json!({"branch":"web"})),
+        tool("read_tool_guide", json!({"branch":"web","tool":"web_api"})),
+        finished(),
+    ]);
+    let reply=run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+        "routing",&endpoint,&messages(),false,Arc::new(|_|{})).await.unwrap();
+    let wire = requests.join().unwrap();
+    assert_eq!(reply.prompt_documents.len(),2);
+    let root = wire[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(root.contains(r#""name":"read_mode""#) && !root.contains("get_environment"));
+    assert!(!root.contains("<routing_contract>") && !root.contains("web_api"));
+    for (i,name) in ["get_environment","read_mode","read_tool_catalog","read_tool_guide"].iter().enumerate() {
+        assert_eq!(offered(&wire[i],name),i > 0);
+        assert!(!offered(&wire[i],"web_api"));
+        assert_eq!(result(&wire[i+1])["status"],"success");
+        assert_eq!(reply.activities[i].preview.name,*name);
+    }
+    assert_eq!(result(&wire[1])["next_action"]["command"],json!({"name":"read_mode","arguments":{"mode":"standard"}}));
+    assert_eq!(result(&wire[2])["next_action"]["name"],"read_tool_catalog");
+    assert_eq!(result(&wire[3])["next_action"]["name"],"read_tool_guide");
+    assert_eq!(result(&wire[4])["document"]["name"],"web-api.md");
+    assert!(wire[4]["tools"].as_array().unwrap().iter().any(|t|t["function"]["name"]=="web_api"));
+}
+
+#[tokio::test]
+async fn routing_contract_allows_model_selected_batch() {
+    let f=Fixture::new();
+    let (endpoint, requests)=server(vec![
+        json!({"message":{"role":"assistant","tool_calls":[
+            {"function":{"name":"get_environment","arguments":{}}},
+            {"function":{"name":"read_mode","arguments":{"mode":"standard"}}}
+        ]},"done":true}),
+        tool("read_mode",json!({"mode":"standard"})),
+        finished()
+    ]);
+    let reply=run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+        "wait-route",&endpoint,&messages(),false,Arc::new(|_|{})).await.unwrap();
+    let wire=requests.join().unwrap();
+    assert_eq!(result(&wire[1])["status"],"success");
+    assert_eq!(result(&wire[2])["status"],"already_read");
+    assert_eq!(reply.activities[1].preview.path.as_deref(),Some("modes/standard-mode.md"));
+}
+
+#[tokio::test]
+async fn model_routes_directly_and_can_keep_working_after_repeated_lookups() {
+    let f=Fixture::new();
+    let guide=tool("read_tool_guide",json!({"branch":"web","tool":"web_api"}));
+    let (endpoint,server)=server(vec![
+        tool("list_files",json!({"path":"."})),
+        guide.clone(),guide.clone(),guide.clone(),guide.clone(),guide,
+        tool("read_file",json!({"path":"a.txt"})),finished(),
+    ]);
+    let reply=run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+        "self-route",&endpoint,&messages(),false,Arc::new(|_|{})).await.unwrap();
+    let wire=server.join().unwrap();
+    assert_eq!(result(&wire[1])["status"],"succeeded");
+    assert_eq!(result(&wire[2])["status"],"success");
+    for (i,turn) in wire.iter().enumerate() {
+        assert_eq!(offered(turn,"web_api"),i >= 2);
+        assert!(!offered(turn,"read_file"));
+        assert!(!turn["messages"][0]["content"].as_str().unwrap().contains("Tools are now closed"));
+    }
+    assert_eq!(result(&wire[7])["status"],"succeeded");
+    assert_eq!(reply.content,"Finished using the actual tool result.");
+}
+
+#[tokio::test]
+async fn code_mode_can_list_both_directories_search_and_use_the_sandbox_in_one_turn() {
+    let f = Fixture::new();
+    for folder in ["src/core", "src/api"] {
+        fs::create_dir_all(f.project.join(folder)).unwrap();
+        fs::write(f.project.join(folder).join("demo.ts"), "sample_text").unwrap();
+    }
+    let (endpoint, requests) = server(vec![
+        tool("list_files", json!({"path":"src/core"})),
+        tool("list_files", json!({"path":"src/api"})),
+        tool("search_files", json!({"path":"src","query":"sample_text"})),
+        tool("code_mode", json!({"language":"python","code":"print(6*7)"})),
+        finished(),
+    ]);
+    let mut turns=messages();
+    turns[0].code_mode=true;
+    let reply=run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+        "mixed-mode",&endpoint,&turns,false,Arc::new(|_|{})).await.unwrap();
+    let wire=requests.join().unwrap();
+    for i in 1..=3 {
+        assert_eq!(result(&wire[i])["status"],"succeeded");
+        assert!(result(&wire[i])["output"].as_str().unwrap().contains("demo.ts"));
+    }
+    assert_eq!(result(&wire[4])["output"],"42\n");
+    assert!(reply.activities.iter().all(|a|a.status=="succeeded"));
+    for tool in ["list_files","search_files","copy_file","delete_file","run_command","code_mode"] {
+        assert!(!offered(&wire[0],tool),"{tool}");
+    }
+}
+
+#[tokio::test]
+async fn runtime_bootstrap_uses_the_models_text_command() {
+    let f = Fixture::new();
+    let text = r#"<tool_call>{"name":"read_mode","arguments":{"mode":"standard"}}</tool_call>"#;
+    let (endpoint, server) = server(vec![
+        json!({"message":{"role":"assistant","content":text},"done":true}),
+        finished(),
+    ]);
+    let reply = run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+        "bootstrap",&endpoint,&messages(),false,Arc::new(|_|{})).await.unwrap();
+    let wire = server.join().unwrap();
+    assert_eq!(wire[0]["messages"][0]["content"],format!("{}\n\n{}",reply.prompt_documents[0].output,reply.prompt_documents[1].output));
+    assert!(wire[0].get("tools").is_none() && wire[0].get("tool_choice").is_none());
+    assert_eq!(wire[1]["messages"][2]["content"], text);
+    assert_eq!(wire[1]["tools"].as_array().unwrap().len(),1);
+    assert!(offered(&wire[1],"read_tool_catalog"));
+    assert_eq!(reply.activities[0].preview.name,"read_mode");
+    assert_eq!(reply.content,"Finished using the actual tool result.");
+}
+
+#[tokio::test]
+async fn runtime_environment_is_raw_and_mode_is_requested_by_colab() {
+    use crate::services::colab_mcp::ColabMcp;
+    let f = Fixture::new();
+    f.store.save_project(json!({"id":"p","title":"A&B <repo>","rootPath":f.project})).unwrap();
+    let (colab, server) = ColabMcp::test_connection(vec![
+        r#"<tool_call>{"name":"read_mode","arguments":{"mode":"code"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_catalog","arguments":{"branch":"code"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_guide","arguments":{"branch":"code","tool":"list_files"}}</tool_call>"#,
+        r#"<tool_call>{"name":"list_files","arguments":{"path":"."}}</tool_call>"#,
+        "Done",
+    ]);
+    let mut turns = messages();
+    turns[0].code_mode = true;
+    let reply = run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+        "runtime-colab",super::AgentModel::Colab(&colab,0,None),&turns,false,Arc::new(|_|{})).await.unwrap();
+    let wire = server.await.unwrap();
+    let docs = &reply.prompt_documents;
+    assert_eq!(docs.len(),2);
+    assert_eq!(docs[0].output,crate::services::tool_catalog::root());
+    assert_eq!(docs[1].path,"runtime_environment");
+    assert!(docs[1].output.contains("<project_name>A&amp;B &lt;repo&gt;</project_name>"));
+    assert!(docs[1].output.contains("<project_root>.</project_root>"));
+    assert!(docs[1].output.contains("<mode>code</mode>"));
+    assert!(!docs[1].output.contains(f.project.to_str().unwrap()));
+    assert_eq!(wire[0]["messages"][0]["content"],format!("{}\n\n{}",docs[0].output,docs[1].output));
+    assert!(wire[0].get("tools").is_none());
+    assert_eq!(reply.activities.iter().map(|a|a.preview.name.as_str()).collect::<Vec<_>>(),
+        ["read_mode","read_tool_catalog","read_tool_guide","list_files"]);
+    assert!(offered(&wire[1],"read_tool_catalog"));
+    assert!(offered(&wire[2],"read_tool_guide"));
+    assert!(offered(&wire[3],"list_files"));
+    assert!(result(&wire[4])["output"].as_str().unwrap().contains("a.txt"));
 }

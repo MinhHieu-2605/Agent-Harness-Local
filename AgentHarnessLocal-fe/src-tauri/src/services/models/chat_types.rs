@@ -51,13 +51,19 @@ pub struct ChatJob {
     pub request_id: String,
     pub owner: String,
 }
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PromptDocument {
+    pub path: String,
+    pub output: String,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatReply {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) project_analysis: Option<crate::services::agent::project_evidence::ProjectAnalysis>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub activities:Vec<crate::services::agent_types::AgentActivity>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompt_documents: Vec<PromptDocument>,
     pub content: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
@@ -73,6 +79,8 @@ pub struct ChatReply {
 pub struct ChatPartial {
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub activities:Vec<crate::services::agent_types::AgentActivity>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompt_documents: Vec<PromptDocument>,
     pub session_id: String,
     pub request_id: String,
     pub sequence: u64,

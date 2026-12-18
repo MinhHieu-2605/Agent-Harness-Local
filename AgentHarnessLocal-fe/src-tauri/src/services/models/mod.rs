@@ -1,3 +1,5 @@
+mod tool_diagnostic;
+pub(crate) mod response_diagnostic;
 // Dịch vụ kết nối mô hình: không có vòng lặp agent hoặc lịch sử chat.
 pub mod connections;
 pub mod preflight;

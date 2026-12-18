@@ -1,6 +1,6 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Kiểu và giá trị mặc định ===
 import { DEFAULT_APPEARANCE, UI_FONT_OPTIONS, UI_FONT_SIZE_OPTIONS } from '../../config/appearance.config';
-import type { AppearancePreferences } from '../../config/appearance.config';
+import type { AppearancePreferences, ThemePalette } from '../../config/appearance.config';
 
 // === [TẦNG 9 - HÀM TIỆN ÍCH THUẦN TÚY]: Chuẩn hóa dữ liệu trước khi áp dụng ===
 export function isTime(value: unknown): value is string { return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value); }
@@ -12,13 +12,31 @@ export function normalizeHexInput(value: string): string | null {
   const hex = value.trim();
   return normalizeDiffColor(hex.startsWith('#') ? hex : `#${hex}`);
 }
+function normalizePalette(value: unknown): ThemePalette | null {
+  if (!value || typeof value !== 'object') return null;
+  const data = value as Partial<ThemePalette>;
+  const background = normalizeDiffColor(data.background);
+  const primary = normalizeDiffColor(data.primary);
+  const accent = normalizeDiffColor(data.accent);
+  return background && primary && accent ? {background, primary, accent} : null;
+}
 export function normalizeAppearance(value: unknown): AppearancePreferences {
   const data = value && typeof value === 'object' ? value as Record<string, unknown> : {};
   const dayStart = isTime(data.dayStart) ? data.dayStart : DEFAULT_APPEARANCE.dayStart;
   const nightStart = isTime(data.nightStart) ? data.nightStart : DEFAULT_APPEARANCE.nightStart;
   const uiFont = UI_FONT_OPTIONS.find(option => option.value === data.uiFont)?.value ?? DEFAULT_APPEARANCE.uiFont;
   const uiFontSize = UI_FONT_SIZE_OPTIONS.find(size => size === data.uiFontSize) ?? DEFAULT_APPEARANCE.uiFontSize;
-  return { uiFont, uiFontSize, diffAddColor:normalizeDiffColor(data.diffAddColor), diffRemoveColor:normalizeDiffColor(data.diffRemoveColor), motion:data.motion==='full'||data.motion==='reduced'||data.motion==='off'?data.motion:DEFAULT_APPEARANCE.motion, frameRate:data.frameRate===30||data.frameRate===60||data.frameRate===120?data.frameRate:DEFAULT_APPEARANCE.frameRate, theme: ['light','dark','system','scheduled'].includes(String(data.theme)) ? data.theme as AppearancePreferences['theme'] : 'dark', language: data.language === 'vi' ? 'vi' : 'en', ...(isValidSchedule(dayStart,nightStart) ? {dayStart,nightStart} : {dayStart:DEFAULT_APPEARANCE.dayStart,nightStart:DEFAULT_APPEARANCE.nightStart}) };
+  return {
+    uiFont, uiFontSize,
+    lightPalette: normalizePalette(data.lightPalette),
+    darkPalette: normalizePalette(data.darkPalette),
+    diffAddColor:normalizeDiffColor(data.diffAddColor), diffRemoveColor:normalizeDiffColor(data.diffRemoveColor),
+    motion:data.motion==='full'||data.motion==='reduced'||data.motion==='off'?data.motion:DEFAULT_APPEARANCE.motion,
+    frameRate:data.frameRate===30||data.frameRate===60||data.frameRate===120?data.frameRate:DEFAULT_APPEARANCE.frameRate,
+    theme: ['light','dark','system','scheduled'].includes(String(data.theme)) ? data.theme as AppearancePreferences['theme'] : 'dark',
+    language: data.language === 'vi' ? 'vi' : 'en',
+    ...(isValidSchedule(dayStart,nightStart) ? {dayStart,nightStart} : {dayStart:DEFAULT_APPEARANCE.dayStart,nightStart:DEFAULT_APPEARANCE.nightStart}),
+  };
 }
 export function resolveTheme(preferences: AppearancePreferences, systemDark: boolean, now = new Date()): 'light' | 'dark' {
   if (preferences.theme === 'system') return systemDark ? 'dark' : 'light';

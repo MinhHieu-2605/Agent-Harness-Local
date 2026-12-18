@@ -141,7 +141,7 @@ impl Store {
         let data: Option<String>=connection.query_row("SELECT data FROM app_state WHERE id=1",[],|row|row.get(0)).optional().map_err(error)?;
         let value: Value=data.map(|text|serde_json::from_str(&text)).transpose().map_err(error)?.unwrap_or_else(||json!({}));
         let mut settings=serde_json::Map::new();
-        for key in ["theme","language","dayStart","nightStart","frameRate","motion","uiFont","uiFontSize","browserBookmarks","allowBackgroundRunning","sshBackground"] {if let Some(item)=value.get("settings").and_then(|settings|settings.get(key)){settings.insert(key.into(),item.clone());}}
+        for key in ["theme","language","dayStart","nightStart","frameRate","motion","uiFont","uiFontSize","lightPalette","darkPalette","browserBookmarks","allowBackgroundRunning","sshBackground"] {if let Some(item)=value.get("settings").and_then(|settings|settings.get(key)){settings.insert(key.into(),item.clone());}}
         Ok(Value::Object(settings))
     }
     pub(crate) fn model_timeout_seconds(&self) -> Result<Option<u32>, String> {
@@ -272,14 +272,19 @@ impl Store {
                 return Err("Invalid interface font size".into());
             }
         }
+        for key in ["lightPalette", "darkPalette"] {
+            if let Some(value) = state.get("settings").and_then(|settings| settings.get(key)) {
+                if !value.is_null() && !value.as_object().is_some_and(|palette| {
+                    palette.len() == 3 && ["background", "primary", "accent"].iter()
+                        .all(|key| palette.get(*key).is_some_and(valid_hex_color))
+                }) {
+                    return Err("Invalid interface palette".into());
+                }
+            }
+        }
         for key in ["diffAddColor", "diffRemoveColor"] {
             if let Some(value) = state.get("settings").and_then(|settings| settings.get(key)) {
-                let valid = value.as_str().is_some_and(|color| {
-                    color.strip_prefix('#').is_some_and(|hex| {
-                        hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
-                    })
-                });
-                if !value.is_null() && !valid {
+                if !value.is_null() && !valid_hex_color(value) {
                     return Err("Invalid code change color".into());
                 }
             }
@@ -329,6 +334,14 @@ impl Store {
         transaction.commit().map_err(error)
     }
     // Chỉ trả thư mục gốc đã lưu cho dự án đã biết.
+    pub(crate) fn project_title(&self, id: &str) -> Result<String, String> {
+        valid_id(id)?;
+        self.lock()?.query_row(
+            "SELECT json_extract(data, '$.title') FROM projects WHERE id=?1",
+            [id], |row| row.get(0),
+        ).map_err(error)
+    }
+
     pub fn get_project_root(&self, id: &str) -> Result<PathBuf, String> {
         self.get_project_scope(id).map(|(root,_)|root)
     }
@@ -344,6 +357,11 @@ impl Store {
         Ok((root,generation))
     }
 }
+fn valid_hex_color(value: &Value) -> bool {
+    value.as_str().and_then(|color| color.strip_prefix('#'))
+        .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
 fn read_json_rows(connection: &Connection, sql: &str) -> Result<Vec<Value>, String> {
     let mut statement = connection.prepare(sql).map_err(error)?;
     let rows = statement

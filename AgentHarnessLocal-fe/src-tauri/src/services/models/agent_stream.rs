@@ -1,6 +1,6 @@
 // Bounded SSE/NDJSON decoder. Native call fragments stay inert until a complete reply.
 use super::{
-    agent_adapters::{incomplete_tool_batch, invalid, large, parse_arguments, tool_id, validate_reply},
+    agent_adapters::{complete_openai_call, gemini_tool_signature, incomplete_tool_batch, invalid, large, parse_arguments, tool_id, validate_reply},
     stream_decoder::StreamChunk,
     types::{ProbeError, Protocol},
 };
@@ -20,9 +20,13 @@ struct PendingCall {
     arguments: String,
     object: Option<Value>,
     closed: bool,
+    gemini_signature: Option<String>,
 }
 pub struct AgentStream {
     protocol: Protocol,
+    gemini: bool,
+    indexless_calls: Vec<ToolCall>,
+    gemini_tool_signatures: BTreeMap<String, String>,
     buffer: Vec<u8>,
     content: String,
     thinking: String,
@@ -36,6 +40,9 @@ impl AgentStream {
     pub fn new(protocol: Protocol) -> Self {
         Self {
             protocol,
+            gemini: false,
+            indexless_calls: Vec::new(),
+            gemini_tool_signatures: BTreeMap::new(),
             buffer: Vec::new(),
             content: String::new(),
             thinking: String::new(),
@@ -45,6 +52,10 @@ impl AgentStream {
             provider_bytes: 0,
             done: false,
         }
+    }
+    pub fn with_gemini_tool_calls(mut self, enabled: bool) -> Self {
+        self.gemini = enabled;
+        self
     }
     pub fn is_done(&self) -> bool {
         self.done
@@ -116,7 +127,7 @@ impl AgentStream {
         {
             return Err(invalid());
         }
-        let mut calls = Vec::new();
+        let mut calls = self.indexless_calls;
         for (index, call) in self.calls {
             if self.protocol == Protocol::Anthropic && !call.closed {
                 return Err(invalid());
@@ -136,6 +147,9 @@ impl AgentStream {
             if self.protocol == Protocol::Anthropic {
                 self.blocks.get_mut(&index).ok_or_else(invalid)?["input"] = arguments.clone();
             }
+            if let Some(signature) = call.gemini_signature {
+                self.gemini_tool_signatures.insert(call.id.clone(), signature);
+            }
             calls.push(ToolCall {
                 id: call.id,
                 name: call.name,
@@ -145,10 +159,12 @@ impl AgentStream {
         validate_reply(
             self.protocol,
             ModelToolReply {
+                environment_envelope: None,
                 retried_without_thinking: false,
                 content: self.content,
                 thinking: (!self.thinking.is_empty()).then_some(self.thinking),
                 calls,
+                gemini_tool_signatures: self.gemini_tool_signatures,
                 provider_blocks: (self.protocol == Protocol::Anthropic)
                     .then(|| Value::Array(self.blocks.into_values().collect())),
             },
@@ -179,7 +195,7 @@ impl AgentStream {
             self.done = true;
             return Ok(());
         }
-        let value: Value = serde_json::from_str(&data).map_err(|_| invalid())?;
+        let value: Value = serde_json::from_str(&data).map_err(|e| {super::response_diagnostic::parser(e); invalid()})?;
         if value.get("error").is_some_and(|v| !v.is_null()) || value["type"] == "error" {
             return Err(ProbeError::new(
                 "stream_error",
@@ -203,6 +219,22 @@ impl AgentStream {
                     delta = super::chat_adapters::openai_stream_text(message);
                     if let Some(calls) = message.get("tool_calls").filter(|v| !v.is_null()) {
                         for fragment in calls.as_array().ok_or_else(invalid)? {
+                            if self.gemini && fragment.get("index").is_none() {
+                                // Gemini can send complete tool calls with no OpenAI fragment index.
+                                // Never guess the identity of an unindexed fragment.
+                                if !self.calls.is_empty() {
+                                    return Err(invalid());
+                                }
+                                let call = complete_openai_call(fragment)?;
+                                if let Some(signature) = gemini_tool_signature(fragment) {
+                                    self.gemini_tool_signatures.insert(call.id.clone(), signature.into());
+                                }
+                                self.indexless_calls.push(call);
+                                continue;
+                            }
+                            if !self.indexless_calls.is_empty() {
+                                return Err(invalid());
+                            }
                             let index = fragment["index"]
                                 .as_u64()
                                 .and_then(|v| usize::try_from(v).ok())
@@ -211,6 +243,12 @@ impl AgentStream {
                                 return Err(invalid());
                             }
                             let call = self.calls.entry(index).or_default();
+                            if let Some(signature) = self.gemini.then(|| gemini_tool_signature(fragment)).flatten() {
+                                if call.gemini_signature.as_deref().is_some_and(|previous| previous != signature) {
+                                    return Err(invalid());
+                                }
+                                call.gemini_signature = Some(signature.into());
+                            }
                             append(&mut call.id, fragment.get("id"), MODEL_FIELD_LIMIT)?;
                             append(
                                 &mut call.name,
@@ -228,10 +266,12 @@ impl AgentStream {
                     {
                         let truncated_thought = reason == "length"
                             && self.calls.is_empty()
+                            && self.indexless_calls.is_empty()
                             && self.content.trim().is_empty()
                             && delta.content.trim().is_empty()
                             && !(self.thinking.trim().is_empty() && delta.thinking.trim().is_empty());
                         if !matches!(reason, "stop" | "tool_calls") && !truncated_thought {
+                            super::response_diagnostic::parser("Unexpected choices[0].finish_reason");
                             return Err(invalid());
                         }
                         self.done = true;
@@ -302,6 +342,7 @@ impl AgentStream {
                             || (self.thinking.trim().is_empty()
                                 && delta.thinking.trim().is_empty()))
                     {
+                        super::response_diagnostic::parser("Ollama done_reason=length: response cut off at the token limit");
                         return Err(invalid());
                     }
                     self.done = true;

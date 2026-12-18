@@ -58,6 +58,9 @@ impl Store {
                 }
             }
             let mut message = json!({"id":uuid::Uuid::new_v4().to_string(),"role":"assistant","createdAt":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,"content":partial.content,"modelId":partial.model_id,"modelName":partial.model_name,"requestId":partial.request_id,"streamSequence":partial.sequence,"interrupted":true});
+            if !partial.prompt_documents.is_empty() {
+                message["promptDocuments"] = json!(partial.prompt_documents);
+            }
             if !partial.activities.is_empty() {
                 let mut activities = partial.activities.clone();
                 for item in &mut activities {

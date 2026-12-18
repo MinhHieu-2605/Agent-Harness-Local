@@ -85,3 +85,23 @@ test('only structured evidence becomes a source action and stale lines render wi
   assert.match(stale, /The cited line has changed/);
   assert.doesNotMatch(stale, /code-citation-highlight/);
 });
+
+test('chat saves model text verbatim and displays it without a generated report or verdict', async () => {
+  const { ChatCoordinator } = await server.ssrLoadModule('/src/core/services/chatCoordinator.service.ts');
+  const { ChatMessageItem } = await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
+  let session = { id: 's', draft: 'Check facts', modelId: 'm', messages: [], attachments: [] };
+  const content = '\n  **Model reply**  \n[{"claim":"A"}]\n';
+  const coordinator = new ChatCoordinator({
+    begin: async () => {}, cancel: async () => {}, release: async () => {},
+    generate: async () => ({ content, modelId: 'm', modelName: 'Agent' }),
+  }, {
+    get: () => session, model: () => ({ id: 'm', name: 'Agent' }), flush: async () => {},
+    commit: async value => { session = value; },
+  });
+  assert.equal(await coordinator.send('s'), true);
+  const message = session.messages.at(-1);
+  assert.equal(message.content, content);
+  const html = renderToStaticMarkup(createElement(ChatMessageItem, {message}));
+  assert.match(html, /Model reply.*claim/s);
+  assert.doesNotMatch(html, /Chưa xác minh|project-analysis-model-note|Independently unverified/);
+});

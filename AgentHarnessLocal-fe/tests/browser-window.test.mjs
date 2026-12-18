@@ -23,6 +23,7 @@ test('Standalone chrome exposes persistent window controls and bookmark actions'
  const browser={state:{...EMPTY_BROWSER,url:'https://example.com/',hasPage:true},address:'https://example.com/',opened:true,available:true,viewportReady:true,navigate:noop,editAddress:noop,close:noop,action:noop,updateViewport:noop,detach:noop,dock:noop,focus:noop,windowAction:noop,newTab:noop,selectTab:noop,closeTab:noop,toggleBookmark:noop};
  const html=renderToStaticMarkup(React.createElement(BrowserWindow,{active:true,browser,standalone:true}));
  assert.match(html,/class="window-controls"/);
+ assert.match(html,/<input[^>]+inputMode="url"[^>]+autoComplete="off"/i);
  for(const label of ['Minimize window','Maximize window','Close window','Site information','Bookmark this page','Bookmarks'])assert.ok(html.includes('aria-label="'+label+'"'),label);
  assert.ok(!html.includes('class="browser-traffic-lights"'));
 });

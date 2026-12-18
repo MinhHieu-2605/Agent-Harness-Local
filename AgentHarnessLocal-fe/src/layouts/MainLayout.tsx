@@ -87,6 +87,8 @@ export function MainLayout() {
     .map(tab => tab.id);
   const sshFolder = useSshFolder(sshFolderId, sshFolderOpen, sshHomeLabel, liveSshFolderIds);
   const sshFiles = useSshFiles(ssh.activeSshRow?.profile.id ?? null, sshFolderId);
+  const [sharingBrowserPage, setSharingBrowserPage] = useState(false);
+  const [browserShareError, setBrowserShareError] = useState<string | null>(null);
   const [folderError, setFolderError] = useState<string | null>(null);
   const [projectRequest, setProjectRequest] = useState<ProjectRequest | null>(null);
 
@@ -244,6 +246,25 @@ export function MainLayout() {
     setFolderError(message);
   }
 
+  // Chỉ đưa nội dung tab vào bản nháp sau thao tác chia sẻ của người dùng.
+  async function handleShareBrowserPage() {
+    const capture = window.desktop?.captureBrowserPage;
+    if (!capture || sharingBrowserPage) return;
+    const destination = chat.activeSessionId;
+    setSharingBrowserPage(true);
+    try {
+      setBrowserShareError(null);
+      const page = await capture(browser.state.url);
+      const file = new File([`${page.title}\n${page.url}\n\n${page.text}`], 'web-page.txt', { type: 'text/plain' });
+      chat.addAttachments([file], 'file', destination);
+      handleShowChat();
+    } catch (cause) {
+      setBrowserShareError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSharingBrowserPage(false);
+    }
+  }
+
   function handleTopbarAttachments(files: File[], kind: ChatAttachmentKind) {
     chat.addAttachments(files, kind);
     handleShowChat();
@@ -345,7 +366,11 @@ export function MainLayout() {
           aria-label={t('Open Code in separate window')} data-tooltip={t('Open Code in separate window')}><Icon name="open-window" /></button>}
         <FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} />
       </>} /></Suspense>}</div></div>
-        <div id="workspace-browser-view" className="workspace-browser-view" hidden={!isBrowserView}>{browserMounted && <BrowserWindow active={isBrowserView&&!terminalFull} browser={browser} headingActions={<FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} />} />}</div>
+        <div id="workspace-browser-view" className="workspace-browser-view" hidden={!isBrowserView}>{browserShareError && <p className="ui-field-error" role="alert">{t(browserShareError)}</p>}{browserMounted && <BrowserWindow active={isBrowserView&&!terminalFull} browser={browser} headingActions={<>
+          {window.desktop?.captureBrowserPage && <button type="button" className="ui-button" disabled={sharingBrowserPage || !browser.state.url || browser.state.loading || browser.state.detached}
+            onClick={handleShareBrowserPage}><Icon name="file" />{t('Attach page to chat')}</button>}
+          <FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} />
+        </>} />}</div>
         </div>
         {!isSshPage && !isColabPage && <TerminalPanel controller={terminal} />}
       </main>

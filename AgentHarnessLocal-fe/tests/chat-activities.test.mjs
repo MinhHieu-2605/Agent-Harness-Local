@@ -344,3 +344,191 @@ test('finished tool cards stop the thinking indicator until native reasoning res
  assert.doesNotMatch(waiting, /class="chat-thinking is-thinking"/);
  assert.match(render(true, 'succeeded'), /class="chat-thinking is-thinking"/);
 });
+
+test('raw prompt documents distinguish automatic loads from catalog calls and escape XML',async()=>{
+ const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
+ const message={role:'assistant',id:'r',content:'',promptDocuments:[{path:'query-analysis.md',output:'<system_prompt>\n  raw & text\n</system_prompt>'}],
+  activities:[activity({status:'succeeded',preview:{name:'tool_catalog',path:'tools/web/web-fetch.md',query:'{"level":3}'},output:'<tool_guide>\n<script>unsafe</script>\n</tool_guide>'})]};
+ for(const streaming of [true,false]){
+  const html=renderToStaticMarkup(createElement(ChatMessageItem,{message,streaming}));
+  assert.match(html,/Apex[^<]*<\/span>.*query-analysis\.md/s);
+  assert.match(html,/Model[^<]*<\/span>.*tool_catalog.*tools\/web\/web-fetch\.md/s);
+  assert.ok(html.includes('&lt;system_prompt&gt;\n  raw &amp; text\n&lt;/system_prompt&gt;'));
+  assert.ok(html.includes('&lt;script&gt;unsafe&lt;/script&gt;\n&lt;/tool_guide&gt;'));
+  assert.doesNotMatch(html,/<script>/);
+  assert.equal((html.match(/<details class="agent-prompt-document"/g)??[]).length,2);
+ }
+});
+
+test('chat keeps the exact XML across save and restore without synthesizing missing guides',async()=>{
+ const {serializeSession,deserializeSession}=await server.ssrLoadModule('/src/core/services/sessionPersistence.service.ts');
+ const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
+ const f=await fixture();
+ const documents=[{path:'query-analysis.md',output:'<system_prompt>\n A\n</system_prompt>'},{path:'modes/standard-mode.md',output:'<mode id="standard">\n B\n</mode>'}];
+ f.complete({content:'ok',modelId:'m',modelName:'Model',promptDocuments:documents,activities:[]});
+ await f.pending;
+ const message=deserializeSession(await serializeSession(f.get())).messages.at(-1);
+ assert.deepEqual(message.promptDocuments,documents);
+ const html=renderToStaticMarkup(createElement(ChatMessageItem,{message}));
+ assert.doesNotMatch(html,/tool_catalog|Model called/);
+ assert.ok(html.includes('modes/standard-mode.md'));
+});
+
+test('Vietnamese labels leave raw XML intact and show Standard Mode after the actual fallback',async()=>{
+ const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
+ const {UiLanguageContext}=await server.ssrLoadModule('/src/effects/useTranslation.effect.ts');
+ const promptDocuments=['query-analysis.md','modes/code-mode.md','modes/standard-mode.md'].map(path=>({path,output:'<mode>Tool activity</mode>'}));
+ const message={role:'assistant',id:'r',content:'',promptDocuments,activities:[
+  activity({id:'first',status:'succeeded',preview:{name:'tool_catalog',path:'tools/code/code-mode.md',query:'{"level":3}'},output:'<tool_guide>Task goal</tool_guide>'}),
+  activity({id:'next',status:'succeeded',preview:{name:'code_mode_fallback'},output:'fallback'}),
+ ]};
+ const html=renderToStaticMarkup(createElement(UiLanguageContext.Provider,{value:'vi'},createElement(ChatMessageItem,{message})));
+ assert.match(html,/Apex tự nạp.*modes\/code-mode.md.*Model gọi.*tool_catalog.*code_mode_fallback.*modes\/standard-mode.md/s);
+ assert.ok(html.includes('&lt;mode&gt;Tool activity&lt;/mode&gt;'));
+ assert.ok(html.includes('&lt;tool_guide&gt;Task goal&lt;/tool_guide&gt;'));
+});
+
+test('environment lookup logs raw JSON from the model and Apex without a fake document path',async()=>{
+ const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
+ const query='{"action":"get_environment"}',output='{"approval_mode":"ask","mode":"code","project_selected":false}';
+ const message={role:'assistant',id:'r',content:'',promptDocuments:[{path:'query-analysis.md',output:'<system_prompt/>'}],
+  activities:[activity({status:'succeeded',preview:{name:'tool_catalog',query},output})]};
+ const html=renderToStaticMarkup(createElement(ChatMessageItem,{message}));
+ assert.equal((html.match(/<details class="agent-prompt-document"/g)??[]).length,2);
+ assert.match(html,/<summary>[^]*?<span>Model called<\/span><code>tool_catalog<\/code><\/summary>/);
+ assert.match(html,/Model called.*tool_catalog.*get_environment/s);
+ assert.ok(html.includes(query.replaceAll('"','&quot;')));
+ assert.ok(html.includes(output.replaceAll('"','&quot;')));
+ assert.doesNotMatch(html,/standard-mode.md|code-mode.md|\\&quot;/);
+});
+
+test('model diagnostics display escaped raw response and parser details outside the tool count',async()=>{
+ const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
+ const message={role:'assistant',id:'r',content:'',activities:[activity({status:'error',preview:{name:'model_diagnostic',query:'{"finish_reason":"length","parser_error":"invalid_response","retrying":true}'},output:'data: <script>unsafe</script>\n'})]};
+ const html=renderToStaticMarkup(createElement(ChatMessageItem,{message}));
+ assert.match(html,/Model response.*finish_reason.*parser_error.*data: &lt;script&gt;/s);
+ assert.doesNotMatch(html,/<script>|agent-activity-group/);
+});
+
+test('model HTTP errors show real status in chat and connection tests',async()=>{
+ const {ModelDiagnostic}=await server.ssrLoadModule('/src/components/shared/ModelDiagnostic.tsx');
+ const {chatApiError}=await server.ssrLoadModule('/src/core/utils/chatApi.util.ts');
+ const {modelProbeError}=await server.ssrLoadModule('/src/core/utils/models.util.ts');
+ const {translate}=await server.ssrLoadModule('/src/core/utils/translate.util.ts');
+ for(const [status,code] of [[402,'payment_required'],[503,'service_unavailable'],[599,'http'],[200,'invalid_response']]){
+  const query=JSON.stringify({http_status:status,error:status===200?code:'http'});
+  const html=renderToStaticMarkup(createElement(ModelDiagnostic,{activity:activity({preview:{name:'model_diagnostic',query}})}));
+  assert.ok(html.includes('HTTP '+status+' · '+code));
+  if(status===200) continue;
+  for(const display of [chatApiError,modelProbeError]){
+   const text=display({status,code,message:'untrusted'});
+   assert.ok(text.startsWith('HTTP '+status));
+   assert.ok(!text.includes('untrusted'));
+   if(status!==599) assert.notEqual(translate(text,'vi'),text);
+  }
+ }
+});
+
+test('tool activity precedes the answer in streaming and saved messages',async()=>{
+ const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
+ const promptDocuments=[{path:'query-analysis.md',output:'<system_prompt/>'}];
+ const activities=[activity({status:'succeeded',preview:{name:'web_search',query:'lookup'},output:'result'})];
+ for(const streaming of [true,false]){
+  for(const logs of [{promptDocuments},{activities},{promptDocuments,activities}]){
+   const message={role:'assistant',id:'r',content:'Assistant answer',...logs};
+   const html=renderToStaticMarkup(createElement(ChatMessageItem,{message,streaming,onCopy:async()=>{}}));
+   const answer=html.indexOf('Assistant answer');
+   for(const label of [logs.promptDocuments&&'query-analysis.md',logs.activities&&'web_search'].filter(Boolean)){
+    assert.ok(html.indexOf(label)>=0 && html.indexOf(label)<answer,label);
+   }
+   assert.ok(html.indexOf('chat-message-footer')>answer);
+  }
+ }
+});
+
+test('raw model response has a separate collapsible frame and preserves both ends of a long stream',async()=>{
+ const {ModelDiagnostic}=await server.ssrLoadModule('/src/components/shared/ModelDiagnostic.tsx');
+ const output='begin <think>fixture</think>\n'+'ế'.repeat(40000)+'\nend';
+ const html=renderToStaticMarkup(createElement(ModelDiagnostic,{activity:activity({preview:{name:'model_diagnostic',query:'{}'},output})}));
+ assert.ok(/<\/details><details class="agent-prompt-document ui-result-branch model-raw-response"[^>]*><summary>.*Raw response.*<\/summary><pre/s.test(html));
+ assert.ok(html.includes(output.replaceAll('<','&lt;').replaceAll('>','&gt;')));
+});
+
+test('tool rows distinguish search, file reads, commands and the root system prompt',async()=>{
+ const {AgentActivityCard}=await server.ssrLoadModule('/src/components/shared/AgentActivityCard.tsx');
+ const {PromptDocumentRow}=await server.ssrLoadModule('/src/components/shared/PromptDocumentRow.tsx');
+ for(const [name,icon] of [['web_search','search'],['search_files','search'],['read_file','file'],['run_command','terminal']]){
+  const html=renderToStaticMarkup(createElement(AgentActivityCard,{activity:activity({preview:{name}})}));
+  assert.ok(html.includes('icon--'+icon),name);
+  assert.ok(html.includes('<code>'+name));
+ }
+ const root=renderToStaticMarkup(createElement(PromptDocumentRow,{document:{path:'query-analysis.md',output:'test'}}));
+ assert.match(root,/icon--notebook.*query-analysis\.md/s);
+});
+
+test('Colab shows tool error, failed fields, exact retry feedback and raw call separately',async()=>{
+ const {ModelDiagnostic}=await server.ssrLoadModule('/src/components/shared/ModelDiagnostic.tsx');
+ const query=JSON.stringify({error:'invalid_tool_arguments',tool_error:{code:'INVALID_TOOL_ARGUMENTS',tool:'web_search',issues:[{field:'limit',expected:'unexpected field'}]},retry_feedback:'Read the guide before retrying.'});
+ const html=renderToStaticMarkup(createElement(ModelDiagnostic,{activity:activity({preview:{name:'model_diagnostic',query},output:'<tool_call>fixture</tool_call>'})}));
+ assert.match(html,/<summary>.*INVALID_TOOL_ARGUMENTS · web_search · limit<\/code>.*?<\/summary>/s);
+ assert.match(html,/Read the guide before retrying\..*Raw response.*&lt;tool_call&gt;fixture&lt;\/tool_call&gt;/s);
+});
+
+test('raw recovery logs distinguish each retry, accepted responses and repeated calls',async()=>{
+ const {ModelDiagnostic}=await server.ssrLoadModule('/src/components/shared/ModelDiagnostic.tsx');
+ for(const [outcome,label] of [['repeated_call','Repeated call'],['retry_limit','Retry limit reached'],['accepted','Response accepted']]){
+  const query=JSON.stringify({retry_count:2,retry_limit:3,stop_reason:outcome});
+  const html=renderToStaticMarkup(createElement(ModelDiagnostic,{activity:activity({preview:{name:'model_diagnostic',query},output:'<tool_call>fixture</tool_call>'})}));
+  assert.ok(html.includes('Retry 2/3') && html.includes(label) && html.includes('&lt;tool_call&gt;fixture&lt;/tool_call&gt;'));
+ }
+});
+
+test('blocked search shows DuckDuckGo status, manual link and earlier sources guidance', async()=>{
+ const {AgentActivityResult}=await server.ssrLoadModule('/src/components/shared/AgentActivityResult.tsx');
+ const html=renderToStaticMarkup(createElement(AgentActivityResult,{activity:activity({
+  status:'error',preview:{name:'web_search',query:'Hanoi'},output:'Open search in browser\nhttps://duckduckgo.com/?q=Hanoi',
+  error:'403 SEARCH_BLOCKED · DuckDuckGo HTTP 202 · Search requires manual verification.'
+ })}));
+ assert.match(html,/DuckDuckGo HTTP 202/);
+ assert.match(html,/duckduckgo.com/);
+ assert.match(html,/earlier results/);
+});
+
+test('web_api and web_browser expose their source and escaped response in the activity log',async()=>{
+ const {AgentActivityResult}=await server.ssrLoadModule('/src/components/shared/AgentActivityResult.tsx');
+ for(const name of ['web_api','web_browser']){
+  const html=renderToStaticMarkup(createElement(AgentActivityResult,{activity:activity({
+   status:'succeeded',preview:{name,query:'https://example.org/data'},output:'Source\nhttps://example.org/data\n\n{"amount":"19.20","title":"<script>"}'
+  })}));
+  assert.match(html,/href="https:\/\/example.org\/data"/);
+  assert.match(html,/19\.20/);
+  assert.match(html,/&lt;script&gt;/);
+ }
+});
+
+test('routing operations show their actual name and raw response in chat',async()=>{
+ const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
+ for(const name of ['get_environment','read_mode','read_tool_catalog','read_tool_guide']){
+  const message={role:'assistant',id:'r',content:'',promptDocuments:[{path:'query-analysis.md',output:'<system_prompt/>'}],
+   activities:[activity({status:'succeeded',preview:{name,query:'{}'},output:'{"status":"success"}'})]};
+  const html=renderToStaticMarkup(createElement(ChatMessageItem,{message}));
+  assert.ok(html.includes('<code>'+name+'</code>'));
+  assert.ok(html.includes('{&quot;status&quot;:&quot;success&quot;}'));
+  assert.doesNotMatch(html,/<code>tool_catalog<\/code>/);
+ }
+});
+
+test('runtime and prompt stay separate from model read_mode in live and saved chat',async()=>{
+ const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
+ const raw='<runtime_environment>\n  <mode>code</mode>\n  <project_name>A&amp;B</project_name>\n</runtime_environment>';
+ const message={role:'assistant',id:'r',content:'',promptDocuments:[
+  {path:'query-analysis.md',output:'<system_prompt>raw</system_prompt>'},
+  {path:'runtime_environment',output:raw}],
+  activities:[activity({status:'succeeded',preview:{name:'read_mode',path:'modes/code-mode.md',query:'{"mode":"code"}'},output:'{"status":"success"}'})]};
+ for(const streaming of [true,false]){
+  const html=renderToStaticMarkup(createElement(ChatMessageItem,{message,streaming}));
+  assert.equal((html.match(/<details class="agent-prompt-document"/g)??[]).length,3);
+  assert.match(html,/Apex[^<]*<\/span>.*query-analysis\.md.*icon--settings.*Apex[^<]*<\/span>.*runtime_environment.*Model[^<]*<\/span>.*read_mode/s);
+  assert.ok(html.includes(raw.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')));
+ }
+});

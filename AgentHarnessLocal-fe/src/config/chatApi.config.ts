@@ -13,7 +13,8 @@ export interface CodeModeStep {
   count?: number;
 }
 export interface AgentActivity {id:string;toolCallId:string;sessionId:string;requestId:string;status:string;preview:{name:string;path?:string;sourcePath?:string;diff?:string;command?:string;requestSource?:string;requestSourceTruncated?:boolean;shell?:string;workingDirectory?:string;query?:string;steps?:CodeModeStep[];};output:string;error?:string;exitCode?:number;}
-export interface ChatReply {activities?:AgentActivity[];projectAnalysis?:ProjectAnalysis;content:string;thinking?:string;thinkingMs?:number;modelId:string;modelName:string;}
+export interface PromptDocument {path:string;output:string;}
+export interface ChatReply {promptDocuments?:PromptDocument[];activities?:AgentActivity[];projectAnalysis?:ProjectAnalysis;content:string;thinking?:string;thinkingMs?:number;modelId:string;modelName:string;}
 export interface ChatPartial extends ChatReply {sessionId:string;requestId:string;sequence:number;thinking:string;thinkingActive?:boolean;parentMessageId?:string;}
 export interface ChatApiBridge {recoverableDeletions?:(sessionId:string)=>Promise<string[]>;undoDeletion?:(sessionId:string,activityId:string)=>Promise<void>;respondApproval?:(sessionId:string,requestId:string,activityId:string,allow:boolean)=>Promise<void>;begin:(request:ChatBegin)=>Promise<void>;generate:(sessionId:string,requestId:string,regenerateMessageId?:string)=>Promise<ChatReply>;cancel:(sessionId:string,requestId:string)=>Promise<ChatPartial|null|undefined>;release:(sessionId:string,requestId:string)=>Promise<void>;onDelta:(callback:(partial:ChatPartial)=>void)=>()=>void;state:()=>Promise<ChatJob[]>;onChanged:(callback:(jobs:ChatJob[])=>void)=>()=>void;}
 export const CHAT_ATTACHMENT_BYTES=512*1024;
@@ -22,10 +23,11 @@ export const CHAT_API_ERRORS:Readonly<Record<string,string>>={
  native_only:'Open the desktop app to chat with a model.',busy:'This chat is already waiting for a model response.',cancelled:'Response stopped. You can retry the last message.',
  configuration:'Configure a valid model and API connection in Settings → Models.',session:'Could not load this chat. Reopen it and try again.',
  unsupported_format:'Unsupported API format. Use openai, openai-compatible, ollama or anthropic.',
- project_analysis_unverified:'Project analysis needs verified manifest and configuration files. Check the read results and try again.',
+ answer_required:'The model kept requesting tools instead of providing a final answer.',
  thinking_only:'The model stopped after thinking without answering or calling a tool.',
  incomplete_tool_batch:'The model stopped before completing its tool calls. None in this batch ran.',
- invalid_response:'The model returned no text response.',invalid_history:'This conversation cannot be sent. Start a new chat or check the last message.',
+ invalid_tool_arguments:'The model returned a malformed tool call. This batch was not executed.',
+ invalid_response:'The model response was empty or had an invalid format.',invalid_history:'This conversation cannot be sent. Start a new chat or check the last message.',
  colab_disconnected:'Connect a Colab notebook in Settings → Models.',
  colab_busy:'The Colab model is busy. Try again shortly.',
  colab_needs_model:'Run the model loading cell on a Colab GPU first.',

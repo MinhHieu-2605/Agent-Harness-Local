@@ -160,7 +160,9 @@ pub(super) fn decode_response(status:reqwest::StatusCode,bytes:&[u8])->Result<Va
                 400,
             ));
         }
-        let(code,message)=match status.as_u16(){401|403=>("authentication","Authentication failed. Check the API key or token."),404=>("not_found","The API endpoint or model was not found. Check the base URL, API format and model ID."),429=>("rate_limit","The server rejected the request due to a rate or quota limit."),_=>("http","The server rejected the connection test.")};
+        let (code, message) = crate::config::model_http_error(status.as_u16())
+            .map(|entry| (entry.code, entry.message))
+            .unwrap_or(("http", "The server rejected the request."));
         return Err(status_error(code, message, status.as_u16()));
     }
     body.map_err(|_| {
@@ -170,7 +172,7 @@ pub(super) fn decode_response(status:reqwest::StatusCode,bytes:&[u8])->Result<Va
         )
     })
 }
-fn status_error(code: &'static str, message: &'static str, status: u16) -> ProbeError {
+pub(super) fn status_error(code: &'static str, message: &'static str, status: u16) -> ProbeError {
     ProbeError {
         code,
         message,

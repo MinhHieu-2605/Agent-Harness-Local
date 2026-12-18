@@ -1,6 +1,6 @@
 import type {ChatChangeSelection} from './agentActivity.config';
 import type {CodeRunHandle,StoredCodeRun} from './codeRun.config';
-import type {AgentActivity,ChatPartial} from './chatApi.config';
+import type {AgentActivity,ChatPartial,PromptDocument} from './chatApi.config';
 import type {OpenProjectSource, ProjectAnalysis} from './projectAnalysis.config';
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Dữ liệu FE của panel; core/hooks/useChatSessions.hook.ts quản lý thao tác ===
 export interface ChatSession {
@@ -34,6 +34,7 @@ export const AUTO_CHAT_TITLE_LENGTH = 60;
 export type ApprovalMode = 'ask' | 'assisted' | 'full';
 
 export interface ChatMessage {
+  promptDocuments?:PromptDocument[];
   activities?:AgentActivity[];
   projectAnalysis?: ProjectAnalysis;
   id: string;
@@ -55,6 +56,8 @@ export interface ChatModel {
   id: string;
   name: string;
   thinking?: boolean;
+  provider?: string;
+  unavailableReason?: string;
 }
 
 export interface ChatDeletionUndo {
@@ -71,6 +74,7 @@ export interface ChatPageContext {
   loading?: boolean;
   sending?:boolean;
   partial?:ChatPartial;
+  replacingId?:string;
   requestError?:string;
   requestErrorCode?:string;
   onDismissRequestError?:(code:string)=>void;

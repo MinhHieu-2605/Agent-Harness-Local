@@ -1,6 +1,6 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Điều phối vòng đời native qua API desktop ===
 import {
-  backgroundCloseAction, browserWindowState, closeDetachedChat, detachedChatExists, dockBrowserWindow,
+  backgroundCloseAction, browserWindowState, closeDetachedChat, detachedChatExists, closeBrowserWindow,
   dockTerminalWindow, emit, exitApex, getCurrentWindow, hideApexInBackground, listen, terminalWindowState,
 } from '../../api/tauriLifecycle.api';
 import { isCodeWindowOpen } from '../../api/codeWindow.api';
@@ -85,8 +85,8 @@ export async function installTauriLifecycle(flush: () => Promise<void>, installD
       return;
     }
     if(current.label==='browser-window'){
-      try {const browser=await browserWindowState();if(browser?.canDock)await dockBrowserWindow();else {closing=true;await current.destroy();}}
-      catch(error){window.alert(`Could not return the browser to the app: ${String(error)}`);}
+      try {const browser=await browserWindowState();if(browser?.canDock)await closeBrowserWindow();else {closing=true;await current.destroy();}}
+      catch(error){window.alert(`Could not close the browser window: ${String(error)}`);}
       return;
     }
     const guard = new Event('app:before-close', { cancelable: true });

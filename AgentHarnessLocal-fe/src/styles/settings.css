@@ -120,6 +120,24 @@
 .permission-status[data-tone="approval"] {color:var(--color-warning);}
 .permission-status[data-tone="blocked"] {color:var(--color-danger);}
 
+/* Ba màu phối cùng nhau trong một dải xem trước. */
+.theme-palette {padding-bottom:var(--space-4);border-bottom:var(--size-border) solid var(--color-border);}
+.theme-palette-modes,.theme-palette-actions {display:flex;flex-wrap:wrap;gap:var(--space-2);}
+.theme-palette-modes [aria-pressed="true"] {background:var(--color-active-bg);color:var(--color-active-text);border-color:var(--color-focus);}
+.theme-palette-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,172px),1fr));gap:var(--space-3);margin-block:var(--space-3);}
+.theme-palette-fields input {min-width:0;}
+.theme-palette-preview {
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:hidden;
+  border:var(--size-border) solid var(--color-border);border-radius:var(--radius-medium);
+}
+.theme-palette-sample {
+  display:grid;place-items:center;min-height:var(--size-control);padding:var(--space-2);box-sizing:border-box;
+  background:var(--sample-color);color:#000;font-size:var(--font-caption);
+  font-weight:500;text-align:center;overflow-wrap:anywhere;
+}
+.theme-palette-sample[data-tone="dark"] {color:#fff;}
+.theme-palette-actions {justify-content:flex-end;margin-top:var(--space-3);}
+
 /* Cá nhân hóa dùng màu thực của diff cho mẫu màu ở cả hai giao diện. */
 .diff-color-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--size-approval-picker)),1fr));gap:var(--space-4);margin-top:var(--space-3);}
 .diff-color-field {display:grid;align-content:start;gap:var(--space-2);}

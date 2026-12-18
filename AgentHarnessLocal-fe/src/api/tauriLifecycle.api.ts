@@ -13,7 +13,7 @@ export const dockTerminalWindow = () => invoke('terminal_action', { action: 'doc
 
 // Đọc trạng thái hoặc gắn lại trình duyệt đang mở riêng.
 export const browserWindowState = () => invoke<BrowserSnapshot | null>('browser_control', { request: { action: 'state' } });
-export const dockBrowserWindow = () => invoke('browser_control', { request: { action: 'dock' } });
+export const closeBrowserWindow = () => invoke('browser_control', { request: { action: 'close-window' } });
 
 // Xác nhận sự tồn tại và đóng cửa sổ chat sau khi đã lưu.
 export const detachedChatExists = () => invoke<boolean>('chat_exists');

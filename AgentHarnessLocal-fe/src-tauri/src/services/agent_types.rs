@@ -1,6 +1,7 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: DTO chung cho protocol, executor và activity; không cấp quyền ===
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct ToolCall {
     pub id: String,
@@ -9,6 +10,9 @@ pub struct ToolCall {
 }
 #[derive(Clone, Debug, Default)]
 pub struct ModelTurn {
+    // Internal per-request metadata, never inferred from model or document text.
+    pub(crate) discovered_tools: std::collections::HashSet<String>,
+    pub(crate) project_selected: Option<bool>,
     pub role: String,
     pub content: String,
     pub tool_calls: Vec<ToolCall>,
@@ -16,11 +20,14 @@ pub struct ModelTurn {
     pub tool_name: Option<String>,
     pub thinking: Option<String>,
     pub provider_blocks: Option<Value>,
+    pub gemini_tool_signatures: BTreeMap<String, String>,
 }
 #[derive(Debug, Default)]
 pub struct ModelToolReply {
+    pub(crate) environment_envelope: Option<String>,
     pub retried_without_thinking: bool,
     pub provider_blocks: Option<Value>,
+    pub gemini_tool_signatures: BTreeMap<String, String>,
     pub content: String,
     pub thinking: Option<String>,
     pub calls: Vec<ToolCall>,

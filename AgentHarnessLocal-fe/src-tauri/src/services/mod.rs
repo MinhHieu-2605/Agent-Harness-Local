@@ -17,3 +17,7 @@ pub mod agent_types;
 pub mod agent;
 
 pub mod agent_tools;
+
+mod task_intent;
+mod tool_catalog;
+mod web_research;

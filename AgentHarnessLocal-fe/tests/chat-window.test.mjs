@@ -246,9 +246,24 @@ test('message actions use common copy/regenerate icons and only show real saved 
  assert.match(html,/aria-label="Copy message"/);assert.match(html,/aria-label="Regenerate response"/);assert.match(html,/icon--copy/);assert.match(html,/icon--refresh/);assert.match(html,/<time[^>]+dateTime="2026-12-12T12:34:00.000Z"/i);
  const legacy=renderToStaticMarkup(createElement(ChatMessageItem,{message:{...message,createdAt:undefined},onCopy:async()=>{}}));assert.doesNotMatch(legacy,/<time\b/);
 });
-test('regeneration keeps the previous complete answer visible while the replacement streams',async()=>{
+test('regeneration replaces the prior bubble and tool log while waiting, streaming and after reload',async()=>{
  const {ChatWindow}=await server.ssrLoadModule('/src/components/shared/ChatWindow.tsx');
- const html=renderToStaticMarkup(createElement(ChatWindow,{session:{id:'s',title:'Chat',draft:'',messages:[{id:'u',role:'user',content:'Question'},{id:'old',role:'assistant',content:'Previous answer'}],attachments:[]},sending:true,partial:{sessionId:'s',requestId:'r',sequence:1,content:'New streaming answer',thinking:'',modelId:'m',modelName:'Model'},models:[],onDraftChange:noop,onApprovalChange:noop,onModelChange:noop,onSend:noop,onAddAttachments:noop,onRemoveAttachment:noop}));assert.match(html,/Previous answer/);assert.match(html,/New streaming answer/);
+ const question={id:'u',role:'user',content:'Question'};
+ const old={id:'old',role:'assistant',content:'Previous answer',requestId:'r1',activities:[{id:'op',status:'succeeded',preview:{name:'web_search',query:'previous search'},output:'Old result'}]};
+ const next={id:'new',role:'assistant',content:'New answer',requestId:'r2'};
+ const render=(messages,props={})=>renderToStaticMarkup(createElement(ChatWindow,{session:{id:'s',title:'Chat',draft:'',messages,attachments:[]},models:[],onDraftChange:noop,onApprovalChange:noop,onModelChange:noop,onSend:noop,onAddAttachments:noop,onRemoveAttachment:noop,...props}));
+ const saved=[question,old];
+ const partial={sessionId:'s',requestId:'r2',sequence:1,content:'New streaming answer',thinking:'',modelId:'m',modelName:'Model'};
+ for(const html of [render(saved,{sending:true,replacingId:'old'}),render(saved,{sending:true,partial}),render([...saved,next])]){
+  assert.doesNotMatch(html,/Previous answer|previous search|Old result/);
+  assert.match(html,/Question/);
+ }
+ assert.match(render(saved,{sending:true,partial}),/New streaming answer/);
+ assert.match(render([...saved,next]),/New answer/);
+ assert.match(render(saved,{requestError:'failed'}),/Previous answer/);
+ assert.match(render(saved,{sending:true}),/Previous answer/);
+ assert.match(render([...saved,{...next,interrupted:true}]),/Previous answer/);
+ assert.match(render([...saved,{...question,id:'u2'},next]),/Previous answer/);
 });
 test('message time is below the content at the footer; interrupted label is omitted',async()=>{
  const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');

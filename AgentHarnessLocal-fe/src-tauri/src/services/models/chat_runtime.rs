@@ -28,6 +28,16 @@ pub struct ChatRuntime {
     jobs: Mutex<HashMap<String, Active>>,
 }
 impl ChatRuntime {
+    pub fn set_prompt_documents(&self, owner: &str, id: &str, request: &str,
+        documents: Vec<super::chat_types::PromptDocument>) -> Option<ChatPartial> {
+        let mut jobs = self.jobs.lock().ok()?;
+        let active = jobs.get_mut(id).filter(|active| active.job.owner == owner
+            && active.job.request_id == request && active.sender.is_some())?;
+        active.partial.prompt_documents = documents;
+        active.partial.sequence += 1;
+        Some(partial_snapshot(active))
+    }
+
     pub fn set_activities(&self,owner:&str,id:&str,request:&str,activities:Vec<crate::services::agent_types::AgentActivity>)->Option<ChatPartial> {
         let mut jobs=self.jobs.lock().ok()?;
         let active=jobs.get_mut(id).filter(|active|active.job.owner==owner&&active.job.request_id==request&&active.sender.is_some())?;
@@ -68,7 +78,7 @@ impl ChatRuntime {
                     owner: owner.into(),
                 },
                 partial: ChatPartial {
-                    activities:vec![],
+                    prompt_documents:vec![],activities:vec![],
                     session_id: session_id.into(),
                     request_id: request_id.into(),
                     sequence: 0,
@@ -126,6 +136,16 @@ impl ChatRuntime {
         Ok(())
     }
     // Lưu mọi phần nhận được, chỉ gộp việc phát sự kiện UI để không dồn hàng nghìn render mỗi giây.
+    pub fn rollback_response(&self,owner:&str,id:&str,request:&str,bytes:usize)->Option<ChatPartial>{
+        let mut jobs=self.jobs.lock().ok()?;
+        let active=jobs.get_mut(id).filter(|a|a.job.owner==owner && a.job.request_id==request && a.sender.is_some())?;
+        let text=&mut active.partial.content;
+        let end=text.len().checked_sub(bytes)?;
+        if !text.is_char_boundary(end){return None;}
+        text.truncate(end);
+        active.partial.sequence+=1;
+        Some(partial_snapshot(active))
+    }
     pub fn append(
         &self,
         owner: &str,

@@ -163,5 +163,5 @@ async fn reply(
         .send()
         .await
         .map_err(http::network_error)?;
-    agent_network::read_reply(response, Protocol::Ollama, true, emit).await
+    agent_network::read_reply(response, Protocol::Ollama, true, false, emit).await
 }

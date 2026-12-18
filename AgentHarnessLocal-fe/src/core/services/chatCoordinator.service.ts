@@ -4,7 +4,7 @@ import type {ChatApiBridge,ChatPartial,ChatReply} from '../../config/chatApi.con
 import type {ChatSession,ChatModel,ChatMessage} from '../../config/chat.config';
 import {chatApiError,chatApiErrorCode} from '../utils/chatApi.util';
 interface Port {get:(id:string)=>ChatSession|undefined;model:(id:string|null)=>ChatModel|undefined;flush:(session:ChatSession)=>Promise<void>;commit:(session:ChatSession)=>Promise<void>;}
-interface Status {pending:boolean;error:string;errorCode?:string;partial?:ChatPartial;}
+interface Status {replacingId?:string;pending:boolean;error:string;errorCode?:string;partial?:ChatPartial;}
 interface Job {previousId?:string;requestId:string;cancelled:boolean;finished:boolean;settled:Promise<boolean>;partial?:ChatPartial;abort?:Promise<void>;decisions?:Set<string>;}
 const IDLE:Status={pending:false,error:''};
 export class ChatCoordinator {
@@ -18,7 +18,7 @@ export class ChatCoordinator {
  }
  owns(id:string){return this.jobs.has(id);}
  canStop(id:string){const job=this.jobs.get(id);return !!job&&!job.cancelled&&!job.finished;}
- private publish(id:string,value:Status){this.states.set(id,value);for(const listener of this.listeners)listener();}
+ private publish(id:string,value:Status){const replacingId=value.pending?this.jobs.get(id)?.previousId:undefined;this.states.set(id,replacingId?{...value,replacingId}:value);for(const listener of this.listeners)listener();}
  // Delta chỉ thuộc lease hiện tại; snapshot cũ/trùng hoặc đến sau kết thúc không được hồi sinh UI.
  acceptDelta(partial:ChatPartial){const job=this.jobs.get(partial.sessionId);if(!job||job.requestId!==partial.requestId||job.cancelled||job.finished||partial.sequence<=(job.partial?.sequence??0))return;job.partial=partial;this.publish(partial.sessionId,{pending:true,error:'',partial});}
  // Chỉ chủ sở hữu lượt đang chạy được trả lời đúng hoạt động đang chờ; khóa đồng bộ chặn nhấn lặp.
@@ -59,7 +59,7 @@ export class ChatCoordinator {
  }
  // Abort lấy phần cuối đã nhận từ Rust trước khi giải phóng lease/lưu đoạn dở dang.
  private capturePartial(id:string,job:Job){if(!job.abort)job.abort=this.api.cancel(id,job.requestId).then(partial=>{if(partial&&partial.requestId===job.requestId&&partial.sessionId===id&&partial.sequence>=(job.partial?.sequence??0))job.partial=partial;}).catch(()=>{});return job.abort;}
- private async commitReply(id:string,job:Job,reply:ChatReply,interrupted:boolean){if(job.previousId&&interrupted&&!reply.activities?.length&&!reply.projectAnalysis)return;const latest=this.port.get(id);if(!latest)throw {code:'session'};if(job.previousId&&latest.messages.at(-1)?.id!==job.previousId)throw {code:'session'};const last=latest.messages.at(-1);const replace=Boolean(last&&!last.activities?.length&&(job.previousId&&!interrupted||last.interrupted&&!last.content.trim()&&!last.projectAnalysis));const rows=replace?latest.messages.slice(0,-1):latest.messages;const message:ChatMessage={id:crypto.randomUUID(),role:'assistant',createdAt:Date.now(),content:reply.content,modelId:reply.modelId,modelName:reply.modelName,thinking:reply.thinking,thinkingMs:reply.thinkingMs,activities:reply.activities,projectAnalysis:reply.projectAnalysis,interrupted,requestId:job.requestId,streamSequence:job.partial?.sequence};await this.port.commit({...latest,messages:[...rows,message]});}
+ private async commitReply(id:string,job:Job,reply:ChatReply,interrupted:boolean){if(job.previousId&&interrupted&&!reply.activities?.length&&!reply.projectAnalysis)return;const latest=this.port.get(id);if(!latest)throw {code:'session'};if(job.previousId&&latest.messages.at(-1)?.id!==job.previousId)throw {code:'session'};const last=latest.messages.at(-1);const replace=Boolean(last&&!last.activities?.length&&(job.previousId&&!interrupted||last.interrupted&&!last.content.trim()&&!last.projectAnalysis));const rows=replace?latest.messages.slice(0,-1):latest.messages;const message:ChatMessage={id:crypto.randomUUID(),role:'assistant',createdAt:Date.now(),content:reply.content,modelId:reply.modelId,modelName:reply.modelName,thinking:reply.thinking,thinkingMs:reply.thinkingMs,promptDocuments:reply.promptDocuments,activities:reply.activities,projectAnalysis:reply.projectAnalysis,interrupted,requestId:job.requestId,streamSequence:job.partial?.sequence};await this.port.commit({...latest,messages:[...rows,message]});}
  // Chỉ mở request mới sau khi đã lưu kết quả và giải phóng request cũ.
  async resume(id:string):Promise<boolean>{
   const job=this.jobs.get(id);

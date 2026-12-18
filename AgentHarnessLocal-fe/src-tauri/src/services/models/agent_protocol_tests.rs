@@ -20,6 +20,7 @@ fn maps_native_history_and_strict_tools() {
         ModelTurn {
             role: "system".into(),
             content: "rules".into(),
+            discovered_tools: ["read_file", "copy_file"].map(String::from).into(),
             ..Default::default()
         },
         ModelTurn {
@@ -46,12 +47,12 @@ fn maps_native_history_and_strict_tools() {
         r#"{"path":"a"}"#
     );
     assert_eq!(oa["messages"][2]["tool_call_id"], "call_1");
-    assert_eq!(oa["tools"].as_array().unwrap().len(), 9);
+    assert_eq!(oa["tools"].as_array().unwrap().len(), 2);
     let copy = oa["tools"].as_array().unwrap().iter()
         .find(|tool| tool["function"]["name"] == "copy_file").unwrap();
     assert_eq!(copy["function"]["parameters"]["required"], json!(["source", "destination"]));
     assert_eq!(copy["function"]["parameters"]["additionalProperties"], false);
-    let read = &oa["tools"][1]["function"]["parameters"];
+    let read = &oa["tools"][0]["function"]["parameters"];
     assert_eq!(read["required"], json!(["path"]));
     for field in ["offset", "limit"] {
         assert_eq!(read["properties"][field], json!({"type":"integer","minimum":1}));
@@ -580,17 +581,18 @@ fn colab_qwen_keeps_tool_results_and_only_accepts_valid_native_calls() {
         ModelTurn {role:"system".into(),content:"Follow project permissions.".into(), ..Default::default()},
         ModelTurn {role:"assistant".into(),tool_calls:vec![call.clone()], ..Default::default()},
         ModelTurn {role:"tool".into(),content:r#"{"status":"denied"}"#.into(),tool_name:Some(call.name),tool_call_id:Some(call.id), ..Default::default()}
-    ], false, true, false).unwrap();
+    ], false, true).unwrap();
     assert_eq!(body["thinking"], true);
     assert_eq!(body["messages"][1]["tool_calls"][0]["function"]["arguments"]["path"], "README.md");
     assert_eq!(body["messages"][2]["content"], r#"{"status":"denied"}"#);
-    assert!(body["tools"].as_array().unwrap().iter().any(|tool| tool["function"]["name"] == "read_file"));
+    assert!(body.get("tools").is_none());
     assert!(reply(r#"<tool_call>{"name":"unregistered_tool","arguments":{}}</tool_call>"#).is_err());
     assert!(reply(r#"<tool_call>{"name":"read_file","arguments":{"path":"README.md"}}"#).is_err());
     assert!(reply("Example:\n```xml\n<tool_call>example</tool_call>\n```").unwrap().calls.is_empty());
     let with_intro = reply("I'll create the core folder now.\n\n<tool_call> {\"name\":\"create_directory\",\"arguments\":{\"path\":\"frontend/core\"}} </tool_call>").unwrap();
     assert_eq!(with_intro.calls[0].arguments["path"], "frontend/core");
-    assert!(with_intro.content.is_empty());
+    assert_eq!(with_intro.content,"I'll create the core folder now.\n\n");
+    assert_eq!(reply("\n  Markdown  \n").unwrap().content,"\n  Markdown  \n");
     assert_eq!(reply("Done.").unwrap().content, "Done.");
     let thought = reply("<think>Check the path first.</think>\n<tool_call>{\"name\":\"list_files\",\"arguments\":{\"path\":\".\"}}</tool_call>").unwrap();
     assert_eq!(thought.thinking.as_deref(), Some("Check the path first."));
@@ -599,4 +601,96 @@ fn colab_qwen_keeps_tool_results_and_only_accepts_valid_native_calls() {
     assert_eq!(reply(&group).unwrap().calls.len(), 9);
     assert!(reply(&format!("{group}<tool_call>")).is_err());
     assert_eq!(reply("<think>unfinished").unwrap_err().code, "thinking_only");
+}
+
+#[test]
+fn api_tool_arguments_preserve_schema_types_in_json_and_gemini_streams() {
+    let entries = [
+        ("read_tool_catalog", json!({"branch":"web"})),
+        ("read_tool_guide", json!({"branch":"web","tool":"web_search"})),
+        ("record_intent", json!({"intent":"Research","target":"news","constraints":["today"],"deliverable":"links","next_action":"web"})),
+        ("web_search", json!({"query":"Vietnam economy"})),
+        ("read_file", json!({"path":"a","limit":10,"offset":2})),
+        ("edit_file", json!({"path":"a","old_string":"A","new_string":"B","replace_all":false})),
+    ];
+    let calls: Vec<_> = entries.iter().enumerate().map(|(i,(name,args))|
+        json!({"type":"function","id":format!("call_{i}"),"function":{"name":name,"arguments":args.to_string()}})
+    ).collect();
+    let mut stream = AgentStream::new(Protocol::OpenAi).with_gemini_tool_calls(true);
+    let wire = sse(json!({"choices":[{"delta":{"tool_calls":calls},"finish_reason":"tool_calls"}]}));
+    stream.feed(wire.as_bytes(), &mut |_| {}).unwrap();
+    let parsed = stream.finish(&mut |_| {}).unwrap();
+    let plain = reply(Protocol::OpenAi, &json!({"choices":[{"message":{"role":"assistant","tool_calls":calls},"finish_reason":"tool_calls"}]})).unwrap();
+    assert_eq!(parsed.calls, plain.calls);
+    for (i, (_, args)) in entries.iter().enumerate() {
+        assert_eq!(&parsed.calls[i].arguments, args);
+    }
+}
+
+#[test]
+fn api_tool_arguments_still_reject_invalid_types_and_duplicate_keys() {
+    for (name, args) in [
+        ("read_tool_guide", r#"{"branch":"web","branch":"web","tool":"web_search"}"#),
+        ("read_tool_catalog", r#"{"branch":2}"#),
+        ("read_file", r#"{"path":"a","limit":false}"#),
+        ("web_search", r#"{"query":["hidden"]}"#),
+        ("record_intent", r#"{"intent":"a","target":"b","constraints":[1],"deliverable":"d","next_action":"web"}"#),
+    ] {
+        let call = json!({"type":"function","id":"call_1","function":{"name":name,"arguments":args}});
+        assert!(reply(Protocol::OpenAi,&json!({"choices":[{"message":{"role":"assistant","tool_calls":[call]}}]})).is_err());
+    }
+}
+
+#[test]
+fn gemini_receives_source_verification_rules_before_optional_lookups() {
+    let mut target = endpoint();
+    target.connection.base_url = "https://generativelanguage.googleapis.com/v1beta/openai/".into();
+    target.model_id = "gemini-3.1-flash-lite".into();
+    let turns = [
+        ModelTurn { role:"system".into(), content:tool_catalog::root().into(), project_selected:Some(false), ..Default::default() },
+        ModelTurn { role:"user".into(), content:"Kiểm tra giá vàng, bạc và đồng hôm nay".into(), ..Default::default() },
+    ];
+    for code in [false,true] {
+        let wire = body_for_mode(Protocol::OpenAi, &target, &turns, false, code).unwrap();
+        let root = wire["messages"][0]["content"].as_str().unwrap();
+        for rule in ["each requested item", "data timestamp", "Search titles and snippets"] {
+            assert!(root.contains(rule), "missing root rule: {rule}");
+        }
+        assert!(!root.contains("web_api") && !root.contains("<tool_guide"));
+        assert!(wire.get("tools").is_none() && wire.get("tool_choice").is_none());
+        assert_eq!(root, tool_catalog::root());
+    }
+}
+
+#[test]
+fn code_mode_extends_standard_tools_without_changing_their_schemas() {
+    let standard = definitions(false);
+    let mut extended = definitions(true);
+    assert_eq!(extended.len(), standard.len() + 1);
+    extended.retain(|tool| tool["name"] != "code_mode");
+    assert_eq!(extended, standard);
+}
+
+#[test]
+fn fresh_turn_exposes_no_function_schemas_on_any_provider() {
+    let turns = [
+        ModelTurn { role: "system".into(), content: tool_catalog::root().into(),
+            project_selected: Some(true), ..Default::default() },
+        ModelTurn { role: "user".into(), content: "Review this repository".into(), ..Default::default() },
+    ];
+    for code in [false, true] {
+        for protocol in [Protocol::OpenAi, Protocol::Ollama, Protocol::Anthropic] {
+            let body = body_for_mode(protocol, &endpoint(), &turns, false, code).unwrap();
+            assert!(body.get("tools").is_none() && body.get("tool_choice").is_none());
+            let root = if protocol == Protocol::Anthropic {
+                &body["system"]
+            } else {
+                &body["messages"][0]["content"]
+            };
+            assert_eq!(root, tool_catalog::root());
+        }
+        let colab = super::super::agent_colab::payload(&turns, code, true).unwrap();
+        assert_eq!(colab["messages"][0]["content"], tool_catalog::root());
+        assert!(colab.get("tools").is_none());
+    }
 }

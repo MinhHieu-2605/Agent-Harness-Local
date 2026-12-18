@@ -121,6 +121,32 @@ Góc phải thanh File/Folder là bộ nút Minimize / Maximize hoặc Restore /
 
 WindowControls nhận props; useDesktopWindowControls.effect đồng bộ trạng thái phóng to với OS và dọn subscribe. Bridge chỉ điều khiển main hoặc chat do app mở; kiểm tra sender, URL và target trước khi thực hiện. Cửa sổ chat tách gọi đúng target chat thông qua bridge của cửa sổ chính. Các fixture window-controls trong tests dùng bridge giả để kiểm tra trình duyệt, không đi vào gói app.
 
+## Hiểu yêu cầu trong Trò chuyện
+
+Trước khi trả lời hoặc gọi công cụ, Agent đối chiếu tin nhắn mới với ngữ cảnh có sẵn để xác định mục tiêu, đối tượng, ràng buộc và đầu ra mong muốn. Với tác vụ nhiều bước, Agent có thể gọi `record_intent` cùng đợt với công cụ đầu tiên. Chat hiển thị tóm tắt ở dòng **Mục tiêu**, còn Agent dùng mục tiêu đã ghi để đối chiếu kết quả cuối. Yêu cầu đơn giản có thể được trả lời trong một lượt.
+
+`record_intent` ghi metadata của lượt. Ngân sách thao tác tính cho các công cụ thực thi. Các hành động như tra web, đọc repo, sửa tệp và chạy lệnh vẫn qua công cụ và chế độ quyền tương ứng. Ngày và độ lệch múi giờ của máy được cung cấp để giải nghĩa các yêu cầu có mốc tương đối.
+
+## Tìm kiếm web trong Trò chuyện
+
+Apex Local có năm công cụ web. `web_search` mặc định tìm qua trang kết quả HTML công khai của DuckDuckGo và trả URL cùng đoạn trích. `web_inspect` trả tiêu đề thật và danh sách đề mục của trang đã chọn. `web_fetch` đọc đúng đề mục qua `section_id`, hoặc chọn đoạn liên quan theo `focus`. Các công cụ này có sẵn khi build hoặc cài app. Với chủ đề bách khoa, Agent cũng có thể chọn nguồn Wikipedia công khai qua `source: "wikipedia"`. Nếu muốn dùng Brave làm nguồn tìm kiếm, cấu hình `BRAVE_SEARCH_API_KEY` trong môi trường chạy app.
+
+`web_api` gửi GET đến URL HTTPS công khai để đọc JSON hoặc tối đa năm mục đầu của RSS và Atom. Mỗi phản hồi có URL, giờ đọc UTC và ngày do máy chủ trả về nếu có. Giờ đọc có thể khác giờ báo giá hoặc đăng tin. Khi hỏi giá hiện tại, model cần lấy báo giá mới trong lượt, nêu đơn vị, thời điểm và dẫn nguồn. Có thể mở **Dữ liệu công cụ trả về** ngay trong chat để đối chiếu.
+
+`web_browser` dùng Chrome hoặc Chromium đã cài trên Linux để đọc nội dung sau khi JavaScript chạy. Mỗi lần đọc dùng một hồ sơ tạm riêng. Apex tải tài liệu qua bộ đọc HTTPS công khai, chỉ chuyển tài nguyên GET cùng nguồn cho trang và đọc văn bản sau sự kiện tải trang khoảng hai giây. Trang tải chậm, dùng tài nguyên khác nguồn, đòi đăng nhập hoặc xác minh có thể thiếu dữ liệu. Không gửi khóa API hay dữ liệu riêng trong URL.
+
+Model tự chọn nguồn, gọi công cụ đọc nội dung và đánh giá bằng chứng. Apex cung cấp ngày và độ lệch múi giờ từ máy đang chạy ứng dụng.
+
+Với tin tức và yêu cầu kiểm chứng, prompt hướng dẫn model tự đối chiếu từng ý, trích dẫn và ghi rõ phần chưa xác minh. Backend chuyển nguyên văn phần trả lời, kể cả khi model thiếu nguồn. Không có lượt chấm điểm riêng, yêu cầu viết lại hay thông báo thay thế. Lỗi giao thức và hoạt động công cụ hiển thị riêng.
+
+Kết quả lỗi có `stage`, `httpStatus`, `code` và thông báo. Ví dụ, `400 INVALID_INPUT` là đầu vào không hợp lệ, `403 SEARCH_BLOCKED` là tìm kiếm bị chặn, `422 SECTION_NOT_FOUND` là đề mục không còn khớp và `429 RATE_LIMITED` là giới hạn lượt gọi. Timeout `504 WEB_TIMEOUT` trả thêm `phase` để phân biệt DNS, kết nối, chờ phản hồi hoặc đọc nội dung. Nếu trang đã trả phản hồi nhưng phần thân hết thời gian đọc, Apex thử lại một lần trong ngân sách chung. Với trang bị chặn hoặc không đọc được, Agent nhận hướng chuyển nguồn và người dùng có thể mở trang từ thẻ lỗi. Không có kết quả là `200 SEARCH_EMPTY`. Trường `aiAnswer` hiện để trống với các nguồn được tích hợp.
+
+Khi mở liên kết từ Trò chuyện, nút **X** đóng cửa sổ nguồn cùng các tab trong đó và giữ nguyên màn chat. Các tab có sẵn trong Trình duyệt được giữ riêng. Nút **Trở về ứng dụng** đưa các tab nguồn vào Trình duyệt. Nếu chủ động tách Trình duyệt từ thanh chính, nút **X** đưa các tab về màn Trình duyệt.
+
+Khi bị CAPTCHA, mở link từ hoạt động công cụ hoặc dán link vào màn **Trình duyệt** của Apex Local. Sau khi xác minh thủ công, dùng **Đính kèm trang vào chat** trong trình duyệt gắn với cửa sổ chính. App đưa văn bản hiển thị và một số liên kết của tab vào bản nháp dưới dạng tệp văn bản. Bấm **Gửi** để chuyển nội dung cho model.
+
+Khi Code Mode tắt, Apex xử lý từng lời gọi web tuần tự. Khi bật, Apex chạy tối đa ba lời gọi liên tiếp cùng loại trong một nhóm và giữ thứ tự kết quả. Mỗi trang lỗi có kết quả riêng. Web chạy ở Rust và hỗ trợ HTML, văn bản thuần và Markdown trên HTTPS công khai. Công cụ chạy lệnh và sandbox Code Mode tiếp tục chạy offline. Nếu Code Mode thiếu dự án, script lỗi hoặc nhiều lần không có đầu ra, Agent có thể chuyển sang công cụ thường trong lượt hiện tại. Khi nhận diện yêu cầu tra web mà model định kết thúc trước khi gọi công cụ, Apex thử lại với công cụ web thường. Chế độ phê duyệt và tùy chọn Code Mode của phiên được giữ riêng.
+
 ## Thư viện skill
 
 Mở **Thư viện** từ thanh điều hướng. Cột trái có **Tất cả skill**, **Frontend**, **Backend** và **Security**. Frontend dùng biểu tượng bố cục web, Backend dùng biểu tượng máy chủ. Vùng giữa có ô tìm kiếm theo tên hoặc mô tả và các thẻ ghi tên, nhóm, mục đích của skill. Frontend hiện có `frontend-folder-architecture` và `ui-components`. Backend và Security đã có danh mục để bổ sung skill.
@@ -193,7 +219,7 @@ Trong **Cài đặt → Giao diện → Chữ hiển thị**, chọn phông Inte
 ## Models và kết nối API
 **Cài đặt → Mô hình** gồm bảng kết nối API, bảng mô hình đã lưu và mục Google Colab. Nút **Thêm kết nối** và **Thêm mô hình** nằm phía trên bảng tương ứng. Google Colab hiển thị trạng thái kết nối và một thao tác theo trạng thái hiện tại. Chọn **Kết nối** để mở luồng kết nối hoặc **Kiểm tra** sau khi đã kết nối. Form kết nối nhận Base URL cùng máy, LAN, VPN hoặc cloud, chuẩn OpenAI-compatible, Ollama hoặc Anthropic và thông tin xác thực tùy chọn. API key được che mặc định và có nút hiện khi cần. Form mô hình nhận Model ID, tên hiển thị và khả năng Thinking. Xóa kết nối cần xác nhận và xóa cả các mô hình phụ thuộc.
 
-Nút nổi hình tròn **Thử phản hồi** ở góc dưới phải mở ô chat thử. Chọn mô hình đã lưu hoặc Colab trong ô thử. Mô hình mặc định được chọn trước nếu có. Mỗi lượt gửi chỉ chứa câu vừa nhập và chỉ dẫn trả lời theo ngôn ngữ của câu hỏi. Apex yêu cầu tắt Thinking theo adapter, không cung cấp công cụ và không lưu cuộc thử vào lịch sử chat. Ô thử chỉ giữ lượt gần nhất và xóa khi đóng.
+Ô **Thử phản hồi** nằm ngay dưới **Giới hạn gọi công cụ** trong trang **Cài đặt → Mô hình**. Bộ chọn dưới ô nhập hiển thị mô hình có kết nối đã lưu cùng tên nhà cung cấp. Mô hình Colab luôn hiện và có thể chọn sau khi kết nối. Mô hình mặc định được chọn trước nếu có. Mỗi lượt gửi chỉ chứa câu vừa nhập và chỉ dẫn trả lời theo ngôn ngữ của câu hỏi. Apex yêu cầu tắt Thinking theo adapter, không cung cấp công cụ và không lưu cuộc thử vào lịch sử chat. Ô thử chỉ hiện lượt gần nhất trong lúc mở trang cài đặt.
 
 Cấu hình được lưu tại dữ liệu ứng dụng trên máy bằng Rust, không nằm trong mã nguồn. Chat chính/chat riêng đồng bộ danh sách model; model mặc định được gắn khi tạo chat, lựa chọn và Thinking lưu theo phiên. Mô hình không hỗ trợ sẽ khóa Thinking. Lưu cấu hình tham gia rào chắn đóng cửa sổ. Test connection kiểm tra endpoint metadata; Test model gửi một prompt kiểm tra ngắn đến đúng Model ID. Vòng lặp agent dùng các adapter hỗ trợ gọi công cụ.
 
@@ -279,7 +305,7 @@ Chọn chế độ quyền trong chat và một model hỗ trợ gọi công c�
 
 Khi chat gắn với dự án, agent dùng `list_files` để liệt kê một cấp, `search_files` để lấy các dòng khớp từ khóa và `read_file` để đọc tệp UTF-8 với số dòng. Dùng `offset` (dòng bắt đầu, tính từ 1) và `limit` (số dòng) để đọc đúng đoạn cần sửa. Mỗi kết quả đọc hoặc tìm kiếm được giới hạn 8 KiB và có dấu báo khi phải rút ngắn. API model nhận kết quả công cụ theo từng lượt. Đính kèm qua dấu **+** vẫn gửi nội dung các tệp văn bản được chọn làm ngữ cảnh tin nhắn.
 
-Với yêu cầu phân tích công nghệ hoặc cách chạy của dự án, agent gọi `read_file` cho tối đa sáu tệp khai báo và cấu hình phù hợp. Trong dự án npm, Rust đối chiếu dependency khai báo trong `package.json` với phiên bản khóa trong `package-lock.json`. Bảng dẫn chứng lưu đường dẫn và dòng gốc để mở đúng chỗ trong Code. Nếu dòng nguồn đã thay đổi, app báo để người dùng kiểm tra nội dung hiện tại. Lockfile đầy đủ chỉ được xử lý trên thiết bị. Kết quả tách cấu hình quan sát được khỏi những phần chưa kiểm chứng như backend đang chạy hay triển khai thực tế. Tên công cụ trên thẻ chat luôn hiển thị bằng tiếng Anh.
+Khi phân tích dự án, model tự chọn tệp cần đọc và viết báo cáo. Các báo cáo có cấu trúc đã lưu trong lịch sử cũ vẫn hiển thị như trước.
 
 Nếu Ollama kết thúc một lượt chỉ có Thinking, chưa gửi văn bản hoặc lệnh gọi công cụ, app thử lại bước đó một lần với Thinking tắt và giữ chế độ này đến hết lượt hiện tại. Lệnh gọi công cụ chưa hoàn chỉnh do hết ngân sách sinh vẫn bị từ chối.
 
@@ -297,6 +323,27 @@ Trong box Linux, lệnh `python` được ánh xạ riêng sang Python 3 khi run
 
 
 Trong **Hoạt động công cụ**, Apex mở nhóm mặc định và hiển thị trực tiếp tên tool, đường dẫn, lệnh terminal hoặc script Code Mode, diff và log gốc. Nếu công cụ ghi hoặc chạy mã bị từ chối trước khi có diff hay lệnh đã xác thực, bản ghi hiện đoạn mã Apex đã nhận, trong giới hạn lưu trữ. Nhãn **Thành công** hoặc **Thất bại**, cùng mã thoát nếu có, nằm ở chân thẻ. Những bản ghi cũ chỉ hiển thị dữ liệu đã lưu từ lúc chạy.
+
+Apex chỉ tự nạp [query-analysis.md](AgentHarnessLocal-library/system-prompts/query-analysis.md). [routing-contract.md](AgentHarnessLocal-library/system-prompts/routing-contract.md) quy định giao thức tích hợp cho backend và không được gửi kèm prompt. Model quyết định có cần công cụ và chọn nhánh theo yêu cầu.
+
+1. `get_environment` nhận `{}`, trả `environment` gồm `mode`, `approval_mode`, `project_selected` và lệnh `read_mode` trong `next_action.command`.
+2. `read_mode` nhận `mode` của phiên, trả tài liệu chế độ và chỉ dẫn chọn nhánh.
+3. `read_tool_catalog` nhận `branch` là `web` hoặc `code`, trả danh mục khả dụng. Có thể chọn thêm nhánh trong cùng lượt.
+4. `read_tool_guide` nhận `branch` và `tool`, trả hướng dẫn cấp 3. Model gọi công cụ thực tế trong đợt tiếp theo. Mỗi tài liệu trả về gồm `document.name`, `document.path` và `document.content`.
+
+Các bước trên là hướng dẫn cho model. Backend công bố ngay các công cụ phù hợp với chế độ và dự án. Model có thể gọi trực tiếp, đọc tài liệu theo thứ tự tự chọn hoặc trả lời bằng văn bản. Backend kiểm tra cấu trúc lệnh, quyền, đường dẫn, giới hạn thực thi và yêu cầu phê duyệt. Các quy tắc an toàn khi ghi tệp vẫn áp dụng.
+
+Mở **Model gọi** để xem tên lệnh, tham số và kết quả JSON. Chỉ lần đọc thành công mới được ghi nhận. `already_read` cho biết tài liệu đã được trả trong lượt này. Việc tra cứu lặp lại không đóng công cụ hoặc buộc model trả lời. Tra cứu không trừ hạn mức thao tác. Lịch sử cũ giữ nguyên bản ghi đã lưu.
+
+Chat và kiểm tra kết nối dùng chung bảng [mã lỗi HTTP của mô hình](src/config/modelHttpErrors.config.json). Tiêu đề chẩn đoán hiển thị mã HTTP thực nhận và loại lỗi. Với `402 payment_required`, kiểm tra thanh toán trước khi gửi lại. Với `503 service_unavailable`, chat có thể tự thử lại trong giới hạn của lượt. Nếu không nhận được phản hồi HTTP, Apex chỉ hiển thị mã lỗi nội bộ.
+
+Khi model trả lỗi, **Phản hồi mô hình** trong chat hiển thị mã lỗi, trạng thái HTTP, `finish_reason` (kể cả `done_reason` hoặc `stop_reason`), lỗi phân tích, số token nếu nhà cung cấp gửi và số lần thử lại. `null` nghĩa là không nhận được trường đó. Khung **Phản hồi thô** có thể thu gọn và cuộn riêng. Apex lưu cùng phiên toàn bộ phần thân phản hồi đã nhận, giữ nguyên văn bản UTF-8 và dùng Base64 nếu dãy byte không hợp lệ. Giới hạn nhận dữ liệu qua mạng vẫn áp dụng. Log không kèm header yêu cầu nhưng có thể chứa thông tin nhạy cảm do model trả về. Kiểm tra trước khi chia sẻ. Apex không gửi log thô vào lịch sử model.
+
+Khi từ chối một lệnh đã đọc được, Apex ghi `tool_error` với vị trí lệnh tính từ 1 trong nhóm, tên công cụ và mã `UNKNOWN_TOOL`, `INVALID_TOOL_ARGUMENTS` hoặc `INVALID_TOOL_CALL_ID`. Trường `issues` chỉ ra tham số sai và yêu cầu tương ứng. Khi thử lại, `retry_feedback` lưu đúng lời nhắc sửa lỗi gửi cho model. Model tự gọi lệnh đọc tài liệu còn thiếu và tự gửi lệnh mới. Apex không đổi tên công cụ, chọn nhánh theo câu hỏi hay chạy một phần nhóm lệnh sai.
+
+Với lỗi có thể thử lại, mỗi bước có một lần gọi ban đầu và tối đa ba lần sửa. Khi bước đó thành công, bộ đếm được đặt lại cho bước tiếp theo. Mỗi lần Apex chỉ nhắc bước hiện tại. Lỗi tham số được trả về theo lệnh đã gửi để model tự sửa. Khi thử lại, Apex tắt Suy nghĩ và giữ nguyên quyền cùng hạn mức công cụ. Hủy thủ công, lỗi xác thực hoặc thay đổi quyền không kích hoạt thử lại.
+
+Trong cùng một bước, nếu model lặp lại tên công cụ và tham số của lệnh đã bị từ chối, Apex ghi lần lặp và dừng sớm, kể cả khi thứ tự các trường JSON thay đổi. Màn chat giữ phản hồi thô của từng lần trong chuỗi sửa lỗi. `retry_count` bằng 0 là lần đầu. `stop_reason` nhận `repeated_call` khi lặp, `retry_limit` khi hết lượt hoặc `accepted` khi phản hồi sửa đã qua kiểm tra định dạng. Trạng thái thực thi và phê duyệt công cụ vẫn được ghi riêng.
 
 Khối log giữ khoảng trắng và xuống dòng. Nội dung dài có thể cuộn, còn bản ghi vượt giới hạn được rút ngắn. Khung Run thủ công vẫn có phiên đầu ra xterm và nút Stop riêng.
 
@@ -320,9 +367,10 @@ Apex gửi đầu ra lỗi và mã thoát về model. Tính năng phát hiện s
 
 | Công cụ | Phạm vi hiện tại |
 |---|---|
-| `list_files`, `search_files`, `read_file` | Đọc qua SDK Python trong Code Mode. Java dùng thư viện chuẩn để đọc cùng bản sao dự án. Cả ba cũng có lời gọi trực tiếp ở chế độ thường. Trong Code Mode, model vẫn có thể gọi `read_file` trực tiếp để chuẩn bị sửa tệp. |
-| `create_directory`, `write_file`, `edit_file` | Apex nhận lời gọi trực tiếp trong cả hai chế độ. Các thao tác áp dụng quyền của phiên. |
-| `copy_file`, `delete_file` | Apex nhận lời gọi trực tiếp ở chế độ thường. Bổ sung hai công cụ này khi bật Code Mode là hướng mở rộng. |
+| `list_files`, `search_files`, `read_file` | Gọi trực tiếp ở cả hai chế độ. Trong sandbox Python cũng có thể dùng các hàm SDK tương ứng. |
+| `create_directory`, `write_file`, `edit_file`, `copy_file`, `delete_file` | Gọi trực tiếp ở cả hai chế độ theo quyền của phiên. |
+| `run_command` | Chạy lệnh shell trong môi trường cách ly ở cả hai chế độ. |
+| `code_mode` | Chỉ khi bật Code Mode. Model tự chọn dùng sandbox Python hoặc Java, gọi trực tiếp công cụ Standard Mode hoặc kết hợp trong cùng lượt. |
 
 Hiện Rust áp dụng từng thao tác thay đổi theo thứ tự. Khi thư mục cha còn thiếu, agent chờ tạo thư mục thành công rồi mới ghi tệp bên trong. Với **Yêu cầu phê duyệt**, Apex hiện diff của lượt ghi và chờ duyệt từng thao tác. Sau khi ghi tệp thành công, cây Folder cập nhật nhánh liên quan.
 

@@ -1,5 +1,5 @@
 # Backend
 
-Nhóm này dành cho nghiệp vụ, API, lưu trữ và xử lý phía máy chủ hoặc Rust native.
+This group covers business logic, APIs, storage, and processing on the server or in native Rust.
 
-Chưa đăng ký skill Backend. Skill đầu tiên sẽ đặt trong `layer-2/backend/<skill>/SKILL.md`.
+No Backend skills are registered yet. Place the first skill in `layer-2/backend/<skill>/SKILL.md`.

@@ -1,7 +1,7 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Cửa sổ chat nhận dữ liệu, không tự gọi model hoặc API ===
 import { useTranslation } from '../../effects/useTranslation.effect';
 import type { ReactNode } from 'react';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { CHAT_STREAM_IDLE_MS } from '../../config/chatApi.config';
 import { DEFAULT_APPROVAL_MODE, NEW_CHAT_TITLE } from '../../config/chat.config';
 import type { ChatAttachment, ChatMessage, ChatPageContext } from '../../config/chat.config';
@@ -22,7 +22,7 @@ const EMPTY_MESSAGES: readonly ChatMessage[] = [];
 const ChatChangesPanel = lazy(() => import('./ChatChangesPanel').then(module => ({ default: module.ChatChangesPanel })));
 const ProjectSourceDialog = lazy(() => import('./ProjectSourceDialog').then(module => ({ default: module.ProjectSourceDialog })));
 
-export function ChatWindow({ session, undo, loading, sending=false,partial,onRespondApproval,requestError,requestErrorCode,onDismissRequestError,onReconnectModel,onStop,onRetry,onContinue,onCopyMessage,onCopyCode,onRunCode,onOpenProjectSource,onReviewChanges, projectName, models, defaultApprovalMode = DEFAULT_APPROVAL_MODE, defaultModelId, onDraftChange, onCodeModeChange, onApprovalChange, onModelChange, onThinkingChange, onManageModels, onSend, onAddAttachments, onRemoveAttachment, headingActions, sourcePreview, onCloseSourcePreview }: ChatWindowProps) {
+export function ChatWindow({ session, undo, loading, sending=false,partial,replacingId,onRespondApproval,requestError,requestErrorCode,onDismissRequestError,onReconnectModel,onStop,onRetry,onContinue,onCopyMessage,onCopyCode,onRunCode,onOpenProjectSource,onReviewChanges, projectName, models, defaultApprovalMode = DEFAULT_APPROVAL_MODE, defaultModelId, onDraftChange, onCodeModeChange, onApprovalChange, onModelChange, onThinkingChange, onManageModels, onSend, onAddAttachments, onRemoveAttachment, headingActions, sourcePreview, onCloseSourcePreview }: ChatWindowProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
   const t = useTranslation();
   const [quietProgress, setQuietProgress] = useState<string>();
@@ -38,7 +38,7 @@ export function ChatWindow({ session, undo, loading, sending=false,partial,onRes
   const rawTitle = session?.title ?? NEW_CHAT_TITLE;
   const title = rawTitle === NEW_CHAT_TITLE && session?.titleMode !== 'custom' ? t(NEW_CHAT_TITLE) : rawTitle;
   const savedMessages=session?.messages??EMPTY_MESSAGES;
-  const visiblePartial=sending&&partial&&!savedMessages.some(message=>message.requestId===partial.requestId&&(!message.interrupted||(message.streamSequence??0)>=partial.sequence))&&(partial.content||partial.thinking||partial.activities?.length||partial.projectAnalysis)?partial:undefined;
+  const visiblePartial=sending&&partial&&!savedMessages.some(message=>message.requestId===partial.requestId&&(!message.interrupted||(message.streamSequence??0)>=partial.sequence))&&(partial.content||partial.thinking||partial.promptDocuments?.length||partial.activities?.length||partial.projectAnalysis)?partial:undefined;
   const awaitingApproval = partial?.activities?.some(activity => activity.status === 'pending') ?? false;
   const runningActivity = visiblePartial?.activities?.find(activity => activity.status === 'running');
   const runningTool = Boolean(runningActivity);
@@ -52,10 +52,19 @@ export function ChatWindow({ session, undo, loading, sending=false,partial,onRes
   const canContinue=Boolean(onContinue&&(sending
     ? onStop&&waitingForOutput&&!awaitingApproval&&!runningTool
     : lastMessage?.role==='user'||lastMessage?.interrupted));
-  const messages=visiblePartial&&lastMessage?.interrupted&&(
-    lastMessage.requestId===visiblePartial.requestId||
-    (!lastMessage.content.trim()&&!lastMessage.activities?.length&&!lastMessage.projectAnalysis)
-  )?savedMessages.slice(0,-1):savedMessages;
+  // Giữ nhật ký thao tác trong phiên, chỉ hiển thị câu trả lời mới nhất của cùng câu hỏi.
+  const history = useMemo(() => savedMessages.filter((message, index) => {
+    const next = savedMessages[index + 1];
+    return !(message.role === 'assistant' && !message.interrupted && message.activities?.length
+      && next?.role === 'assistant' && !next.interrupted);
+  }), [savedMessages]);
+  const replacing = sending && lastMessage?.role === 'assistant' && !lastMessage.interrupted
+    && (lastMessage.id === replacingId || Boolean(visiblePartial));
+  const resuming = visiblePartial && lastMessage?.interrupted && (
+    lastMessage.requestId === visiblePartial.requestId ||
+    (!lastMessage.content.trim() && !lastMessage.activities?.length && !lastMessage.projectAnalysis)
+  );
+  const messages = replacing || resuming ? history.slice(0, -1) : history;
   const draft = session?.draft ?? '';
   const attachments = session?.attachments ?? EMPTY_ATTACHMENTS;
   const approvalMode = session ? session.approvalMode ?? DEFAULT_APPROVAL_MODE : defaultApprovalMode;
@@ -77,7 +86,7 @@ export function ChatWindow({ session, undo, loading, sending=false,partial,onRes
         {loading && <p className="code-view-message" role="status">{t("Loading chat…")}</p>}
         <ol className="chat-messages" aria-label={t("Conversation messages")} aria-live="polite">
           {messages.map((message) => <ChatMessageItem key={message.id} message={message} undo={undo} onRunCode={onRunCode} onCopy={onCopyMessage} onCopyCode={onCopyCode} onOpenProjectSource={onOpenProjectSource} onReviewChanges={reviewChanges} disabled={sending} onRegenerate={message.role==='assistant'&&!message.interrupted&&message.id===lastMessage?.id?onRetry:undefined} />)}
-          {visiblePartial&&<ChatMessageItem key={`stream-${visiblePartial.requestId}`} streaming undo={undo} approvalSessionId={visiblePartial.sessionId} onRespondApproval={onStop?onRespondApproval:undefined} thinkingActive={thinkingActive} onCopyCode={onCopyCode} onOpenProjectSource={onOpenProjectSource} message={{id:visiblePartial.requestId,role:'assistant',content:visiblePartial.content,thinking:visiblePartial.thinking,thinkingMs:visiblePartial.thinkingMs,activities:visiblePartial.activities,modelName:visiblePartial.modelName,projectAnalysis:visiblePartial.projectAnalysis}} />}
+          {visiblePartial&&<ChatMessageItem key={`stream-${visiblePartial.requestId}`} streaming undo={undo} approvalSessionId={visiblePartial.sessionId} onRespondApproval={onStop?onRespondApproval:undefined} thinkingActive={thinkingActive} onCopyCode={onCopyCode} onOpenProjectSource={onOpenProjectSource} message={{id:visiblePartial.requestId,role:'assistant',content:visiblePartial.content,thinking:visiblePartial.thinking,thinkingMs:visiblePartial.thinkingMs,promptDocuments:visiblePartial.promptDocuments,activities:visiblePartial.activities,modelName:visiblePartial.modelName,projectAnalysis:visiblePartial.projectAnalysis}} />}
           {(sending||requestError||messages.at(-1)?.role==='user'||savedMessages.at(-1)?.interrupted)&&<ChatRequestStatus pending={sending} awaitingApproval={awaitingApproval} runningTool={runningTool} runningToolLabel={runningToolLabel} streaming={!!visiblePartial?.content && !waitingForOutput} error={requestError} errorCode={requestErrorCode} onDismissError={onDismissRequestError} onReconnect={onReconnectModel} canRetry={!onContinue&&lastMessage?.role==='user'} onRetry={onRetry} />}
         </ol>
       </div>

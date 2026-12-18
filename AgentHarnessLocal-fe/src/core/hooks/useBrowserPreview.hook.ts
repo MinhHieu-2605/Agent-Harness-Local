@@ -35,9 +35,9 @@ export function useBrowserPreview(active: boolean,standalone=false,onDocked?:()=
   // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Chỉ theo dõi trang khi màn Browser hiện, dọn khi tháo ===
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;if(!standalone && !detachedRef.current)void command({action:'close'});};},[command,standalone]);
   useEffect(()=>{if(!active||!bridge)return;void command({action:'state'});const timer=setInterval(()=>void command({action:'state'}),BROWSER_POLL_MS);return()=>clearInterval(timer);},[active,bridge,command]);
-  useEffect(()=>window.desktop?.onBrowserOwnerChanged?.(detached=>{
+  useEffect(()=>window.desktop?.onBrowserOwnerChanged?.(({detached,showBrowser})=>{
     void command({action:'state'});
-    if(!detached&&!standalone){ownerDocked.current?.();if(bounds.current)void command({action:'bounds',bounds:bounds.current});}
+    if(!detached&&!standalone&&showBrowser){ownerDocked.current?.();if(bounds.current)void command({action:'bounds',bounds:bounds.current});}
   }),[command,standalone]);
   // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Chỉ mở URL hợp lệ trong capability trình duyệt riêng ===
   const navigate=useCallback((value?:string)=>{
@@ -50,6 +50,7 @@ export function useBrowserPreview(active: boolean,standalone=false,onDocked?:()=
   const updateViewport=useCallback((value: BrowserBounds|null)=>{bounds.current=value;if(value)lastBounds.current=value;setViewportReady(Boolean(value));const version=++viewportVersion.current;if(value||exists.current)void command(value?{action:'bounds',bounds:value}:{action:'hide'},()=>version===viewportVersion.current);},[command]);
   useEffect(()=>{if(active&&opened&&bounds.current&&(standalone?state.detached:!state.detached))void command({action:'bounds',bounds:bounds.current});},[active,opened,standalone,state.detached,state.visible,state.activeTabId,command]);
   const detach=useCallback((position?:BrowserPoint)=>{void command({action:'detach',position,bounds:lastBounds.current??undefined});},[command]);
+  const closeWindow=useCallback(()=>{void command({action:'close-window'});},[command]);
   const dock=useCallback(()=>{void command({action:'dock'});},[command]);
   const focus=useCallback(()=>{void command({action:'focus'});},[command]);
   const windowAction=useCallback((action:'minimize'|'maximize')=>{void command({action});},[command]);
@@ -61,5 +62,5 @@ export function useBrowserPreview(active: boolean,standalone=false,onDocked?:()=
   const selectTab=useCallback((id:string)=>tabAction('switch-tab',id),[tabAction]);
   const closeTab=useCallback((id:string)=>tabAction('close-tab',id),[tabAction]);
   const action=useCallback((action: 'back'|'forward'|'reload'|'stop')=>{dirtyAddress.current=false;setState(current=>({...current,error:null}));void command({action});},[command]);
-  return {toggleBookmark,newTab,selectTab,closeTab,state,address,opened,viewportReady,available:Boolean(bridge),navigate,editAddress,close,action,updateViewport,detach,dock,focus,windowAction};
+  return {toggleBookmark,newTab,selectTab,closeTab,state,address,opened,viewportReady,available:Boolean(bridge),navigate,editAddress,close,closeWindow,action,updateViewport,detach,dock,focus,windowAction};
 }

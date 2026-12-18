@@ -3,8 +3,9 @@ import { setUiMotionPreference } from './uiMotion.effect';
 import { applyUiFrameRate } from './uiFrameRate.effect';
 import { useEffect } from 'react';
 import type { AppearancePreferences } from '../config/appearance.config';
-import { THEME_CLOCK_INTERVAL_MS } from '../config/appearance.config';
+import { PALETTE_KEYS, THEME_CLOCK_INTERVAL_MS } from '../config/appearance.config';
 import { resolveTheme } from '../core/utils/appearance.util';
+import { buildPalette, paletteScheme } from '../core/utils/themePalette.util';
 
 export function useAppearanceEffect(preferences: AppearancePreferences) {
   // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Áp dụng ngay, đồng bộ OS và giờ sau khi máy thức dậy ===
@@ -13,7 +14,25 @@ export function useAppearanceEffect(preferences: AppearancePreferences) {
     const bridge=window.desktop;
     let disposed=false,request=0;
     let nativeTheme: 'light'|'dark'|undefined;
-    const apply=()=>{document.documentElement.dataset.theme=resolveTheme(preferences,nativeTheme ? nativeTheme==='dark' : system.matches);document.documentElement.lang=preferences.language;};
+    const root = document.documentElement;
+    let appliedTokens: Record<string, string> = {};
+    let appliedMode: 'light' | 'dark' | undefined;
+    const clearPalette = () => {
+      for (const token of Object.keys(appliedTokens)) root.style.removeProperty(token);
+      delete root.dataset.themePalette;
+    };
+    const apply = () => {
+      const mode = resolveTheme(preferences, nativeTheme ? nativeTheme === 'dark' : system.matches);
+      if (mode === appliedMode) return;
+      appliedMode = mode;
+      clearPalette();
+      const palette = preferences[PALETTE_KEYS[mode]];
+      appliedTokens = palette ? buildPalette(palette) : {};
+      for (const [token, value] of Object.entries(appliedTokens)) root.style.setProperty(token, value);
+      root.dataset.theme = palette ? paletteScheme(palette.background) : mode;
+      if (palette) root.dataset.themePalette = Object.values(palette).join('/');
+      root.lang = preferences.language;
+    };
     const refresh=()=>{
       apply();
       if(preferences.theme!=='system' || !bridge?.getSystemTheme)return;
@@ -24,7 +43,7 @@ export function useAppearanceEffect(preferences: AppearancePreferences) {
     refresh();system.addEventListener('change',refresh);window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);
     const stop=preferences.theme==='system' ? bridge?.onSystemThemeChanged?.(refresh) : undefined;
     const timer=preferences.theme==='scheduled' || (preferences.theme==='system' && bridge?.getSystemTheme) ? window.setInterval(refresh,THEME_CLOCK_INTERVAL_MS) : undefined;
-    return ()=>{disposed=true;stop?.();system.removeEventListener('change',refresh);window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);window.clearInterval(timer);};
+    return ()=>{disposed=true;stop?.();system.removeEventListener('change',refresh);window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);window.clearInterval(timer);clearPalette();};
   },[preferences]);
 
   const { uiFont, uiFontSize, diffAddColor, diffRemoveColor } = preferences;

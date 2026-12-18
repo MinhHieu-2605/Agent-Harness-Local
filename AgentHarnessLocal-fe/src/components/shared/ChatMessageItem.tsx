@@ -1,11 +1,13 @@
 import type {CodeRunHandle} from '../../config/codeRun.config';
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Tin nhắn chỉ hiển thị dữ liệu và gọi callback được truyền vào ===
-import {useContext,useEffect,useMemo,useRef,useState} from 'react';
+import {Fragment,useContext,useEffect,useMemo,useRef,useState} from 'react';
 import type {ChatDeletionUndo, ChatMessage} from '../../config/chat.config';
 import type {OpenProjectSource} from '../../config/projectAnalysis.config';
 import {messageTime} from '../../core/utils/messageTime.util';
 import {UiLanguageContext,useTranslation} from '../../effects/useTranslation.effect';
 import {Icon} from '../ui/Icon';
+import {ModelDiagnostic} from './ModelDiagnostic';
+import {PromptDocumentRow} from './PromptDocumentRow';
 import {AgentActivityCard} from './AgentActivityCard';
 import {AgentActivityGroup} from './AgentActivityGroup';
 import {ChatThinking} from './ChatThinking';
@@ -25,9 +27,19 @@ export function ChatMessageItem({message,undo,streaming=false,thinkingActive=fal
  const canReview=message.role==='assistant'&&!streaming&&Boolean(onReviewChanges);
  const changes=useMemo(()=>canReview?collectChatChanges(message.activities):[],[message.activities,canReview]);
  const reviewed=new Set(changes.flatMap(file=>file.operations.map(({activity})=>activity.id)));
- const activities=message.activities??[];
+ const diagnostics=message.activities?.filter(item=>item.preview.name==='model_diagnostic');
+ const activities=message.activities?.filter(item=>item.preview.name!=='model_diagnostic')??[];
+ const documents=message.promptDocuments??[];
+ const logCount=activities.length+documents.length;
+ const fallbackIndex=activities.findIndex(item=>item.preview.name==='code_mode_fallback');
+ const fallbackDocument=fallbackIndex>=0&&documents.length>2?documents[2]:undefined;
  const pendingId=streaming?activities.find(activity=>activity.status==='pending')?.id:undefined;
  function renderActivity(activity:AgentActivity) {
+  if(['tool_catalog','get_environment','read_mode','read_tool_catalog','read_tool_guide'].includes(activity.preview.name) && activity.preview.query!==undefined){
+   return <PromptDocumentRow key={activity.id}
+    document={{path:activity.preview.path,output:activity.output||activity.error||''}}
+    operation={activity.preview.name} catalogQuery={activity.preview.query} failed={activity.status==='error'}/>;
+  }
   return <AgentActivityCard key={activity.id} activity={activity} reviewed={reviewed.has(activity.id)} restored={undo?.restored.has(activity.id)} undoDisabled={disabled||streaming} onUndo={undo?.available.has(activity.id)?undo.restore:undefined} onRespondApproval={streaming&&activity.sessionId===approvalSessionId&&activity.requestId===message.id?onRespondApproval:undefined}/>;
  }
  // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Không cập nhật trạng thái clipboard sau khi rời phiên ===
@@ -38,12 +50,18 @@ export function ChatMessageItem({message,undo,streaming=false,thinkingActive=fal
  return <li data-chat-message-id={message.id} className={`chat-message chat-message--${message.role}`}>
   {message.role==='assistant'&&<div className="chat-message-heading"><span className="chat-message-author">{author}</span></div>}
   {message.thinking&&<ChatThinking content={message.thinking} durationMs={message.thinkingMs} active={thinkingActive} onCopyCode={onCopyCode}/> }
+  {diagnostics?.map(item=><ModelDiagnostic key={item.id} activity={item}/>)}
+  {logCount>1||documents.length>0
+    ? <AgentActivityGroup count={logCount} active={streaming} pendingId={pendingId}>
+       {documents.filter(doc=>doc!==fallbackDocument).map(doc=><PromptDocumentRow key={doc.path} document={doc}/>)}
+       {activities.map((activity,index)=>fallbackDocument&&index===fallbackIndex
+         ? <Fragment key={activity.id}>{renderActivity(activity)}<PromptDocumentRow document={fallbackDocument}/></Fragment>
+         : renderActivity(activity))}
+      </AgentActivityGroup>
+    : activities.map(renderActivity)}
   {message.role==='assistant'&&message.projectAnalysis&&<ProjectAnalysisCard analysis={message.projectAnalysis} onOpen={onOpenProjectSource} />}
   {message.role==='assistant'&&message.projectAnalysis&&message.content&&<p className="project-analysis-model-note">{t('Model notes · Independently unverified')}</p>}
   {message.content&&(message.role==='assistant'?<ChatMarkdown content={message.content} onCopyCode={onCopyCode} onRunCode={onRunCode} runDisabledReason={streaming?'Code is still being generated.':undefined}/>:<div className="chat-message-content">{message.content}</div>)}
-  {activities.length>1
-    ? <AgentActivityGroup count={activities.length} active={streaming} pendingId={pendingId}>{activities.map(renderActivity)}</AgentActivityGroup>
-    : activities.map(renderActivity)}
   {changes.length>0&&onReviewChanges&&<ChatChangesSummary files={changes} undo={undo} undoDisabled={disabled} onOpen={() => onReviewChanges({messageId:message.id})} />}
   {message.attachments&&<ChatAttachmentList attachments={message.attachments}/>}
   {(time||onCopy&&message.content||onRegenerate)&&<footer className="chat-message-footer">

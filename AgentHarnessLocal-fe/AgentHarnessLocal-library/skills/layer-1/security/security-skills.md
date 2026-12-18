@@ -1,5 +1,5 @@
 # Security
 
-Nhóm này dành cho rà soát phòng thủ, kiểm soát quyền truy cập, bảo vệ dữ liệu và quản lý bí mật.
+This group covers defensive reviews, access control, data protection, and secrets management.
 
-Chưa đăng ký skill Security. Skill đầu tiên sẽ đặt trong `layer-2/security/<skill>/SKILL.md`.
+No Security skills are registered yet. Place the first skill in `layer-2/security/<skill>/SKILL.md`.

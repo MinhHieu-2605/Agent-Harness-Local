@@ -1,4 +1,5 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Chuẩn hóa dữ liệu; không gọi mạng hoặc sinh model mẫu ===
+import { modelHttpError } from './modelHttpError.util';
 import {MODEL_PROBE_ERRORS,MODEL_PROBE_FALLBACK_ERROR,API_KEY_LIMIT,API_URL_LIMIT,MAX_CONFIGURED_MODELS,MAX_MODEL_CONNECTIONS,MODEL_FIELD_LIMIT} from '../../config/models.config';
 import type {ConfiguredModel,ModelCatalog,ModelConnection} from '../../config/models.config';
 // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Kiểm tra endpoint cùng máy, LAN hoặc tên miền bằng cùng quy tắc ===
@@ -32,4 +33,4 @@ export function removeConnection(catalog:ModelCatalog,id:string){return normaliz
 export function chatModels(catalog:ModelCatalog){return catalog.models.map(m=>({id:m.id,name:`${m.name} · ${catalog.connections.find(c=>c.id===m.connectionId)?.name??''}`,thinking:m.thinking}));}
 
 // Không hiển thị chuỗi lỗi tùy ý từ transport/server vì có thể chứa URL hoặc key.
-export function modelProbeError(error:unknown){const code=error&&typeof error==='object'&&'code' in error&&typeof error.code==='string'?error.code:'';return Object.hasOwn(MODEL_PROBE_ERRORS,code)?MODEL_PROBE_ERRORS[code]:MODEL_PROBE_FALLBACK_ERROR;}
+export function modelProbeError(error:unknown){const code=error&&typeof error==='object'&&'code' in error&&typeof error.code==='string'?error.code:'';return modelHttpError(error, Object.hasOwn(MODEL_PROBE_ERRORS,code)?MODEL_PROBE_ERRORS[code]:MODEL_PROBE_FALLBACK_ERROR);}

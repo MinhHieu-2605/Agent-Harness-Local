@@ -110,9 +110,10 @@ async fn post(
         .map_err(http::network_error)?;
     let status = response.status();
     if status.is_redirection() {
-        return Err(ProbeError::new(
+        return Err(http::status_error(
             "redirect",
             "The server redirected the request. Enter the final API base URL.",
+            status.as_u16(),
         ));
     }
     if response
@@ -149,8 +150,7 @@ async fn post(
     if let Some(decoder) = decoder {
         let (content, thinking) = decoder.finish(emit)?;
         Ok(ChatReply {
-            project_analysis: None,
-            activities:vec![],
+            prompt_documents:vec![],activities:vec![],
             thinking_ms: None,
             content,
             thinking: (!thinking.is_empty()).then_some(thinking),

@@ -1,5 +1,6 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Thẻ chỉ nhận dữ liệu và callback, không gọi API hoặc store ===
 import {useEffect,useMemo,useRef,useState} from 'react';
+import {AGENT_TOOL_PRESENTATION} from '../../config/agentActivity.config';
 import type {AgentActivity} from '../../config/chatApi.config';
 import {highlightCode} from '../../core/utils/highlightCode.util';
 import {CodeTokenNode} from './CodeTokenNode';
@@ -25,6 +26,7 @@ export function AgentActivityCard({activity:record,reviewed=false,onRespondAppro
  // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Lịch sử không nhận callback nên không thể duyệt lại ===
  const canDecide=activity.status==='pending'&&!!onRespondApproval;
  const preview=activity.preview;
+ const toolIcon=AGENT_TOOL_PRESENTATION[preview.name as keyof typeof AGENT_TOOL_PRESENTATION]?.icon ?? 'terminal';
  const commandLanguage=preview.shell==='powershell'||preview.shell==='python'||preview.shell==='java'?preview.shell:'bash';
  const commandTokens=useMemo(()=>highlightCode(preview.command??'',commandLanguage),[preview.command,commandLanguage]);
  const parsed=useMemo(()=>preview.diff===undefined?null:parseAgentDiff(preview.diff),[preview.diff]);
@@ -55,9 +57,16 @@ export function AgentActivityCard({activity:record,reviewed=false,onRespondAppro
  function approve(){void decide(true);}
  function reject(){void decide(false);}
  // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: React escape toàn bộ preview và output do công cụ cung cấp ===
+ if (preview.name === 'record_intent' && activity.output) {
+  return <p className="agent-task-intent">
+   <Icon name="info" />
+   <strong>{t('Task goal')}</strong>
+   <span>{activity.output}</span>
+  </p>;
+ }
  return <section className="agent-activity" data-status={activity.status} aria-label={t('Tool operation')}>
   <div className="agent-activity-frame"><div className="agent-activity-main">
-   <pre className="agent-activity-source agent-activity-context" tabIndex={0}><code>{[preview.name,...context].join('\n')}</code></pre>
+   <pre className="agent-activity-source agent-activity-context agent-tool-context" tabIndex={0}><Icon name={toolIcon}/><code>{[preview.name,...context].join('\n')}</code></pre>
    {preview.command!==undefined&&<pre className="agent-activity-source agent-activity-command agent-syntax" tabIndex={0}
     aria-label={t(preview.name==='code_mode'?'Source code':'Command')}><code>{commandTokens.map((token,index)=><CodeTokenNode key={index} token={token}/>)}</code></pre>}
    {preview.requestSource!==undefined&&<pre className="agent-activity-source agent-activity-command" tabIndex={0}

@@ -19,9 +19,6 @@ mod workspace_entries;
 const MAX_BYTES: usize = 1024 * 1024;
 const MAX_LINES: usize = 20_000;
 const MAX_IMAGE_BYTES: usize = 10 * MAX_BYTES;
-pub(super) fn can_preview_source(text: &str) -> bool {
-    text.len() <= MAX_BYTES && split_lines(text).0.len() <= MAX_LINES
-}
 type Result<T> = std::result::Result<T, String>;
 #[derive(Default)]
 pub struct FileAccess {

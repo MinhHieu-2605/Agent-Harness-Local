@@ -24,7 +24,8 @@
 .browser-addressbar button:disabled:hover { background: transparent; }
 .browser-url-field { display: flex; align-items: center; flex: 1; gap: var(--space-2); min-width: 0; min-height: var(--size-control); padding-inline: var(--space-control-inline); border: var(--size-border) solid transparent; border-radius: var(--radius-tooltip); background: var(--color-hover); color: var(--color-secondary); }
 .browser-url-field:focus-within { border-color: var(--color-focus); }
-.browser-url-field > input { flex: 1; width: 100%; min-width: 0; border: 0; outline: none; background: transparent; color: var(--color-text); font-size: var(--font-caption); }
+.browser-url-field > input { appearance: none; -webkit-appearance: none; flex: 1; width: 100%; min-width: 0; padding: 0; border: 0; outline: none; background-color: inherit; caret-color: var(--color-text); color: var(--color-text); font-size: var(--font-caption); }
+.browser-url-field > input:-webkit-autofill { -webkit-text-fill-color: var(--color-text); box-shadow: inset 0 0 0 var(--size-control) var(--color-hover); }
 .browser-url-field > input::placeholder { color: var(--color-secondary); }
 .browser-url-field > input:focus-visible { outline: none; }
 .browser-empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4); height: 100%; padding: var(--space-dialog); text-align: center; color: var(--color-secondary); }
@@ -38,6 +39,8 @@
 .browser-tabs { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-menu-row-block); min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .browser-tabs::-webkit-scrollbar { display: none; }
 .browser-tab { display: flex; flex: 0 1 var(--size-browser-tab); align-items: center; min-width: var(--size-browser-tab-min); border-radius: var(--radius-medium); color: var(--color-secondary); }
+/* WebKit dùng kích thước nội tại của tiêu đề khi tính bề rộng dải tab. */
+.browser-toolbar > .browser-tabs > .browser-tab { flex-basis: auto; inline-size: var(--size-browser-tab); }
 .browser-tab[data-active="true"] { background: var(--color-active-bg); color: var(--color-text); }
 .browser-tab-select { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-width: 0; padding: var(--space-2); border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: var(--font-caption); }
 .browser-tab-select > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

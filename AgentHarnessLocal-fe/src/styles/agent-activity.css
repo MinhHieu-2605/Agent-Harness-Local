@@ -74,3 +74,51 @@
 .agent-activity[data-status="succeeded"] .agent-result-status>.icon {color:var(--color-code-number);}
 .agent-activity[data-status="error"] .agent-result-status {color:var(--color-danger);}
 .agent-activity-result>footer .icon {width:var(--size-icon-small);height:var(--size-icon-small);flex-shrink:0;}
+
+
+.agent-web-sources {
+  margin-block: var(--space-2);
+  padding-inline-start: var(--space-dialog);
+  overflow-wrap: anywhere;
+}
+.agent-web-sources a, .agent-web-source-link { color: var(--color-accent-text); text-decoration: underline; }
+.agent-web-source-link {
+  padding: 0; border: 0; background: transparent; text-align: start;
+  max-width: 100%; overflow-wrap: anywhere; cursor: pointer;
+}
+
+.agent-task-intent {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-secondary);
+  overflow-wrap: anywhere;
+}
+.agent-task-intent > .icon {
+  align-self: center;
+  width: var(--size-icon-small);
+  height: var(--size-icon-small);
+  flex: none;
+}
+.agent-task-intent > strong { color: var(--color-text); flex: none; }
+.agent-task-intent > span { min-width: 0; }
+
+/* Tài liệu trong nhật ký dùng cùng khoảng cách và vùng đọc mã với thẻ công cụ. */
+.agent-prompt-document {min-width:0;border-top:var(--size-border) solid var(--color-border);}
+.agent-prompt-document>summary {display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3);cursor:pointer;list-style:none;font-size:var(--font-caption);}
+.agent-prompt-document>summary::-webkit-details-marker {display:none;}
+.agent-prompt-document>summary>.icon {flex:none;width:var(--size-icon-small);height:var(--size-icon-small);}
+.agent-prompt-document[open]>summary>.icon--chevron {transform:rotate(90deg);}
+.agent-prompt-document>summary>span {flex:none;min-inline-size:6.5em;color:var(--color-secondary);}
+.agent-prompt-document>summary>code {min-width:0;font:inherit;font-family:var(--font-code);overflow-wrap:anywhere;}
+.agent-prompt-document>summary:hover {background:var(--color-sidebar);}
+
+.model-diagnostic {margin-block:var(--space-3);min-width:0;max-width:100%;}
+.model-diagnostic > details > summary {flex-wrap:wrap;}
+.model-raw-response {--space-result-indent:calc(2 * var(--space-control-inline));}
+.model-raw-response > summary {border-radius:inherit;}
+.model-raw-response > .agent-activity-source {border-top:var(--size-border) solid var(--color-border);overscroll-behavior:contain;}
+.agent-tool-context {display:flex;align-items:flex-start;gap:var(--space-2);}
+.agent-tool-context > .icon {flex:none;width:var(--size-icon-small);height:1lh;}
+.agent-tool-context > .icon, .agent-prompt-document > summary > .icon {color:var(--color-secondary);}

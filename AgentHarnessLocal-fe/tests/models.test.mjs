@@ -110,21 +110,46 @@ test('model forms use app dropdowns and keep provider, API format and model IDs 
  assert.match(model,/name="model-name"/);assert.match(model,/name="model-id"/);assert.match(model,/model-add-connection/);assert.match(model,/Add a connection before saving a model/);
 });
 
-test('model preview has a single floating launcher outside the model tables', async () => {
+test('model preview is inline after the tool limits and needs no launcher or dialog', async () => {
  const {createElement} = await import('react');
  const {renderToStaticMarkup} = await import('react-dom/server');
  const {ModelsSettings} = await server.ssrLoadModule('/src/components/shared/ModelsSettings.tsx');
  const catalog = {
   connections: [],
-  models: [{id:'first',name:'First model'}, {id:'second',name:'Second model'}],
-  defaultModelId: 'first',
+  models: [],
+  defaultModelId: null,
  };
- const colab = {status:{phase:'connected',model:'ready'}, operation:null,error:'',onAction:async()=>{}};
+ const optionalSetting={draft:null,ready:true,saving:false,canSave:false,error:'',onChange:()=>{},onSave:async()=>{}};
  const html = renderToStaticMarkup(createElement(ModelsSettings,{
-  catalog, colab, ready:true, saving:false, error:'', onChange:async()=>{}, onPreviewReply:async()=> '',
+  catalog, ready:true, saving:false, error:'', onChange:async()=>{}, onPreviewReply:async()=> '',
+  modelTimeout:optionalSetting,toolCallLimit:optionalSetting,
  }));
- assert.equal((html.match(/aria-haspopup="dialog"/g) ?? []).length,1);
- assert.match(html,/class="model-preview-launcher"[^>]*aria-label="Test chat"/);
- assert.doesNotMatch(html,/<table[^>]*>(?:(?!<\/table>)[\s\S])*aria-haspopup="dialog"/);
- assert.doesNotMatch(html,/<dialog/);
+ assert.match(html,/Tool call limit[\s\S]*<section class="model-preview-section"[\s\S]*class="model-preview-composer chat-composer"/);
+ assert.doesNotMatch(html,/model-preview-launcher|<dialog/);
+});
+
+test('test chat reuses the main chat model picker and composer below the transcript', async () => {
+ const {createElement} = await import('react');
+ const {renderToStaticMarkup} = await import('react-dom/server');
+ const {ModelPreviewChat} = await server.ssrLoadModule('/src/components/shared/ModelPreviewChat.tsx');
+ const html = renderToStaticMarkup(createElement(ModelPreviewChat,{
+  models:[{id:'m',name:'Local model',provider:'Ollama'}], defaultModelId:'m',
+  onSend:async()=>'',
+ }));
+ assert.match(html,/icon--model-preview/);
+ assert.match(html,/class="model-preview-messages"[^>]*role="log"[\s\S]*<form class="model-preview-composer chat-composer"[\s\S]*<textarea[^>]*rows="1"[\s\S]*class="model-preview-toolbar chat-composer-controls"[\s\S]*class="chat-model-menu-trigger"[\s\S]*class="chat-send-button"/);
+ assert.match(html,/Local model[\s\S]*Ollama/);
+});
+
+test('model preview shows disconnected Colab as disabled and enables it when connected', async () => {
+ const {createElement} = await import('react');
+ const {renderToStaticMarkup} = await import('react-dom/server');
+ const {ModelsSettings} = await server.ssrLoadModule('/src/components/shared/ModelsSettings.tsx');
+ const render = phase => renderToStaticMarkup(createElement(ModelsSettings,{
+  catalog:{connections:[],models:[],defaultModelId:null},ready:true,saving:false,error:'',
+  onChange:async()=>{},onPreviewReply:async()=>'',colab:{status:{phase},operation:null,error:'',onAction:async()=>{}},
+ }));
+ const row = html => html.match(/<button[^>]*role="menuitemradio"[^>]*>(?:(?!<\/button>)[\s\S])*?Colab GPU(?:(?!<\/button>)[\s\S])*?<\/button>/)?.[0];
+ assert.match(row(render('idle')) ?? '', /^<button[^>]*disabled=""[\s\S]*Not connected/);
+ assert.match(row(render('connected')) ?? '', /^<button(?![^>]*disabled=)[^>]*>[\s\S]*Google Colab/);
 });

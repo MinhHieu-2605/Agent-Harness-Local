@@ -62,10 +62,6 @@ struct RunningBox(Child);
 
 pub(super) const PREFIX: &str = "/code ";
 
-pub(super) fn allows_tool(name: &str) -> bool {
-    matches!(name, "code_mode" | "read_file" | "create_directory" | "write_file" | "edit_file")
-}
-
 pub(super) fn request_prompt(message: &str) -> Option<&str> {
     let request = message.trim_start().strip_prefix(PREFIX)?.trim_start();
     (!request.is_empty()).then_some(request)

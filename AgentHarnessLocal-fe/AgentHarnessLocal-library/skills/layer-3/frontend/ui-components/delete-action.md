@@ -1,8 +1,8 @@
-# Tầng 3 · Thao tác xóa có xác nhận
+# Layer 3 · Confirm a delete action
 
-1. Dùng tên đối tượng thật để người dùng biết mục nào sẽ bị xóa. Với menu của một hàng, lấy tên từ chính hàng đó.
-2. Theo dõi đối tượng đang chờ xác nhận tại màn hình gọi hộp thoại. Chỉ hiển thị hộp thoại khi có đối tượng được chọn.
-3. Truyền nhãn phù hợp với đối tượng. `ConfirmDeleteDialog` mặc định dùng nhãn cho cuộc trò chuyện, vì vậy màn khác cần truyền `title` và `confirmLabel` phù hợp, đồng thời dùng các khóa dịch của app.
-4. Dùng callback xác nhận để gọi nghiệp vụ xóa hiện có. Khi hủy, chỉ bỏ lựa chọn chờ xác nhận.
+1. Show the actual item name so the user knows what will be deleted. For a row menu, take the name from that row.
+2. Track the item awaiting confirmation in the screen that opens the dialog. Show the dialog only when an item is selected.
+3. Match the labels to the item. The default labels in `ConfirmDeleteDialog` refer to a chat. Other screens must provide appropriate `title` and `confirmLabel` values using the app's translation keys.
+4. Call the existing delete operation from the confirmation callback. On cancellation, clear only the pending selection.
 
-Xem [mẫu dùng ConfirmDeleteDialog](../../../layer-4/frontend/ui-components/confirm-delete.md) khi cần ghép vào màn hình.
+See the [ConfirmDeleteDialog example](../../../layer-4/frontend/ui-components/confirm-delete.md) for integration.

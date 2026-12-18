@@ -34,9 +34,11 @@ export function createTauriDesktop(flushStorage: () => Promise<void>): DesktopBr
       onOwnerChanged(callback){let disposed=false;const stop=listen<boolean>('terminal-owner-changed',({payload})=>{if(!disposed)callback(payload);});return()=>{disposed=true;void stop.then(unlisten=>unlisten());};}
     },
     onBrowserOwnerChanged(callback) {
-      let disposed=false;const stop=listen<boolean>('browser-owner-changed',({payload})=>{if(!disposed)callback(payload);});
+      let disposed=false;const stop=listen<import('../config/browser.config').BrowserOwnerChange>('browser-owner-changed',({payload})=>{if(!disposed)callback(payload);});
       return ()=>{disposed=true;void stop.then(unlisten=>unlisten());};
     },
+    openBrowserSource: (url) => invoke('browser_open_source', { url }),
+    captureBrowserPage: (url) => invoke('browser_capture', { url }),
     browserControl: (request) => invoke('browser_control',{request}),
     getSystemTheme: () => invoke('system_theme'),
     onSystemThemeChanged(callback) {

@@ -273,7 +273,13 @@ impl AgentJob {
             .activities
             .lock()
             .map_err(|_| "Agent activities are busy")?;
-        let used = serde_json::to_vec(&*items).map_err(|e| e.to_string())?.len();
+        // Phản hồi đã có giới hạn ở tầng mạng, tách khỏi ngân sách công cụ.
+        if activity.preview.name == "model_diagnostic" {
+            items.push(activity);
+            return Ok(());
+        }
+        let tools: Vec<_> = items.iter().filter(|a| a.preview.name != "model_diagnostic").collect();
+        let used = serde_json::to_vec(&tools).map_err(|e| e.to_string())?.len();
         let fits = |activity: &AgentActivity| -> Result<bool, String> {
             let size = serde_json::to_vec(activity).map_err(|e| e.to_string())?.len();
             Ok(used.saturating_add(size).saturating_add(AGENT_TOOL_OUTPUT_BYTES) <= AGENT_ACTIVITY_BYTES)

@@ -1,0 +1,92 @@
+{
+  "400": {
+    "code": "bad_request",
+    "message": "HTTP 400 · Invalid model request. Check the parameters.",
+    "retry": false
+  },
+  "401": {
+    "code": "authentication",
+    "message": "HTTP 401 · Check the API key or token.",
+    "retry": false
+  },
+  "402": {
+    "code": "payment_required",
+    "message": "HTTP 402 · Payment required. Check billing and available credits.",
+    "retry": false
+  },
+  "403": {
+    "code": "forbidden",
+    "message": "HTTP 403 · Access denied. Check model permissions.",
+    "retry": false
+  },
+  "404": {
+    "code": "not_found",
+    "message": "HTTP 404 · Check the API URL and model ID.",
+    "retry": false
+  },
+  "405": {
+    "code": "method_not_allowed",
+    "message": "HTTP 405 · Check the API method and endpoint.",
+    "retry": false
+  },
+  "408": {
+    "code": "request_timeout",
+    "message": "HTTP 408 · The server timed out waiting for the request.",
+    "retry": true
+  },
+  "409": {
+    "code": "conflict",
+    "message": "HTTP 409 · Request conflict.",
+    "retry": false
+  },
+  "413": {
+    "code": "payload_too_large",
+    "message": "HTTP 413 · Reduce the request size.",
+    "retry": false
+  },
+  "415": {
+    "code": "unsupported_media_type",
+    "message": "HTTP 415 · Unsupported request format.",
+    "retry": false
+  },
+  "422": {
+    "code": "unprocessable_entity",
+    "message": "HTTP 422 · Check the model input and tool parameters.",
+    "retry": false
+  },
+  "429": {
+    "code": "rate_limit",
+    "message": "HTTP 429 · Check request limits and quota.",
+    "retry": false
+  },
+  "500": {
+    "code": "internal_server_error",
+    "message": "HTTP 500 · Internal server error.",
+    "retry": true
+  },
+  "501": {
+    "code": "not_implemented",
+    "message": "HTTP 501 · The server does not implement this operation.",
+    "retry": false
+  },
+  "502": {
+    "code": "bad_gateway",
+    "message": "HTTP 502 · Invalid response from the upstream server.",
+    "retry": true
+  },
+  "503": {
+    "code": "service_unavailable",
+    "message": "HTTP 503 · The model service is temporarily unavailable.",
+    "retry": true
+  },
+  "504": {
+    "code": "gateway_timeout",
+    "message": "HTTP 504 · The gateway timed out waiting for a response.",
+    "retry": true
+  },
+  "529": {
+    "code": "overloaded",
+    "message": "HTTP 529 · The model service is overloaded.",
+    "retry": true
+  }
+}

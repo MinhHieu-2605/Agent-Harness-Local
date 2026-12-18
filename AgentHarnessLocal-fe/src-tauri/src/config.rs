@@ -70,6 +70,7 @@ pub const CHAT_COMPACT_SUMMARY_BYTES: usize = 3 * 1024;
 pub const CHAT_COMPACT_OUTPUT_TOKENS: u32 = 768;
 pub const MODEL_CHAT_TOKENS:u32=4096;
 pub const MODEL_CHAT_THINKING_BUDGET:u32=1024;
+pub const MODEL_RECOVERY_LIMIT:usize=3;
 pub const MODEL_CHAT_RESPONSE_BYTES:usize=4*1024*1024;
 pub const MODEL_CHAT_MAX_JOBS:usize=2;
 
@@ -91,9 +92,6 @@ pub const COLAB_MCP_CONNECT_SECS: u64 = 60;
 pub const COLAB_AGENT_PAYLOAD_BYTES: usize = 192 * 1024;
 pub const COLAB_AGENT_INPUT_TOKENS: u32 = 12_288;
 pub const COLAB_AGENT_TOOL_TEXT_BYTES: usize = 8 * 1024;
-pub const COLAB_PROJECT_SURVEY_DIRECTORIES: usize = 8;
-pub const COLAB_PROJECT_SURVEY_DEPTH: usize = 2;
-pub const COLAB_PROJECT_SURVEY_RESULT_BYTES: usize = 2048;
 pub const CODE_BOX_SNAPSHOT_BYTES:u64=2*1024*1024*1024;
 pub const CODE_BOX_SNAPSHOT_ENTRIES:usize=200000;
 pub const CODE_BOX_SNAPSHOT_DEPTH:usize=128;
@@ -143,3 +141,20 @@ pub const CODE_RUN_CONTEXT_CODE_BYTES:usize=8192;
 pub const CODE_RUN_CONTEXT_OUTPUT_BYTES:usize=32768;
 
 pub const AGENT_DELETE_UNDO_LIMIT: usize = 32;
+
+// Dùng cùng bảng thông báo và chính sách thử lại với giao diện.
+#[derive(serde::Deserialize)]
+pub struct ModelHttpError<'a> {
+    pub code: &'a str,
+    pub message: &'a str,
+    pub retry: bool,
+}
+
+pub fn model_http_error(status: u16) -> Option<&'static ModelHttpError<'static>> {
+    use std::{collections::BTreeMap, sync::LazyLock};
+    static TABLE: LazyLock<BTreeMap<u16, ModelHttpError<'static>>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../src/config/modelHttpErrors.config.json"))
+            .expect("Invalid model HTTP error configuration")
+    });
+    TABLE.get(&status)
+}

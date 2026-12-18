@@ -1,7 +1,7 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Bảng màu dùng dialog và token có sẵn của app ===
 import {useId, useState} from 'react';
 import type {CSSProperties, FormEvent} from 'react';
-import {DIFF_COLOR_FIELDS, DIFF_COLOR_PALETTE} from '../../config/settings.config';
+import {DIFF_COLOR_PALETTE} from '../../config/settings.config';
 import {normalizeHexInput} from '../../core/utils/appearance.util';
 import {useTranslation} from '../../effects/useTranslation.effect';
 import {Icon} from '../ui/Icon';
@@ -9,7 +9,7 @@ import {SettingsFormDialog} from '../ui/SettingsFormDialog';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Bản nháp chỉ áp dụng khi lưu ===
 interface Props {
-  field: (typeof DIFF_COLOR_FIELDS)[number];
+  field: {key: string; pickerLabel: string; inputLabel: string};
   value: string | null;
   onClose: () => void;
   onSave: (color: string) => void;

@@ -221,8 +221,7 @@ async fn live_code_mode_benchmark() {
         answer_matches
             && values_observed
             && tools_match
-            && nonthinking
-            && reply.project_analysis.is_none(),
+            && nonthinking,
         "live benchmark validation failed"
     );
 }

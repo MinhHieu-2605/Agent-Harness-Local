@@ -63,17 +63,40 @@ test('Diff colors accept only HEX RGB and fall back independently to the theme',
  assert.equal(normalizeAppearance({}).diffAddColor, null);
 });
 
+test('Custom UI colors validate independently by mode and preserve readable text', async () => {
+ const {normalizeAppearance}=await server.ssrLoadModule('/src/core/utils/appearance.util.ts');
+ const {buildPalette,contrastRatio}=await server.ssrLoadModule('/src/core/utils/themePalette.util.ts');
+ const palette={background:'#757575',primary:'#FFFF00',accent:'#111111'};
+ const preferences=normalizeAppearance({darkPalette:palette,lightPalette:{...palette,accent:'red'}});
+ assert.deepEqual(preferences.darkPalette,{...palette,primary:'#ffff00'});
+ assert.equal(preferences.lightPalette,null);
+ assert.equal(normalizeAppearance({}).darkPalette,null);
+ const tokens=buildPalette(palette);
+ assert.equal(tokens['--color-bg'],palette.background);
+ assert.equal(tokens['--color-button-primary-bg'],palette.primary);
+ assert.ok(contrastRatio(tokens['--color-button-primary-text'],palette.primary)>=4.5);
+ for(const surface of ['--color-bg','--color-composer-bg','--color-sidebar','--color-surface-raised']) {
+  assert.ok(contrastRatio(tokens['--color-text'],tokens[surface])>=4.5, surface);
+ }
+});
+
 test('Personalization renders both color controls, reset, and the shared diff preview', async () => {
  const {createElement} = await import('react');
  const {renderToStaticMarkup} = await import('react-dom/server');
  const {PersonalizationSettings} = await server.ssrLoadModule('/src/components/shared/PersonalizationSettings.tsx');
  const html = renderToStaticMarkup(createElement(PersonalizationSettings, {
-  colors:{diffAddColor:'#216bc8', diffRemoveColor:null},ready:true,error:'',onChange:()=>{},
+  colors:{diffAddColor:'#216bc8', diffRemoveColor:null, lightPalette:null, darkPalette:null},ready:true,error:'',onChange:()=>{},
  }));
  assert.doesNotMatch(html, /<input[^>]*type="color"/);
  assert.match(html, /<button[^>]*class="diff-color-swatch"[^>]*aria-haspopup="dialog"[^>]*aria-label="Choose color for added lines"/);
  assert.match(html, /aria-label="Hex color for removed lines"/);
  assert.match(html, /Reset diff colors/);
+ assert.match(html, /Choose background color/);
+ assert.match(html, /Choose primary color/);
+ assert.match(html, /Choose accent color/);
+ assert.match(html, /Interface preview/);
+ assert.equal((html.match(/class="theme-palette-sample"/g) ?? []).length, 3);
+ assert.match(html, /Apply colors/);
  assert.match(html, /agent-diff-remove/);
  assert.match(html, /agent-diff-add/);
 });

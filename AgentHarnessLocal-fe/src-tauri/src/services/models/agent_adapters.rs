@@ -9,7 +9,7 @@ use crate::{
         AGENT_TOOL_CONTENT_BYTES, MODEL_CHAT_CONTEXT_BYTES,
         MODEL_CHAT_RESPONSE_BYTES, MODEL_CHAT_TOKENS, MODEL_FIELD_LIMIT,
     },
-    services::{agent_types::{ModelToolReply, ModelTurn, ToolCall}, code_mode},
+    services::{agent_types::{ModelToolReply, ModelTurn, ToolCall}, tool_catalog},
 };
 use serde_json::{json, Value};
 use std::{
@@ -22,6 +22,9 @@ pub fn invalid() -> ProbeError {
         "invalid_response",
         "The model returned an invalid native tool response.",
     )
+}
+fn invalid_tool_arguments() -> ProbeError {
+    ProbeError::new("invalid_tool_arguments", "The model returned a malformed tool call. This batch was not executed.")
 }
 pub(super) fn incomplete_tool_batch() -> ProbeError {
     ProbeError::new("incomplete_tool_batch", "The model stopped before completing its tool calls. None in this batch ran.")
@@ -36,6 +39,20 @@ pub fn tool_id() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     format!("ollama_{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
+pub(super) fn turn_definitions(turns: &[ModelTurn], code_mode: bool) -> Vec<Value> {
+    let Some(root) = turns.first() else { return Vec::new() };
+    if root.discovered_tools.is_empty() {
+        return Vec::new();
+    }
+    let mut tools = definitions(code_mode);
+    tools.retain(|tool| tool["name"].as_str().is_some_and(|name| root.discovered_tools.contains(name)));
+    if turns.first().and_then(|turn| turn.project_selected) == Some(false) {
+        tools.retain(|tool| tool["name"].as_str().is_some_and(|name|
+            tool_catalog::is_lookup(name) || crate::services::web_research::is_tool(name)
+                || name == crate::services::task_intent::TOOL));
+    }
+    tools
+}
 pub(super) fn definitions(code_mode: bool) -> Vec<Value> {
     let script = code_mode.then(|| json!({
             "name":"code_mode", "description":"Run Python or Java in an offline, read-only project box. Python exposes list_files, search_files, read_file and parallel. Java expects one source file with a public static void main(String[] args) method and uses java.nio.file to inspect /workspace. Return compact results on stdout. Call native edit_file for targeted changes, write_file for new files, or create_directory under the chat approval policy.",
@@ -49,9 +66,13 @@ pub(super) fn definitions(code_mode: bool) -> Vec<Value> {
      ("copy_file", "Copy one regular file directly within the project to a new destination. Use project-relative source and destination paths. Does not overwrite and requires no file contents in the request.", vec!["source", "destination"]),
      ("create_directory", "Create a project directory whose parent already exists, subject to the current approval mode", vec!["path"]),
      ("delete_file", "Delete a regular project file, subject to the current approval mode", vec!["path"]),
-     ("run_command", "Run a command in an offline project copy, subject to the current approval mode", vec!["command", "shell"])]
+     ("run_command", "Run a command in an offline project copy, subject to the current approval mode", vec!["command", "shell"]),
+     ("web_search", "Find public sources. Titles and snippets are leads, not evidence. For facts, read each relevant source with web_fetch, web_api for structured data or web_browser for dynamic pages. Check each requested item, data date and units. Use source web or wikipedia. Group independent searches in Code Mode.", vec!["query"]),
+     ("web_api", "GET public HTTPS JSON, RSS or Atom. Use a current quote endpoint for live prices. Include currency, timestamp and source.", vec!["url"]),
+     ("web_browser", "Render a public HTTPS page with JavaScript in an isolated browser when static content is insufficient. No login or challenge bypass.", vec!["url"]),
+     ("web_inspect", "Read the title and headings of a selected public web page. Use the heading ids to select a section for web_fetch.", vec!["url"]),
+     ("web_fetch", "Read the relevant text of one public HTTPS page. Use a URL from search results or provided by the user. Pass section_id from web_inspect or a short optional focus phrase to read the most relevant section. In Code Mode, emit consecutive web_fetch calls together for independent pages.", vec!["url"])]
     .into_iter()
-    .filter(|(name, _, _)| !code_mode || code_mode::allows_tool(name))
     .map(|(name, description, required)| {
         let mut properties: serde_json::Map<String,Value> = required.iter().map(|key| (key.to_string(), if *key == "shell" {json!({"type":"string","enum":["bash","powershell"]})} else {json!({"type":"string"})})).collect();
         if name == "read_file" {
@@ -60,35 +81,55 @@ pub(super) fn definitions(code_mode: bool) -> Vec<Value> {
             }
         } else if name == "edit_file" {
             properties.insert("replace_all".into(), json!({"type":"boolean"}));
+        } else if name == "web_search" {
+            properties.insert("source".into(), json!({"type":"string","enum":["web","wikipedia"]}));
+        } else if name == "web_fetch" {
+            properties.insert("focus".into(), json!({"type":"string","maxLength":160}));
+            properties.insert("section_id".into(), json!({"type":"string","maxLength":200}));
         }
-        let strict = !matches!(name, "read_file" | "edit_file");
+        let strict = !matches!(name, "read_file" | "edit_file" | "web_fetch" | "web_search");
         json!({"name":name,"description":description,"strict":strict,"parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
     });
-    script.into_iter().chain(native).collect()
+    script.into_iter().chain(native).chain(std::iter::once(crate::services::task_intent::definition())).chain(tool_catalog::definitions()).collect()
 }
 // Validate again after assembly: streaming syntax is not an execution authority.
 pub fn validate_calls(calls: &[ToolCall]) -> Result<(), ProbeError> {
     let mut ids = HashSet::new();
-    for call in calls {
+    for (index,call) in calls.iter().enumerate() {
+        let rejected = || {
+            super::tool_diagnostic::reject(call,index,calls.len(),false);
+            invalid()
+        };
         if call.id.is_empty()
             || call.id.len() > MODEL_FIELD_LIMIT
             || call.id.chars().any(char::is_control)
             || !ids.insert(call.id.as_str())
         {
+            super::tool_diagnostic::reject(call,index,calls.len(),true);
             return Err(invalid());
+        }
+        if tool_catalog::is_lookup(&call.name) {
+            if !tool_catalog::valid(&call.name,&call.arguments) { return Err(rejected()); }
+            continue;
+        }
+        if call.name == crate::services::task_intent::TOOL {
+            crate::services::task_intent::TaskIntent::parse(&call.arguments).ok_or_else(rejected)?;
+            continue;
         }
         let keys: &[&str] = match call.name.as_str() {
             "list_files" | "read_file" | "delete_file" | "create_directory" => &["path"],
             "search_files" => &["path", "query"],
+            "web_search" => &["query"],
+            "web_fetch" | "web_inspect" | "web_api" | "web_browser" => &["url"],
             "write_file" => &["path", "content"],
             "edit_file" => &["path", "old_string", "new_string"],
             "copy_file" => &["source", "destination"],
             "code_mode" if call.arguments.get("language").is_some() => &["language", "code"],
             "code_mode" => &["code"],
             "run_command" => &["command", "shell"],
-            _ => return Err(invalid()),
+            _ => return Err(rejected()),
         };
-        let args = call.arguments.as_object().ok_or_else(invalid)?;
+        let args = call.arguments.as_object().ok_or_else(rejected)?;
         if keys
                 .iter()
                 .any(|key| !args.get(*key).is_some_and(Value::is_string))
@@ -99,21 +140,24 @@ pub fn validate_calls(calls: &[ToolCall]) -> Result<(), ProbeError> {
                 match (call.name.as_str(), key.as_str()) {
                     ("read_file", "offset" | "limit") => !value.as_u64().is_some_and(|n| n > 0 && usize::try_from(n).is_ok()),
                     ("edit_file", "replace_all") => !value.is_boolean(),
+                    ("web_search", "source") => !matches!(value.as_str(), Some("web" | "wikipedia")),
+                    ("web_fetch", "focus") => !value.as_str().is_some_and(|term| term.chars().count() <= 160),
+                    ("web_fetch", "section_id") => !value.as_str().is_some_and(|id| !id.is_empty() && id.chars().count() <= 200),
                     _ => true,
                 }
             })
         {
-            return Err(invalid());
+            return Err(rejected());
         }
         if call.name == "code_mode"
             && args.get("language").is_some_and(|language| !matches!(language.as_str(), Some("python" | "java")))
         {
-            return Err(invalid());
+            return Err(rejected());
         }
         if call.name == "run_command"
             && !matches!(args["shell"].as_str(), Some("bash" | "powershell"))
         {
-            return Err(invalid());
+            return Err(rejected());
         }
         if serde_json::to_vec(&call.arguments)
             .map_err(|_| invalid())?
@@ -176,7 +220,9 @@ pub fn validate_reply(
             }
         }
     }
-    validate_calls(&reply.calls)?;
+    validate_calls(&reply.calls).map_err(|e| {
+        if e.code == "invalid_response" { invalid_tool_arguments() } else { e }
+    })?;
     if let Some(blocks) = &reply.provider_blocks {
         validate_provider_blocks(blocks, &reply.calls)?;
     }
@@ -197,6 +243,7 @@ pub fn validate_reply(
                 "The model stopped after thinking without answering or calling a tool.",
             ));
         }
+        super::response_diagnostic::parser("No non-empty content or tool_calls in the response");
         return Err(invalid());
     }
     Ok(reply)
@@ -217,6 +264,7 @@ pub(super) fn body_for_mode(
     thinking: bool,
     code_mode: bool,
 ) -> Result<Value, ProbeError> {
+    let gemini = protocol == Protocol::OpenAi && chat_adapters::is_gemini_flash_lite(endpoint);
     let mut total = 0usize;
     for turn in messages {
         if !matches!(turn.role.as_str(), "system" | "user" | "assistant" | "tool")
@@ -252,6 +300,14 @@ pub(super) fn body_for_mode(
                 )
         };
         total = total.saturating_add(turn_bytes);
+        if !turn.gemini_tool_signatures.is_empty() {
+            if !gemini || turn.role != "assistant" || !turn.gemini_tool_signatures.keys().all(|id| {
+                turn.tool_calls.iter().any(|call| &call.id == id)
+            }) {
+                return Err(invalid());
+            }
+            total = total.saturating_add(serde_json::to_vec(&turn.gemini_tool_signatures).map_err(|_| invalid())?.len());
+        }
         if total > MODEL_CHAT_CONTEXT_BYTES {
             return Err(ProbeError::new(
                 "context_too_large",
@@ -259,7 +315,8 @@ pub(super) fn body_for_mode(
             ));
         }
     }
-    let tools = definitions(code_mode);
+    let tools = turn_definitions(messages, code_mode);
+    let has_tools = !tools.is_empty();
     let mut wire = Vec::<Value>::new();
     let mut system = Vec::new();
     for turn in messages {
@@ -317,7 +374,15 @@ pub(super) fn body_for_mode(
             }
             if !turn.tool_calls.is_empty() {
                 message["tool_calls"]=Value::Array(turn.tool_calls.iter().enumerate().map(|(index,call)| {
-                    if protocol==Protocol::OpenAi {json!({"id":call.id,"type":"function","function":{"name":call.name,"arguments":call.arguments.to_string()}})} else {json!({"function":{"index":index,"name":call.name,"arguments":call.arguments}})}
+                    if protocol == Protocol::OpenAi {
+                        let mut wire_call = json!({"id":call.id,"type":"function","function":{"name":call.name,"arguments":call.arguments.to_string()}});
+                        if let Some(signature) = turn.gemini_tool_signatures.get(&call.id) {
+                            wire_call["extra_content"] = json!({"google":{"thought_signature":signature}});
+                        }
+                        wire_call
+                    } else {
+                        json!({"function":{"index":index,"name":call.name,"arguments":call.arguments}})
+                    }
                 }).collect());
             }
             if turn.role == "tool" {
@@ -333,31 +398,37 @@ pub(super) fn body_for_mode(
     let mut value = json!({"model":endpoint.model_id,"messages":wire,"stream":true});
     if protocol == Protocol::Anthropic {
         value["system"] = json!(system.join("\n\n"));
-        value["tools"] = json!(tools
-            .into_iter()
-            .map(|mut tool| {
-                let schema = tool.as_object_mut().unwrap().remove("parameters").unwrap();
-                tool["input_schema"] = schema;
-                tool
-            })
-            .collect::<Vec<_>>());
-        value["tool_choice"] = json!({"type":"auto"});
+        if has_tools {
+            value["tools"] = json!(tools
+                .into_iter()
+                .map(|mut tool| {
+                    let schema = tool.as_object_mut().unwrap().remove("parameters").unwrap();
+                    tool["input_schema"] = schema;
+                    tool
+                })
+                .collect::<Vec<_>>());
+            value["tool_choice"] = json!({"type":"auto"});
+        }
         value["max_tokens"] = json!(MODEL_CHAT_TOKENS);
         if thinking {
             value["thinking"] = json!({"type":"adaptive"});
         }
     } else {
-        value["tools"] = json!(tools
-            .into_iter()
-            .map(|mut tool| {
-                if protocol == Protocol::Ollama {
-                    tool.as_object_mut().unwrap().remove("strict");
-                }
-                json!({"type":"function","function":tool})
-            })
-            .collect::<Vec<_>>());
+        if has_tools {
+            value["tools"] = json!(tools
+                .into_iter()
+                .map(|mut tool| {
+                    if protocol == Protocol::Ollama {
+                        tool.as_object_mut().unwrap().remove("strict");
+                    }
+                    json!({"type":"function","function":tool})
+                })
+                .collect::<Vec<_>>());
+            if protocol == Protocol::OpenAi {
+                value["tool_choice"] = json!("auto");
+            }
+        }
         if protocol == Protocol::OpenAi {
-            value["tool_choice"] = json!("auto");
             value["max_tokens"] = json!(MODEL_CHAT_TOKENS);
             chat_adapters::apply_openai_thinking(&mut value, endpoint, thinking);
         } else {
@@ -377,15 +448,15 @@ impl<'de> serde::Deserialize<'de> for UniqueArguments {
         impl<'de> serde::de::Visitor<'de> for ArgumentsVisitor {
             type Value = UniqueArguments;
             fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("an object of unique string arguments")
+                formatter.write_str("an object with unique argument names")
             }
             fn visit_map<M: serde::de::MapAccess<'de>>(
                 self,
                 mut map: M,
             ) -> Result<Self::Value, M::Error> {
                 let mut values = serde_json::Map::new();
-                while let Some((key, value)) = map.next_entry::<String, String>()? {
-                    if values.insert(key, Value::String(value)).is_some() {
+                while let Some((key, value)) = map.next_entry::<String, Value>()? {
+                    if values.insert(key, value).is_some() {
                         return Err(serde::de::Error::custom("duplicate tool argument"));
                     }
                 }
@@ -402,14 +473,40 @@ pub fn parse_arguments(value: &Value, string_required: bool) -> Result<Value, Pr
         }
         serde_json::from_str::<UniqueArguments>(text)
             .map(|args| args.0)
-            .map_err(|_| invalid())
+            .map_err(|e| { super::response_diagnostic::parser(e); invalid_tool_arguments() })
     } else if !string_required && value.is_object() {
         Ok(value.clone())
     } else {
         Err(invalid())
     }
 }
+pub(super) fn gemini_tool_signature(call: &Value) -> Option<&str> {
+    call.pointer("/extra_content/google/thought_signature")
+        .and_then(Value::as_str)
+        .filter(|signature| !signature.is_empty())
+}
+
+pub(super) fn complete_openai_call(call: &Value) -> Result<ToolCall, ProbeError> {
+    if call["type"] != "function" {
+        return Err(invalid());
+    }
+    Ok(ToolCall {
+        id: call["id"].as_str().filter(|id| !id.is_empty()).ok_or_else(invalid)?.into(),
+        name: call.pointer("/function/name").and_then(Value::as_str).ok_or_else(invalid)?.into(),
+        arguments: parse_arguments(&call["function"]["arguments"], true)?,
+    })
+}
+
+#[cfg(test)]
 pub fn reply(protocol: Protocol, value: &Value) -> Result<ModelToolReply, ProbeError> {
+    reply_for_provider(protocol, value, false)
+}
+
+pub(super) fn reply_for_provider(
+    protocol: Protocol,
+    value: &Value,
+    gemini: bool,
+) -> Result<ModelToolReply, ProbeError> {
     let mut result = ModelToolReply::default();
     match protocol {
         Protocol::OpenAi | Protocol::Ollama => {
@@ -422,7 +519,7 @@ pub fn reply(protocol: Protocol, value: &Value) -> Result<ModelToolReply, ProbeE
                 ) {
                     return Err(invalid());
                 }
-                value.pointer("/choices/0/message").ok_or_else(invalid)?
+                value.pointer("/choices/0/message").ok_or_else(|| {super::response_diagnostic::parser("Missing choices[0].message"); invalid()})?
             } else {
                 if value["done"] != true {
                     return Err(invalid());
@@ -430,6 +527,7 @@ pub fn reply(protocol: Protocol, value: &Value) -> Result<ModelToolReply, ProbeE
                 value.get("message").ok_or_else(invalid)?
             };
             if message["role"] != "assistant" {
+                super::response_diagnostic::parser("Expected message.role=assistant");
                 return Err(invalid());
             }
             if protocol == Protocol::OpenAi {
@@ -443,32 +541,19 @@ pub fn reply(protocol: Protocol, value: &Value) -> Result<ModelToolReply, ProbeE
             if let Some(calls) = message.get("tool_calls").filter(|v| !v.is_null()) {
                 let calls = calls.as_array().ok_or_else(invalid)?;
                 for call in calls {
-                    if protocol == Protocol::OpenAi && call["type"] != "function" {
-                        return Err(invalid());
-                    }
-                    let id = if protocol == Protocol::Ollama {
-                        call.get("id")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                            .unwrap_or_else(tool_id)
+                    if protocol == Protocol::OpenAi {
+                        let parsed = complete_openai_call(call)?;
+                        if let Some(signature) = gemini.then(|| gemini_tool_signature(call)).flatten() {
+                            result.gemini_tool_signatures.insert(parsed.id.clone(), signature.into());
+                        }
+                        result.calls.push(parsed);
                     } else {
-                        call.get("id")
-                            .and_then(Value::as_str)
-                            .ok_or_else(invalid)?
-                            .into()
-                    };
-                    result.calls.push(ToolCall {
-                        id,
-                        name: call
-                            .pointer("/function/name")
-                            .and_then(Value::as_str)
-                            .ok_or_else(invalid)?
-                            .into(),
-                        arguments: parse_arguments(
-                            &call["function"]["arguments"],
-                            protocol == Protocol::OpenAi,
-                        )?,
-                    });
+                        result.calls.push(ToolCall {
+                            id: call["id"].as_str().map(str::to_string).unwrap_or_else(tool_id),
+                            name: call.pointer("/function/name").and_then(Value::as_str).ok_or_else(invalid)?.into(),
+                            arguments: parse_arguments(&call["function"]["arguments"], false)?,
+                        });
+                    }
                 }
             }
         }
@@ -522,3 +607,19 @@ pub fn reply(protocol: Protocol, value: &Value) -> Result<ModelToolReply, ProbeE
 #[cfg(test)]
 #[path = "agent_protocol_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn web_tools_are_available_in_both_agent_modes() {
+    for code_mode in [false, true] {
+        let tools = definitions(code_mode);
+        for (name, field) in [("web_search", "query"), ("web_fetch", "url")] {
+            assert!(tools.iter().any(|tool| tool["name"] == name && tool["parameters"]["required"] == json!([field])));
+            assert!(validate_calls(&[ToolCall {
+                id: "web-test".into(),
+                name: name.into(),
+                arguments: json!({(field): "example"}),
+            }]).is_ok());
+        }
+    }
+}

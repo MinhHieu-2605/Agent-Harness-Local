@@ -8,13 +8,14 @@ import remarkGfm from 'remark-gfm';
 import {CHAT_MARKDOWN_MAX_CHARACTERS} from '../../config/chatMarkdown.config';
 import {markdownCode} from '../../core/utils/markdownCode.util';
 import {ChatCodeBlock} from './ChatCodeBlock';
+import {ChatSourceLink} from './ChatSourceLink';
 interface CodeActions {runDisabledReason?:string;onCopy?:(text:string)=>Promise<void>;onRun?:(code:string,language:string)=>Promise<CodeRunHandle>;}
 const CodeActionsContext=createContext<CodeActions>({});
 function MarkdownPre({node}:{node?:Element}){const actions=useContext(CodeActionsContext);return <ChatCodeBlock {...markdownCode(node)} {...actions}/>;}
 const COMPONENTS:Components={
  pre:MarkdownPre,
  code:({children})=><code className="chat-inline-code">{children}</code>,
- a:({href,children})=>href?<a href={href} target="_blank" rel="noopener noreferrer">{children}</a>:<span>{children}</span>,
+ a:({href,children})=><ChatSourceLink href={href}>{children}</ChatSourceLink>,
  img:({alt})=><span>{alt}</span>,
  table:({children})=><div className="chat-markdown-table"><table>{children}</table></div>,
 };

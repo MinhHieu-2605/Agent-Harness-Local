@@ -15,7 +15,7 @@ const WINDOW_OPTIONS = {
   minWidth: 720,
   minHeight: 480,
   title: 'Apex Local',
-  backgroundColor: '#20242B',
+  backgroundColor: '#201D2B',
   icon: path.join(__dirname, '..', 'src-tauri', 'icons', 'icon.png'),
   show: false,
   webPreferences: {

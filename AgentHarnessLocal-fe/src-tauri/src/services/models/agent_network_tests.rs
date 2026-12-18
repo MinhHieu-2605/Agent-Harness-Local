@@ -53,6 +53,7 @@ async fn sends_native_tools_to_each_fake_provider() {
             &[ModelTurn {
                 role: "user".into(),
                 content: "list".into(),
+                discovered_tools: ["copy_file","web_search","web_fetch","web_api","web_browser","edit_file"].map(String::from).into(),
                 ..Default::default()
             }],
             false,
@@ -64,7 +65,7 @@ async fn sends_native_tools_to_each_fake_provider() {
         assert_eq!(result.calls[0].name, "list_files");
         let requests = handle.join().unwrap();
         let tools = requests[0]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 9);
+        assert_eq!(tools.len(), 6);
         let schema_for = |name: &str| tools.iter().find_map(|tool| {
             let (tool_name, schema) = if protocol == "anthropic" {
                 (&tool["name"], &tool["input_schema"])
@@ -74,6 +75,9 @@ async fn sends_native_tools_to_each_fake_provider() {
             (tool_name == name).then_some(schema)
         }).unwrap();
         assert_eq!(schema_for("copy_file")["required"], json!(["source", "destination"]));
+        assert_eq!(schema_for("web_search")["required"], json!(["query"]));
+        assert_eq!(schema_for("web_fetch")["required"], json!(["url"]));
+        for name in ["web_api", "web_browser"] { assert_eq!(schema_for(name)["required"], json!(["url"])); }
         let edit = schema_for("edit_file");
         assert_eq!(edit["required"], json!(["path", "old_string", "new_string"]));
         assert_eq!(edit["properties"]["replace_all"]["type"], "boolean");
@@ -277,4 +281,111 @@ async fn live_ollama_preflight_checks_saved_model_protocol() {
     println!("{json}");
     assert_eq!(json.as_array().unwrap().len(), 3);
     assert!(json.as_array().unwrap().iter().all(|item| item["latencyMs"].is_u64()));
+}
+
+#[tokio::test]
+async fn gemini_indexless_tool_call_replays_signature_with_tool_result() {
+    let call = json!({"choices":[{"index":0,"delta":{"tool_calls":[{
+        "id":"function-call-42","type":"function",
+        "function":{"name":"list_files","arguments":"{\"path\":\".\"}"},
+        "extra_content":{"google":{"thought_signature":"fixture-signature"}}
+    }]}}]});
+    let end = json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]});
+    let answer = json!({"choices":[{"index":0,"delta":{"content":"Found verified.txt."},"finish_reason":"stop"}]});
+    let (url, server) = server(vec![
+        ("200 OK","text/event-stream",format!("data: {call}\n\ndata: {end}\n\n")),
+        ("200 OK","text/event-stream",format!("data: {answer}\n\n")),
+    ]);
+    let mut endpoint = endpoint("openai","https://generativelanguage.googleapis.com/v1beta/openai".into());
+    endpoint.model_id = "gemini-3.1-flash-lite".into();
+    let mut messages = vec![ModelTurn{role:"user".into(),content:"List the files.".into(),..Default::default()}];
+    let client = reqwest::Client::new();
+    let protocol = Protocol::OpenAi;
+    let body = agent_adapters::body(protocol,&endpoint,&messages,true).unwrap();
+    let first = post_with_fallbacks(&client,&endpoint,protocol,url.parse().unwrap(),body,true,|_|{}).await.unwrap();
+    assert_eq!(first.calls[0].name, "list_files");
+    assert_eq!(first.calls[0].arguments, json!({"path":"."}));
+    messages.push(ModelTurn{
+        role:"assistant".into(),tool_calls:first.calls,gemini_tool_signatures:first.gemini_tool_signatures,..Default::default()
+    });
+    messages.push(ModelTurn{
+        role:"tool".into(),tool_call_id:Some("function-call-42".into()),tool_name:Some("list_files".into()),
+        content:"verified.txt".into(),..Default::default()
+    });
+    let body = agent_adapters::body(protocol,&endpoint,&messages,true).unwrap();
+    let second = post_with_fallbacks(&client,&endpoint,protocol,url.parse().unwrap(),body,true,|_|{}).await.unwrap();
+    assert_eq!(second.content, "Found verified.txt.");
+    let requests = server.join().unwrap();
+    assert_eq!(requests[1]["messages"][1]["tool_calls"][0]["extra_content"]["google"]["thought_signature"], "fixture-signature");
+    assert_eq!(requests[1]["messages"][2]["tool_call_id"], "function-call-42");
+    assert_eq!(requests[1]["messages"][2]["content"], "verified.txt");
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured Gemini test key and a live API call"]
+async fn live_gemini_catalog_then_text() {
+    let mut endpoint = endpoint("openai", "https://generativelanguage.googleapis.com/v1beta/openai".into());
+    endpoint.model_id = "gemini-3.1-flash-lite".into();
+    endpoint.connection.auth = "bearer".into();
+    endpoint.connection.api_key = std::env::var("APEX_GEMINI_TEST_KEY").unwrap();
+    let mut turns = vec![ModelTurn {
+        role:"user".into(),
+        content:"Call read_tool_catalog once with branch web. Then respond with the name of the search tool from that catalog. Do not run a web search.".into(),
+        ..Default::default()
+    }];
+    let first = send_stream(&endpoint, &turns, true, |_| {}).await.unwrap();
+    assert_eq!(first.calls.len(), 1);
+    let call = first.calls[0].clone();
+    assert_eq!(call.name, "read_tool_catalog");
+    assert_eq!(call.arguments, json!({"branch":"web"}));
+    let result = crate::services::tool_catalog::lookup(&call.name,&call.arguments, false,true);
+    turns.push(ModelTurn {
+        role:"assistant".into(),tool_calls:first.calls,gemini_tool_signatures:first.gemini_tool_signatures,
+        ..Default::default()
+    });
+    turns.push(ModelTurn {
+        role:"tool".into(),tool_name:Some(call.name),tool_call_id:Some(call.id),
+        content:result.to_string(),..Default::default()
+    });
+    let reply = send_stream(&endpoint, &turns, true, |_| {}).await.unwrap();
+    assert!(reply.content.contains("web_search"));
+}
+
+#[tokio::test]
+async fn model_diagnostic_records_broken_sse_and_preserves_parser_location() {
+    use super::super::response_diagnostic;
+    let (url,wire)=server(vec![("200 OK","text/event-stream","data: {\"choices\": [}\n\n".to_owned())]);
+    let endpoint=endpoint("openai",url);
+    let turns=[ModelTurn{role:"user".into(),content:"test".into(),..Default::default()}];
+    let (result,trace)=response_diagnostic::capture(send_stream(&endpoint,&turns,false,|_|{})).await;
+    let error=result.err().unwrap();
+    assert_eq!(error.code,"invalid_response");
+    let info=trace.diagnose(&error,"test",0,true);
+    assert!(info.metadata.contains("line 1 column"));
+    assert_eq!(info.raw,"data: {\"choices\": [}\n\n");
+    wire.join().unwrap();
+}
+
+#[tokio::test]
+async fn model_http_status_controls_diagnostic_and_retry() {
+    use super::super::response_diagnostic;
+    for (status, code, retry) in [
+        ("402 Payment Required", "payment_required", false),
+        ("503 Service Unavailable", "service_unavailable", true),
+        ("429 Too Many Requests", "rate_limit", false),
+        ("599 Unknown", "http", false),
+    ] {
+        let (url, wire) = server(vec![(status, "application/json", r#"{"error":"fixture"}"#.into())]);
+        let endpoint = endpoint("openai", url);
+        let turns = [ModelTurn { role:"user".into(), content:"test".into(), ..Default::default() }];
+        let (result, trace) = response_diagnostic::capture(send_stream(&endpoint, &turns, false, |_| {})).await;
+        let error = result.err().unwrap();
+        assert_eq!(error.code, code);
+        let info = trace.diagnose(&error, "test", 0, true);
+        let meta: serde_json::Value = serde_json::from_str(&info.metadata).unwrap();
+        assert_eq!(meta["http_status"], status[..3].parse::<u16>().unwrap());
+        assert_eq!(meta["retrying"], retry);
+        assert!(info.raw.contains("fixture"));
+        wire.join().unwrap();
+    }
 }

@@ -3,7 +3,7 @@ import type {PreviewModelReply,TestConnection,TestModel,TestModelPreflight} from
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Các hợp đồng UI/native dùng chung ===
 import type { FrameRate } from './appearance.config';
 import type { TerminalBridge } from './terminal.config';
-import type { BrowserRequest, BrowserSnapshot } from './browser.config';
+import type { BrowserOwnerChange, BrowserRequest, BrowserSnapshot } from './browser.config';
 import type { StoredSession, StorageBootstrap, StorageState } from './storage.config';
 import type { ProjectSourceLine } from './projectAnalysis.config';
 import type { ColabMcpStatus } from './colab.config';
@@ -126,7 +126,9 @@ export interface DesktopBridge {
   colabStatus?:()=>Promise<ColabMcpStatus>;
   checkColabModel?:()=>Promise<ColabMcpStatus>;
   onOpenModelSettings?:(callback:(focusColab:boolean)=>void)=>()=>void;
-  onBrowserOwnerChanged?: (callback: (detached:boolean)=>void) => ()=>void;
+  onBrowserOwnerChanged?: (callback: (change: BrowserOwnerChange)=>void) => ()=>void;
+  openBrowserSource?: (url: string) => Promise<void>;
+  captureBrowserPage?: (url: string) => Promise<{ title: string; url: string; text: string }>;
   browserControl?: (request: BrowserRequest) => Promise<BrowserSnapshot | null>;
   getSystemTheme?: () => Promise<'light' | 'dark'>;
   onSystemThemeChanged?: (callback: () => void) => () => void;

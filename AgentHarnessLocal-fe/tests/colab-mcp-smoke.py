@@ -92,7 +92,7 @@ async def smoke(*notebook_args, reject_cell=False, test_model=False):
                     (None, "APEX_COLAB_NEEDS_MODEL", "needsModel", ""),
                     (None, "APEX_COLAB_READY", "ready", ""),
                     (model_request, "APEX_COLAB_ANSWER:" + base64.b64encode(answer.encode()).decode(), "ready", answer),
-                    (model_request, "APEX_COLAB_CONTEXT_LIMIT", "contextLimit", ""),
+                    ({k: v for k, v in model_request.items() if k != "tools"}, "APEX_COLAB_CONTEXT_LIMIT", "contextLimit", ""),
                 ]
                 for turns, output, state, expected_answer in scenarios:
                     worker.stdin.write(json.dumps({"request": turns, "timeoutSeconds": None}).encode() + b"\n")
@@ -105,7 +105,7 @@ async def smoke(*notebook_args, reject_cell=False, test_model=False):
                         payload = base64.b64encode(json.dumps(turns).encode()).decode()
                         assert payload in program
                         assert turns["messages"][0]["content"] not in program
-                        assert "tools=_apex_request['tools']" in program
+                        assert "tools=_apex_request.get('tools')" in program
                         assert "enable_thinking=_apex_request['thinking']" in program
                         assert "truncation=True" not in program
                         probe = next(node for node in ast.walk(ast.parse(program))

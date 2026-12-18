@@ -5,6 +5,39 @@
   let browserStage='before browser';
   try {
     const boot = await invoke('storage_bootstrap');
+    if (boot.settings.smokeBrowserUrl === 'chat-source-close') {
+      const waitUntil = async check => {
+        for (let i=0; i<200; i++) {
+          if (await check()) return;
+          await new Promise(resolve=>setTimeout(resolve,50));
+        }
+        throw Error('Timed out at '+browserStage);
+      };
+      const state = () => invoke('browser_control',{request:{action:'state'}});
+      const chat = () => document.querySelector('#workspace-chat-view')?.hidden === false;
+      await waitUntil(chat);
+      for (const action of ['close', 'os-close']) {
+        browserStage='open source for '+action;
+        await invoke('browser_open_source',{url:'https://example.org/'});
+        await waitUntil(async()=>{const s=await state();return s.detached && s.visible;});
+        await new Promise(resolve=>setTimeout(resolve,500));
+        browserStage='close source using '+action;
+        await invoke('smoke_browser_action',{action});
+        await waitUntil(async()=>!(await state()).detached);
+        await new Promise(resolve=>setTimeout(resolve,300));
+        const after=await state();
+        assert(chat() && !after.hasPage && !after.visible && after.tabs.every(t=>!t.url), 'source survived close or covered chat');
+      }
+      document.querySelector('button[aria-controls="workspace-browser-view"]').click();
+      await waitUntil(()=>!chat());
+      await invoke('browser_control',{request:{action:'detach'}});
+      await waitUntil(async()=>(await state()).detached);
+      await invoke('smoke_browser_action',{action:'close'});
+      await waitUntil(async()=>!(await state()).detached);
+      assert(!chat(),'manual detach must return to Browser');
+      await invoke('smoke_finish',{result:{ok:true,chatSourceClose:true}});
+      return;
+    }
     assert(boot.sessions.length === 1 && !('draft' in boot.sessions[0]), 'bootstrap must contain metadata only');
     const saved = await invoke('storage_load_session', { id: 'smoke-session' });
     assert(saved.draft === 'Native restart persistence' || saved.draft === 'Seed draft', 'stored draft');

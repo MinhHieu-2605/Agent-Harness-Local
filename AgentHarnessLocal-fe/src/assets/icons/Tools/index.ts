@@ -14,7 +14,7 @@ import { ArchiveIcon } from './ArchiveIcon';
 import { WindowIcon } from './WindowIcon';
 import { CopyIcon } from './CopyIcon';
 import { BranchIcon } from './BranchIcon';
-import { ChatBubbleIcon } from './ChatBubbleIcon';
+import { ModelPreviewIcon } from './ModelPreviewIcon';
 import { NewChatIcon } from './NewChatIcon';
 import { SearchIcon } from './SearchIcon';
 import { PinIcon } from './PinIcon';
@@ -89,7 +89,7 @@ export const TOOL_ICONS = {
   'copy': { id: 'copy', component: CopyIcon },
   'branch': { id: 'branch', component: BranchIcon },
   'panel-right': { id: 'panel-right', component: PanelRightIcon },
-  'chat-bubble': { id: 'chat-bubble', component: ChatBubbleIcon },
+  'model-preview': { id: 'model-preview', component: ModelPreviewIcon },
   'new-chat': { id: 'new-chat', component: NewChatIcon },
   'search': { id: 'search', component: SearchIcon },
   'pin': { id: 'pin', component: PinIcon },

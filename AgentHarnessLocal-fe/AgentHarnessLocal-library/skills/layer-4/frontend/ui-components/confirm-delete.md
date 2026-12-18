@@ -1,8 +1,8 @@
-# Tầng 4 · Mẫu dùng ConfirmDeleteDialog
+# Layer 4 · ConfirmDeleteDialog example
 
-**Loại mục** · Dùng lại component có sẵn.
+**Item type** · Reuse an existing component.
 
-Nguồn dùng chung là [ConfirmDeleteDialog.tsx](../../../../../src/components/ui/ConfirmDeleteDialog.tsx). Import component này từ màn đang chỉnh sửa bằng đường dẫn phù hợp. Ví dụ dưới đây là phần JSX của màn quản lý phiên.
+The shared component is [ConfirmDeleteDialog.tsx](../../../../../src/components/ui/ConfirmDeleteDialog.tsx). Import it using the appropriate path from the screen you are editing. The JSX below comes from a chat management screen.
 
 ```tsx
 {pendingChat && (
@@ -14,4 +14,4 @@ Nguồn dùng chung là [ConfirmDeleteDialog.tsx](../../../../../src/components/
 )}
 ```
 
-`pendingChat` là phiên người dùng vừa chọn để xóa. `handleCancelDelete` xóa lựa chọn chờ xác nhận. `handleConfirmDelete` gọi luồng xóa hiện có với ID của phiên đã chọn. Khi áp dụng cho đối tượng khác, đặt nhãn xác nhận theo [hướng dẫn tầng 3](../../../layer-3/frontend/ui-components/delete-action.md).
+`pendingChat` holds the chat selected for deletion. `handleCancelDelete` clears the pending selection. `handleConfirmDelete` calls the existing deletion flow with the selected chat ID. For other item types, set confirmation labels according to the [layer 3 guide](../../../layer-3/frontend/ui-components/delete-action.md).

@@ -1,37 +1,37 @@
-# Tầng 3 · Phân loại file và ma trận import
+# Layer 3 · File placement and import matrix
 
-| Cấp | Thư mục | Trách nhiệm | Được import từ các thư mục khác trong `src/` |
+| Layer | Folder | Responsibility | Allowed imports from other folders in `src/` |
 | --- | --- | --- | --- |
-| 1 | `config/` | Hằng số, biến môi trường, cấu hình tĩnh. | Không có. |
-| 2 | `assets/` | Ảnh, icon, font và tài nguyên tĩnh. | Không có. |
-| 3 | `styles/` | Token, reset, style toàn cục, khai báo animation. Ưu tiên token đã có. | CSS và token nội bộ. |
-| 4 | `api/` | HTTP client, DTO, endpoint và hàm gửi/nhận dữ liệu. | `config/`. |
-| 5 | `core/` | Global state trong `stores/`, state và luồng tái sử dụng trong `hooks/`, nghiệp vụ trong `services/`, hàm thuần trong `utils/`. | `config/`, `api/`. |
-| 6 | `effects/` | Scroll, observer, feedback và tương tác DOM có cleanup. | `config/`, `core/utils/`. |
-| 7 | `components/` | UI nhận props. Linh kiện cơ bản ở `ui/`, khối tái sử dụng ở `shared/`. | `config/`, `assets/`, `styles/`, `core/utils/`, `effects/`. |
-| 8 | `layouts/` | Header, Sidebar, Footer, Outlet và bố cục chung. Luồng tải dữ liệu và xử lý form riêng thuộc màn hình con. | `config/`, `assets/`, `styles/`, `core/`, `effects/`, `components/`. |
-| 9 | `pages/` | Điều phối route, dữ liệu và giao diện của một màn hình. | Cấp 1–8. |
+| 1 | `config/` | Constants, environment variables, and static configuration. | None. |
+| 2 | `assets/` | Images, icons, fonts, and static resources. | None. |
+| 3 | `styles/` | Tokens, resets, global styles, and animation definitions. Prefer existing tokens. | Internal CSS and tokens. |
+| 4 | `api/` | HTTP clients, DTOs, endpoints, and functions for sending and receiving data. | `config/`. |
+| 5 | `core/` | Global state in `stores/`, reusable state and flows in `hooks/`, business logic in `services/`, and pure functions in `utils/`. | `config/`, `api/`. |
+| 6 | `effects/` | Scrolling, observers, feedback, and DOM interactions with cleanup. | `config/`, `core/utils/`. |
+| 7 | `components/` | UI driven by props. Place primitives in `ui/` and reusable blocks in `shared/`. | `config/`, `assets/`, `styles/`, `core/utils/`, `effects/`. |
+| 8 | `layouts/` | Header, Sidebar, Footer, Outlet, and shared layouts. Child screens handle their own data loading and forms. | `config/`, `assets/`, `styles/`, `core/`, `effects/`, `components/`. |
+| 9 | `pages/` | Coordinate routing, data, and UI for one screen. | Layers 1–8. |
 
-## Cây tài nguyên trong `assets/`
+## Asset folders under `assets/`
 
-| Thư mục con | Dùng cho |
+| Subfolder | Purpose |
 | --- | --- |
-| `icons/` | Icon chức năng và điều hướng, ví dụ `search.svg`. |
-| `logos/` | Logo, wordmark và biến thể thương hiệu, ví dụ `brand-dark.svg`. |
-| `images/` | Ảnh nội dung, ví dụ `product-preview.webp`. |
-| `backgrounds/` | Ảnh và họa tiết dùng làm nền, ví dụ `sign-in-pattern.svg`. Màu nền và gradient khai báo bằng CSS thuộc `styles/`. |
-| `illustrations/` | Hình minh họa onboarding, trang rỗng và trang lỗi. |
-| `fonts/` | File phông chữ và giấy phép đi kèm. Khai báo `@font-face` thuộc `styles/`. |
-| `audio/` | File âm thanh, ví dụ `notification.ogg`. |
-| `videos/` | Video tĩnh đóng gói cùng ứng dụng, ví dụ `intro.webm`. |
-| `locales/` | File dữ liệu bản dịch tĩnh, ví dụ `vi.json`. |
+| `icons/` | Action and navigation icons such as `search.svg`. |
+| `logos/` | Logos, wordmarks, and brand variants such as `brand-dark.svg`. |
+| `images/` | Content images such as `product-preview.webp`. |
+| `backgrounds/` | Background images and patterns such as `sign-in-pattern.svg`. CSS background colors and gradients belong in `styles/`. |
+| `illustrations/` | Illustrations for onboarding, empty states, and error pages. |
+| `fonts/` | Font files and their licenses. Keep `@font-face` declarations in `styles/`. |
+| `audio/` | Audio files such as `notification.ogg`. |
+| `videos/` | Static videos bundled with the app, such as `intro.webm`. |
+| `locales/` | Static translation data such as `vi.json`. |
 
-Tạo thư mục con khi có tài nguyên tương ứng. Logic phát âm thanh, chọn chủ đề hoặc đổi ngôn ngữ được đặt theo trách nhiệm ở các thư mục frontend khác.
+Create subfolders as assets become available. Place audio playback, theme selection, and language switching logic in the appropriate frontend layers according to responsibility.
 
-## Cách áp dụng
+## Applying the matrix
 
-1. Xác định trách nhiệm chính của từng file trước khi chọn vị trí. Với một màn hình mới, phân biệt phần điều phối route, logic dữ liệu và phần hiển thị.
-2. Kiểm tra import thực tế theo bảng. Ví dụ, `components/shared/OrderSummary.tsx` nhận dữ liệu qua props. `pages/checkout/CheckoutPage.tsx` gọi hook trong `core/`, hook có thể gọi `api/order.api.ts`.
-3. Khi hai page cần dùng chung, chuyển phần UI về `components/` hoặc phần logic về `core/` tùy trách nhiệm. Nếu một page vượt 300 dòng, tách theo cùng nguyên tắc.
+1. Identify each file's primary responsibility before placing it. For a new screen, separate route coordination, data logic, and presentation.
+2. Check actual imports against the table. For instance, `components/shared/OrderSummary.tsx` receives data through props. `pages/checkout/CheckoutPage.tsx` calls a hook in `core/`, which may call `api/order.api.ts`.
+3. When two pages share functionality, move UI into `components/` and logic into `core/` according to responsibility. Apply the same rule to split a page that exceeds 300 lines.
 
-[Cây mẫu cho màn Checkout](../../../layer-4/frontend/frontend-folder-architecture/checkout-folder-example.md)
+[Sample tree for the Checkout screen](../../../layer-4/frontend/frontend-folder-architecture/checkout-folder-example.md)

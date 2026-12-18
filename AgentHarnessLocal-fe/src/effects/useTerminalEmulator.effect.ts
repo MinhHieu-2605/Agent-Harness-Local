@@ -83,7 +83,7 @@ export function useTerminalEmulator({id,visible,readOnly,contentHeight=false,tri
       terminal=new Terminal({...TERMINAL_EMULATOR_OPTIONS,...(fitContent?{rows:1}:{}),fontFamily:css.getPropertyValue('--font-code').trim(),fontSize:parseFloat(css.getPropertyValue('--font-code-size')),scrollback:TERMINAL_SCROLLBACK,cursorBlink:!readOnly,disableStdin:readOnly,convertEol:false,allowProposedApi:false});fit=new FitAddon();terminal.loadAddon(fit);terminal.open(element);theme();
       listeners.push(terminal.onData(value=>{if(replaying)return;void write(id,new TextEncoder().encode(value)).catch(fail);}),terminal.onBinary(value=>{if(replaying)return;void write(id,Uint8Array.from(value,char=>char.charCodeAt(0))).catch(fail);}),terminal.onResize(({cols,rows})=>{if(!ready)return;clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>void resize(id,cols,rows).catch(fail),TERMINAL_RESIZE_DEBOUNCE_MS);}));
       listeners.push({dispose:bindTerminalClipboard(terminal,{readOnly,readClipboard,writeClipboard,onError:fail})});
-      observer=new ResizeObserver(measure);observer.observe(element);themeObserver=new MutationObserver(theme);themeObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});measure();void document.fonts.ready.then(()=>{if(!disposed)measure();});
+      observer=new ResizeObserver(measure);observer.observe(element);themeObserver=new MutationObserver(theme);themeObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-theme-palette']});measure();void document.fonts.ready.then(()=>{if(!disposed)measure();});
       if(!readOnly)terminal.focus();
       // ResizeObserver sẽ bắt đầu IO sau khi vùng vẽ có kích thước, kể cả lúc panel đang mở.
     }).catch(fail);

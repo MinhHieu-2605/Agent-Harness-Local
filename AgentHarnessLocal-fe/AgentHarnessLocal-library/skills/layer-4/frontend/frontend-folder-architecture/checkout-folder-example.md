@@ -1,6 +1,6 @@
-# Tầng 4 · Cây mẫu frontend web
+# Layer 4 · Sample web frontend tree
 
-Ví dụ phân bổ file cho màn Checkout. Chỉ thêm file của màn khi có trách nhiệm tương ứng.
+This example shows file placement for the Checkout screen. Add files only when the screen needs the corresponding functionality.
 
 <example type="good">
 
@@ -42,12 +42,12 @@ src/
 
 ```text
 CheckoutPage.tsx → useCheckout.hook.ts → order.api.ts → api.config.ts
-CheckoutPage.tsx → OrderSummary.tsx (nhận dữ liệu qua props)
-MainLayout.tsx   → Outlet (bọc route Checkout)
+CheckoutPage.tsx → OrderSummary.tsx (receives data through props)
+MainLayout.tsx   → Outlet (wraps the Checkout route)
 ```
 
 </example>
 
-Giữ khung layout dùng chung. Đưa trạng thái và thao tác của Checkout vào hook khi cần dùng lại hoặc tách trách nhiệm. Chọn lại tên feature, tên page và API theo tác vụ thật.
+Keep the shared layout. Move Checkout state and actions into a hook for reuse or separation of responsibilities. Choose feature, page, and API names that match the actual task.
 
-[Đối chiếu ma trận import](../../../layer-3/frontend/frontend-folder-architecture/file-placement-and-imports.md)
+[Check the import matrix](../../../layer-3/frontend/frontend-folder-architecture/file-placement-and-imports.md)

@@ -1,6 +1,6 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Xem trước bằng khung diff đang dùng trong chat ===
 import {useId, useState} from 'react';
-import type {DiffColors} from '../../config/appearance.config';
+import type {DiffColors, PalettePreferences} from '../../config/appearance.config';
 import {DEFAULT_DIFF_COLORS} from '../../config/appearance.config';
 import {DIFF_COLOR_FIELDS, DIFF_COLOR_PREVIEW} from '../../config/settings.config';
 import {normalizeHexInput} from '../../core/utils/appearance.util';
@@ -8,13 +8,14 @@ import {parseAgentDiff} from '../../core/utils/agentDiff.util';
 import {useTranslation} from '../../effects/useTranslation.effect';
 import {AgentDiffView} from './AgentDiffView';
 import {DiffColorDialog} from './DiffColorDialog';
+import {ThemePaletteSettings} from './ThemePaletteSettings';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: null trả về màu theo giao diện ===
 interface Props {
-  colors: DiffColors;
+  colors: DiffColors & PalettePreferences;
   ready: boolean;
   error: string;
-  onChange: (patch: Partial<DiffColors>) => void;
+  onChange: (patch: Partial<DiffColors & PalettePreferences>) => void;
 }
 type Field = (typeof DIFF_COLOR_FIELDS)[number];
 type Draft = Partial<Record<keyof DiffColors, string>>;
@@ -74,6 +75,7 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
   }
 
   return <div className="appearance-settings">
+    <ThemePaletteSettings palettes={colors} ready={ready} onChange={onChange} />
     <fieldset className="appearance-fieldset" disabled={!ready}>
       <legend>{t('Code change colors')}</legend>
       <div className="diff-color-fields">{DIFF_COLOR_FIELDS.map(renderField)}</div>
