@@ -3,10 +3,12 @@ import {CHAT_ATTACHMENT_BYTES} from '../../config/chatApi.config';
 import type {ChatApiBridge,ChatPartial,ChatReply} from '../../config/chatApi.config';
 import type {ChatSession,ChatModel,ChatMessage} from '../../config/chat.config';
 import {chatApiError,chatApiErrorCode} from '../utils/chatApi.util';
+// === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Dữ liệu của phiên và lượt chat ===
 interface Port {get:(id:string)=>ChatSession|undefined;model:(id:string|null)=>ChatModel|undefined;flush:(session:ChatSession)=>Promise<void>;commit:(session:ChatSession)=>Promise<void>;}
 interface Status {replacingId?:string;pending:boolean;error:string;errorCode?:string;partial?:ChatPartial;}
 interface Job {previousId?:string;requestId:string;cancelled:boolean;finished:boolean;settled:Promise<boolean>;partial?:ChatPartial;abort?:Promise<void>;decisions?:Set<string>;}
 const IDLE:Status={pending:false,error:''};
+// === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Điều phối stream và lưu lượt chat ===
 export class ChatCoordinator {
  private jobs=new Map<string,Job>();private states=new Map<string,Status>();private listeners=new Set<()=>void>();
  constructor(private api:Pick<ChatApiBridge,'begin'|'generate'|'cancel'|'release'|'respondApproval'>,private port:Port){}
@@ -49,7 +51,7 @@ export class ChatCoordinator {
    if(job.cancelled)throw {code:'cancelled'};const reply=await this.api.generate(id,job.requestId,job.previousId);if(job.cancelled)throw {code:'cancelled'};job.finished=true;
    this.publish(id,{pending:true,error:''});await this.commitReply(id,job,reply,false);this.publish(id,IDLE);return true;
   }catch(error){
-   if(leased&&!job.finished){await this.capturePartial(id,job);if(job.partial&&(job.partial.content||job.partial.thinking||job.partial.activities?.length||job.partial.projectAnalysis)&&this.port.get(id)){this.publish(id,{pending:true,error:''});try{await this.commitReply(id,job,job.partial,true);}catch{resumable=false;error={code:'storage'};}}}
+   if(leased&&!job.finished){await this.capturePartial(id,job);if(job.partial&&(job.partial.content||job.partial.thinking||job.partial.promptDocuments?.length||job.partial.activities?.length||job.partial.projectAnalysis)&&this.port.get(id)){this.publish(id,{pending:true,error:''});try{await this.commitReply(id,job,job.partial,true);}catch{resumable=false;error={code:'storage'};}}}
    const failure=job.cancelled&&resumable?{code:'cancelled'}:error;
    this.publish(id,{pending:false,error:chatApiError(failure),errorCode:chatApiErrorCode(failure)});return false;
   }finally{
@@ -59,7 +61,26 @@ export class ChatCoordinator {
  }
  // Abort lấy phần cuối đã nhận từ Rust trước khi giải phóng lease/lưu đoạn dở dang.
  private capturePartial(id:string,job:Job){if(!job.abort)job.abort=this.api.cancel(id,job.requestId).then(partial=>{if(partial&&partial.requestId===job.requestId&&partial.sessionId===id&&partial.sequence>=(job.partial?.sequence??0))job.partial=partial;}).catch(()=>{});return job.abort;}
- private async commitReply(id:string,job:Job,reply:ChatReply,interrupted:boolean){if(job.previousId&&interrupted&&!reply.activities?.length&&!reply.projectAnalysis)return;const latest=this.port.get(id);if(!latest)throw {code:'session'};if(job.previousId&&latest.messages.at(-1)?.id!==job.previousId)throw {code:'session'};const last=latest.messages.at(-1);const replace=Boolean(last&&!last.activities?.length&&(job.previousId&&!interrupted||last.interrupted&&!last.content.trim()&&!last.projectAnalysis));const rows=replace?latest.messages.slice(0,-1):latest.messages;const message:ChatMessage={id:crypto.randomUUID(),role:'assistant',createdAt:Date.now(),content:reply.content,modelId:reply.modelId,modelName:reply.modelName,thinking:reply.thinking,thinkingMs:reply.thinkingMs,promptDocuments:reply.promptDocuments,activities:reply.activities,projectAnalysis:reply.projectAnalysis,interrupted,requestId:job.requestId,streamSequence:job.partial?.sequence};await this.port.commit({...latest,messages:[...rows,message]});}
+ // Lưu tài liệu và hoạt động theo đúng lượt nhận, kể cả khi người dùng dừng.
+ private async commitReply(id: string, job: Job, reply: ChatReply, interrupted: boolean) {
+  const hasLog = reply.activities?.length || reply.promptDocuments?.length || reply.projectAnalysis;
+  if (job.previousId && interrupted && !hasLog) return;
+  const latest = this.port.get(id);
+  if (!latest) throw {code:'session'};
+  const last = latest.messages.at(-1);
+  if (job.previousId && last?.id !== job.previousId) throw {code:'session'};
+  const emptyAttempt = last?.interrupted && !last.content.trim() && !last.projectAnalysis && !last.promptDocuments?.length;
+  const replace = last && !last.activities?.length && ((job.previousId && !interrupted) || emptyAttempt);
+  const messages = replace ? latest.messages.slice(0, -1) : latest.messages;
+  const message: ChatMessage = {
+   id: crypto.randomUUID(), role: 'assistant', createdAt: Date.now(), content: reply.content,
+   modelId: reply.modelId, modelName: reply.modelName, thinking: reply.thinking,
+   thinkingMs: reply.thinkingMs, promptDocuments: reply.promptDocuments, activities: reply.activities,
+   projectAnalysis: reply.projectAnalysis, interrupted, requestId: job.requestId,
+   streamSequence: job.partial?.sequence,
+  };
+  await this.port.commit({...latest, messages: [...messages, message]});
+ }
  // Chỉ mở request mới sau khi đã lưu kết quả và giải phóng request cũ.
  async resume(id:string):Promise<boolean>{
   const job=this.jobs.get(id);

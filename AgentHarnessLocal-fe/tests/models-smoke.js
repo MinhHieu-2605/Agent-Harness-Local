@@ -103,11 +103,53 @@
       await wait(async()=>(await invoke('storage_bootstrap')).settings[key]===null);
     }
   }
-  stage='Colab action column alignment';
-  const colabTable=document.querySelector('.colab-models-table');
-  const actionHeading=colabTable.tHead.rows[0].cells[2];
-  const ratio=actionHeading.getBoundingClientRect().width/colabTable.getBoundingClientRect().width;
-  assert(Math.abs(ratio-.34)<.02,'Colab action column starts at the intended position');
+  stage='Colab model selection';
+  const colabPanel=document.querySelector('.colab-models');
+  const choices=colabPanel.querySelectorAll('input[type="checkbox"]');
+  assert(choices.length===4,'four model choices');
+  assert(colabPanel.scrollWidth<=colabPanel.clientWidth+1,'model choices fit the settings panel');
+  const grid=colabPanel.querySelector('table');
+  assert(grid.tHead.rows[0].cells.length===3 && grid.tBodies[0].rows.length===4,'three columns and four models');
+  assert(grid.querySelectorAll('[data-state="disconnected"]').length===4,'initially disconnected');
+  assert(getComputedStyle(choices[0]).appearance==='none','custom checkbox');
+  assert(grid.querySelector('.colab-model-actions').rowSpan===4,'shared notebook control');
+  const badge=grid.querySelector('.colab-model-status');
+  const probe=document.createElement('span');
+  colabPanel.appendChild(probe);
+  for(const [state,tone] of [['connected','success'],['error','danger'],['disconnected','warning']]){
+    badge.dataset.state=state;
+    probe.style.color='var(--color-'+tone+')';
+    assert(getComputedStyle(badge).color===getComputedStyle(probe).color,'Colab status color '+state);
+  }
+  probe.remove();
+  const connect=colabPanel.querySelector('.colab-model-actions button');
+  assert(grid.parentElement.parentElement.lastElementChild===grid.parentElement,'table ends the Colab frame');
+  const enabled=[...choices].filter(input=>input.checked);
+  try {
+    enabled.forEach(input=>input.click());
+    await wait(()=>connect.disabled);
+  } finally {
+    enabled.forEach(input=>input.click());
+  }
+  stage='Colab add dialog';
+  colabPanel.querySelector('.colab-models-header button').click();
+  await wait(()=>document.querySelector('dialog[open] [name="colab-repo"]'));
+  input('[name="colab-name"]','Smoke custom');
+  input('[name="colab-repo"]','apex-test/sample_2');
+  await submit();
+  const custom=await wait(()=>[...grid.rows].find(row=>row.textContent.includes('Smoke custom')));
+  assert(custom.querySelector('input').checked,'new model selected');
+  stage='Colab edit dialog';
+  custom.querySelector('button').click();
+  await wait(()=>document.querySelector('dialog[open] [name="colab-name"]'));
+  input('[name="colab-name"]','Updated custom');
+  await submit();
+  await wait(()=>custom.textContent.includes('Updated custom'));
+  stage='Colab delete dialog';
+  custom.querySelector('.model-delete').click();
+  await wait(()=>document.querySelector('dialog[open]'));
+  (await wait(()=>button('Delete'))).click();
+  await wait(()=>grid.tBodies[0].rows.length===4);
   assert(!document.querySelector('.models-settings').textContent.includes('Seconds per model call.'),'redundant explanation is gone');
   const tables=[...document.querySelectorAll('.models-section .models-table')]
     .filter(table=>table.closest('.models-section').querySelector('.models-section-actions button'));

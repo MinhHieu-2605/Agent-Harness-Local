@@ -23,9 +23,10 @@ export function createTauriDesktop(flushStorage: () => Promise<void>): DesktopBr
     testModelPreflight:modelId=>invoke('model_preflight',{modelId}),
     openModelSettings:(focusColab)=>invoke('open_model_settings',{focusColab}),
     openColab:notebookId=>invoke('open_colab',{notebookId}),
-    connectColab:(notebookId,reconnect)=>invoke('connect_colab',{notebookId,reconnect}),
+    connectColab:(notebookId,reconnect,models)=>invoke('connect_colab',{notebookId,reconnect,models}),
     colabStatus:()=>invoke('colab_status'),
-    checkColabModel:()=>invoke('colab_check_model'),
+    colabModelInfo:repo=>invoke('colab_model_info',{repo}),
+    checkColabModel:(models,syncOnly)=>invoke('colab_check_model',{models:models ?? null,syncOnly}),
     onOpenModelSettings(callback){let disposed=false;const stop=listen<boolean>('open-model-settings',event=>{if(!disposed)callback(event.payload===true);});return()=>{disposed=true;void stop.then(unlisten=>unlisten());};},
     setUiFrameRate:frameRate=>invoke('ui_frame_rate',{frameRate}),
     terminal:{

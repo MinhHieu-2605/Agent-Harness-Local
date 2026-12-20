@@ -1,0 +1,56 @@
+/* Phạm vi Google Colab trong màn Mô hình. */
+.colab-models { container-type: inline-size; font-size: var(--font-body); }
+#colab-models-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: inherit;
+  font-weight: 600;
+  margin: 0;
+}
+.colab-models-table { table-layout: fixed; min-inline-size: 26rem; }
+.colab-models-table th:first-child { width: 36%; }
+.colab-models-table th:nth-child(2), .colab-models-table .colab-model-actions { text-align: center; }
+.colab-models-table .colab-model-actions {
+  border-inline: var(--size-border) solid var(--color-border);
+}
+.colab-model-actions .ui-button { max-inline-size: 100%; }
+.colab-models-table label { cursor: pointer; gap: var(--space-3); }
+.colab-models-table label:has(:disabled) { cursor: default; }
+.models-table td > .colab-model-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 4px var(--space-2);
+  margin: 0;
+  border-radius: 2rem;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font: var(--font-caption)/1.5 var(--font-ui);
+  color: var(--color-warning);
+}
+.colab-model-status::before {
+  content: "";
+  flex: none;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: 50%;
+  background: currentColor;
+}
+.models-table td > .colab-model-status[data-state="connected"] { color: var(--color-success); }
+.models-table td > .colab-model-status[data-state="error"] { color: var(--color-danger); }
+.colab-models .ui-button:disabled { opacity: .55; cursor: default; }
+@container (max-width: 30rem) {
+  .colab-models-table :is(td,th) { padding-inline: var(--space-2); }
+
+}
+
+.colab-models-header, .colab-model-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.colab-model-name label { flex: 1 1 6rem; min-width: 0; }
+.colab-model-name label span { overflow-wrap: anywhere; }
+.colab-model-actions .ui-button span { overflow-wrap: anywhere; }

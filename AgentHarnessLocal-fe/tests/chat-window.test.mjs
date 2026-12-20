@@ -380,12 +380,13 @@ test('Colab lists the three Ollama checks and links to configure a model', async
  assert.doesNotMatch(html,/Passed/);
 });
 
-test('Colab previews all three notebook cells and offers the same notebook as a download', async()=>{
+test('Colab previews all eight notebook cells and offers the same notebook as a download', async()=>{
  const {ColabNotebook}=await server.ssrLoadModule('/src/components/shared/ColabNotebook.tsx');
  const html=renderToStaticMarkup(createElement(ColabNotebook,{status:null,url:'https://colab.research.google.com/',onOpen:()=>undefined,onSaveLink:()=>'',onCopyCode:async()=>{}}));
  assert.match(html,/Check GPU/);
  assert.match(html,/Load the model/);
- assert.match(html,/Test a response/);
+ assert.match(html,/Test two agents in parallel/);
+ assert.match(html,/Install dependencies.*Choose models.*Release unused models.*Prepare the model loader/s);
  assert.match(html,/torch.*cuda.*is_available/);
  assert.match(html,/Qwen\/Qwen3-1\.7B/);
  assert.match(html,/transformers.*5\.21/);
@@ -394,8 +395,8 @@ test('Colab previews all three notebook cells and offers the same notebook as a 
  assert.match(html,/max_new_tokens/);
  assert.match(html,/download="apex-colab-qwen3\.ipynb"/);
  assert.match(html,/icon--notebook/);
- assert.equal([...html.matchAll(/<details class="colab-cell" open=""/g)].length,3);
- assert.equal([...html.matchAll(/aria-label="Copy code"/g)].length,3);
+ assert.equal([...html.matchAll(/<details class="colab-cell" open=""/g)].length,8);
+ assert.equal([...html.matchAll(/aria-label="Copy code"/g)].length,8);
 });
 
 test('Open Google Colab invokes the desktop launcher and leaves the browser link usable', async()=>{

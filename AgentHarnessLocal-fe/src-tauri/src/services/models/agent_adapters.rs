@@ -109,7 +109,9 @@ pub fn validate_calls(calls: &[ToolCall]) -> Result<(), ProbeError> {
             return Err(invalid());
         }
         if tool_catalog::is_lookup(&call.name) {
-            if !tool_catalog::valid(&call.name,&call.arguments) { return Err(rejected()); }
+            if serde_json::to_vec(&call.arguments).map_err(|_| rejected())?.len() > AGENT_TOOL_CONTENT_BYTES {
+                return Err(rejected());
+            }
             continue;
         }
         if call.name == crate::services::task_intent::TOOL {

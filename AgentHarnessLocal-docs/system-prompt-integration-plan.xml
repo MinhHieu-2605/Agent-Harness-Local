@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<implementation_plan id="system-prompt-integration" status="implemented">
+  <goal>Đưa bộ prompt đã duyệt vào luồng chat Apex. BE chọn tài liệu, gọi model và trả kết quả công cụ. FE hiển thị tài liệu và hoạt động thực tế của từng lượt.</goal>
+
+  <baseline>
+    <backend>BE nằm trong AgentHarnessLocal-fe/src-tauri. Runner đang ghép query-analysis với runtime_environment và khởi tạo theo read_mode. Test đối chiếu registry với contract lỗi vì tài liệu đã khai báo check_environment.</backend>
+    <frontend>ChatMessageItem và PromptDocumentRow đã đọc promptDocuments và activities. Danh sách lookup còn tên cũ, còn việc gắn bản cập nhật sau fallback đang dựa vào vị trí phần tử trong mảng.</frontend>
+    <source_of_truth>Runtime nhúng tài liệu tiếng Anh trong AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts. routing-contract.md mô tả giao thức. Dùng hai cây system-prompts-vie và system-prompts-en trong AgentHarnessLocal-library để đối chiếu bản dịch.</source_of_truth>
+  </baseline>
+
+  <phase id="BE-01" title="Dựng môi trường cho mỗi lượt">
+    <files>services/tool_catalog.rs, services/agent/runner.rs và module nạp prompt nếu cần tách trách nhiệm.</files>
+    <work>Nhúng system-root.md và các tệp đã đăng ký. Bóc khối Markdown xml, kiểm tra nội dung và dùng đường dẫn tương đối đã đăng ký. Phân tích tài liệu gốc như một đoạn XML nếu nó có nhiều phần tử cấp cao.</work>
+    <work>Lấy mode từ metadata của tin nhắn và quyền, dự án từ phiên BE. Lấy ngày và độ lệch UTC của máy. Dùng tên hiển thị dự án và gốc tương đối, escape giá trị động khi đưa vào XML.</work>
+    <work>Chọn và kiểm tra nội bộ một tài liệu cho mỗi nhóm mode, project, approval và analysis. Gửi system-root và runtime_environment vào system message và nhật ký FE. check_environment trả trạng thái kiểm tra của bốn tài liệu.</work>
+    <acceptance>Mỗi tổ hợp 2 mode × 2 trạng thái dự án × 3 quyền kiểm tra đúng 4 tài liệu nội bộ và chỉ gửi root cùng môi trường. Trường project_root là đường dẫn tương đối nếu có dự án. Fixture tài liệu rỗng cho kết quả lỗi đúng nhóm và vẫn giữ các nhóm hợp lệ.</acceptance>
+  </phase>
+
+  <phase id="BE-02" depends_on="BE-01" title="Kiểm tra môi trường và tra cứu công cụ">
+    <files>services/tool_catalog.rs, services/agent/runner.rs, services/models/agent_adapters.rs, agent_network.rs và agent_colab.rs.</files>
+    <work>Đăng ký check_environment với arguments rỗng. Trả environment và loaded theo kết quả nạp thực tế trong lượt. status=succeeded khi kiểm tra hoàn tất, kể cả khi một mục có ok=false. Dùng status=error và code=INTERNAL nếu chính thao tác kiểm tra thất bại.</work>
+    <work>Request đầu công bố check_environment và read_prompt_document. Khi đủ dữ kiện, model trả lời trực tiếp. Trước khi tra catalog, model gọi read_prompt_document với item=analysis để lấy query-analysis. Sau khi trả analysis, công bố read_tool_catalog. Sau catalog công bố read_tool_guide. Sau guide công bố schema công cụ tương ứng. Model có thể tra mode, project hoặc approval nếu cần.</work>
+    <work>Trên các adapter API dùng lời gọi có cấu trúc. Trên đường kết nối văn bản Colab, giải mã tool_call theo parser hiện có. Cập nhật bootstrap và xử lý fallback từng adapter để bỏ phụ thuộc vào read_mode ở luồng mới.</work>
+    <work>Tra catalog theo branch, tra guide theo branch và tên công cụ trong index. Lọc catalog theo mode và dự án. Trả document.name, document.path và document.content khi thành công. Dùng succeeded, already_read, error và các trường code, invalid_fields, correction theo contract. Ghi nhận đã đọc theo lượt sau lần trả tài liệu thành công.</work>
+    <work>Giữ kiểm tra tham số, quyền, phê duyệt, giới hạn và khả năng hủy tại BE. Tra cứu chỉ đọc tài liệu và tiếp tục được miễn hạn mức thao tác. Nếu môi trường không hợp lệ, áp dụng giới hạn theo nhóm lỗi của system-root tại điểm chọn và thực thi công cụ. Lấy trạng thái dự án từ BE ngay cả khi lời người dùng mâu thuẫn.</work>
+    <acceptance>Test được trả lời trực tiếp, cả hai nhánh trong một lượt, tài liệu đã đọc, lỗi tham số, công cụ không khả dụng, và check_environment sau khi người dùng nói khác trạng thái phiên.</acceptance>
+  </phase>
+
+  <phase id="BE-03" depends_on="BE-01 BE-02" title="Dữ liệu nhật ký qua IPC và lưu phiên">
+    <files>services/models/chat_types.rs, services/models/chat_runtime.rs, commands/chat.rs, services/agent/runner.rs và phần lưu partial nếu cần.</files>
+    <work>Tái sử dụng promptDocuments và activities trong stream, partial và reply cuối. Bổ sung metadata cho tài liệu theo nhu cầu: nhóm hoặc loại, trạng thái, mã lỗi, thứ tự và ID ổn định trong lượt. Liên kết snapshot sau fallback với hoạt động đổi mode bằng ID thay vì vị trí mảng.</work>
+    <work>Mỗi hoạt động lookup có tên lệnh, tham số, trạng thái, kết quả hoặc lỗi, và ID của lượt. Duy trì danh tính qua các lần cập nhật stream để FE có thể ghép đúng. Giữ tương thích dữ liệu chat cũ khi đọc lại.</work>
+    <work>Đề xuất giữ fallback Code Mode sang Standard trong cùng lượt như runtime hiện tại. Nếu Apex chuyển mode, kiểm tra lại tài liệu mode nội bộ và cập nhật runtime_environment, thu hồi schema code_mode, làm mới catalog phụ thuộc mode và giữ kết quả đã xác nhận. Đồng bộ tài liệu contract để ghi rõ ngoại lệ fallback giữa lượt.</work>
+    <work>Chỉ trả dữ liệu cần hiển thị. Giữ đường dẫn dự án tương đối và loại credentials, header xác thực cùng đường dẫn máy chủ khỏi dữ liệu môi trường gửi cho model hoặc FE.</work>
+    <acceptance>Stream, dừng lượt và lưu xong đều giữ các mục đã xảy ra. Nhật ký cũ mở được. Fallback có sự kiện và snapshot tương ứng đúng thứ tự.</acceptance>
+  </phase>
+
+  <phase id="FE-01" depends_on="BE-03" title="Hiển thị nhật ký prompt và công cụ">
+    <files>src/config/chatApi.config.ts, src/core/services/chatCoordinator.service.ts, src/components/shared/ChatMessageItem.tsx và PromptDocumentRow.tsx.</files>
+    <log source="apex" label="Apex đã nạp">Hiện system-root và runtime_environment. Cho mở chi tiết để đọc nội dung thực tế.</log>
+    <log source="model" label="Model gọi">Hiện check_environment, read_prompt_document, read_tool_catalog và read_tool_guide khi có lời gọi thực tế. Cho xem tham số đã gửi và kết quả BE trả. Với check_environment, thấy được trạng thái phiên và từng mục loaded. Với already_read, hiện trạng thái dùng lại tài liệu trong lượt.</log>
+    <log source="agent" label="Thực thi">Giữ thẻ kết quả công cụ thật, phê duyệt, diff, output, lỗi và mã thoát khi có. Hiện fallback và snapshot mới ngay sau sự kiện tương ứng.</log>
+    <work>Đọc metadata BE và dùng ID ổn định để ghép từng mục. Giữ nhãn cũ khi đọc lịch sử có get_environment hoặc read_mode. Render XML và JSON dạng văn bản để giữ nguyên nội dung và khoảng trắng. Hiển thị dữ liệu BE đã gửi thay vì dựng lại từ file prompt hiện tại.</work>
+    <acceptance>Chat trả lời trực tiếp có thể hiện các tài liệu đã nạp mà không sinh dòng Model gọi. Chat có lookup hiển thị đúng thứ tự cùng trạng thái, lỗi, already_read và fallback. Mở lại phiên hoặc dừng giữa lượt vẫn thấy dữ liệu của đúng lượt.</acceptance>
+  </phase>
+
+  <code_rules source="quy_t_c_th_t_u_ti_n_trong_1_file_code_10_t_ng.md">
+    <rule scope="pages">Dùng nhãn comment tiếng Việt theo tài liệu. Thứ tự trong file là 1, 2, 9 ở ngoài component, rồi 3, 4, 5, 6, 7, 8, 10 trong component. Guard render đứng đầu tầng 10 sau các hook.</rule>
+    <rule scope="components">Áp dụng khung rút gọn 1, 2, 4, 5, 8, 10 theo phần thực sự có. Component nhận dữ liệu và callback qua props. Giữ xử lý dữ liệu server trong lớp API và điều phối.</rule>
+    <rule scope="layouts_hooks_api">Layout theo 1, 2, 3 và 4, 8, 10. Hook theo 1, 2, 3, 4, 6, 7. API theo các tầng được liệt kê 1, 2, 7. Dùng nhãn tiếng Việt phù hợp với nội dung mỗi khối.</rule>
+    <rule scope="react">Tính dữ liệu dẫn xuất ở tầng 5, dùng useMemo khi phù hợp. Tầng 6 dọn listener, timer và animation frame đã đăng ký. Hàm async được effect gọi dùng khai báo function tại tầng 7. Đặt guard và JSX ở tầng 10, dùng map để render và gắn callback có tên.</rule>
+    <rule scope="business_logic">Hàm nghiệp vụ tầng 7 có một dòng comment tiếng Việt nêu mục đích. Sắp theo thứ tự khởi tạo, điều phối, kiểm tra, tạo payload rồi gọi API và cập nhật trạng thái. Đặt helper thuần phía trên component hoặc trong core/utils nếu dùng chung.</rule>
+    <rule scope="rust">Giữ bố cục module Rust hiện có. Sắp import, kiểu và hằng số trước, rồi entry point và luồng xử lý theo thứ tự đọc từ điều phối đến chi tiết. Dùng comment tiếng Việt cho phần nghiệp vụ cần giải thích. Quy tắc hook và JSX áp dụng cho React.</rule>
+  </code_rules>
+
+  <phase id="VERIFY-01" depends_on="BE-03 FE-01" title="Kiểm chứng trước khi triển khai">
+    <check>Rust: cập nhật các test registry và bootstrap cũ theo contract mới. Dùng model giả lập để kiểm tra payload đầu, tool schemas, vòng tra cứu, snapshot fallback và đường kết nối API/Colab.</check>
+    <check>FE: chạy npm test và npm run build. Kiểm tra hiển thị stream và lịch sử cũ, hai nguồn Apex và Model, lỗi tài liệu, already_read, hủy và fallback. Rà file sửa theo quy tắc phân tầng.</check>
+    <check>Chạy app Tauri bản dev sau khi kiểm tra tự động đạt. Xác minh một chat thường và một chat có dự án, bao gồm một yêu cầu mâu thuẫn về trạng thái dự án. Đối chiếu log hiển thị với payload trả từ BE.</check>
+    <acceptance>Registry, payload gửi model, dữ liệu IPC và nhật ký FE khớp cùng contract. Ghi lại test đã chạy, kết quả, giới hạn còn lại và các tệp thay đổi để duyệt triển khai.</acceptance>
+  </phase>
+</implementation_plan>

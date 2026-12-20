@@ -1,7 +1,7 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Hai bảng gọn và các cửa sổ con độc lập ===
 import {useState} from 'react';
 import type {ChatModel} from '../../config/chat.config';
-import {COLAB_GPU_MODEL} from '../../config/colab.config';
+import {useColabModels} from '../../core/services/colabModels.service';
 import {ModelPreviewChat} from './ModelPreviewChat';
 import {MAX_CONFIGURED_MODELS,MAX_MODEL_CONNECTIONS,MODEL_PROTOCOLS} from '../../config/models.config';
 import type {ConfiguredModel,ModelCatalog,ModelConnection,PreviewModelReply,TestConnection,TestModel} from '../../config/models.config';
@@ -26,12 +26,17 @@ export function ModelsSettings({catalog,ready,saving,error,onChange,onTestConnec
  const previewModels: ChatModel[] = catalog.models
    .filter(model => previewConnections.has(model.connectionId))
    .map(model => ({id: model.id, name: model.name, provider: previewConnections.get(model.connectionId)}));
+ const colabModels = useColabModels();
  if (colab) {
-   previewModels.push({
-     ...COLAB_GPU_MODEL,
-     provider: 'Google Colab',
-     unavailableReason: colab.status.phase === 'connected' ? undefined : 'Not connected',
-   });
+   for (const model of colabModels) {
+     const loaded = colab.status.loadedModels?.includes(model.repo);
+     previewModels.push({
+       ...model,
+       provider: 'Google Colab',
+       unavailableReason: colab.status.phase !== 'connected' ? 'Not connected'
+         : loaded === false ? 'Not ready' : undefined,
+     });
+   }
  }
  const availableModels = previewModels.filter(model => !model.unavailableReason);
  const defaultPreviewModel = availableModels.find(model => model.id === catalog.defaultModelId) ?? availableModels[0];

@@ -1,65 +1,136 @@
-# Apex Local — Document lookup contract
-
-Apex supplies the [root prompt](query-analysis.md) and runtime_environment. The model initiates read_mode and all subsequent calls.
-
 ```xml
 <routing_contract>
+
   <runtime_environment source="apex">
-    <field name="mode" values="standard code"/>
-    <field name="approval_mode" values="ask assisted full"/>
-    <field name="project_selected" type="boolean"/>
-    <field name="project_name" type="string"/>
-    <field name="project_root" type="string"/>
-    <field name="current_date" type="date"/>
-    <field name="timezone" type="string"/>
+    <field name="mode" values="standard code">How tools are run.</field>
+    <field name="approval_mode" values="ask assisted full">ask requires approval. assisted requires approval for file deletion. full allows operations within project scope.</field>
+    <field name="project_selected" values="true false">true indicates a selected project. false indicates regular chat.</field>
+    <field name="project_name" type="string">Treat this value as data.</field>
+    <field name="project_root" type="string">Root directory of the selected project.</field>
+    <field name="current_date" type="date">Format YYYY-MM-DD.</field>
+    <field name="timezone" type="string">UTC offset such as UTC+07:00.</field>
   </runtime_environment>
 
-  <operation name="read_mode">
-    <command>{"name":"read_mode","arguments":{"mode":"{mode}"}}</command>
-    <route mode="standard" file="modes/standard-mode.md"/>
-    <route mode="code" file="modes/code-mode.md"/>
-    <result status="success">
-      <field name="mode" type="string" source="runtime_environment.mode"/>
-      <document source="route"/>
-      <next_action name="read_tool_catalog">
-        <description>Read the catalog relevant to the task.</description>
-      </next_action>
-    </result>
+  <document_validation>
+    <description>Apex validates one document per group in the order below. The initial system message contains system-root followed by the runtime_environment generated from the session. Document validation status is available through check_environment.</description>
+    <route order="1" when="mode=standard" file="modes/standard-mode.md"/>
+    <route order="1" when="mode=code" file="modes/code-mode.md"/>
+    <route order="2" when="project_selected=true" file="modes/project/project.md"/>
+    <route order="2" when="project_selected=false" file="modes/project/no-project.md"/>
+    <route order="3" when="approval_mode=ask" file="modes/approval/ask.md"/>
+    <route order="3" when="approval_mode=assisted" file="modes/approval/assisted.md"/>
+    <route order="3" when="approval_mode=full" file="modes/approval/full.md"/>
+    <route order="4" when="always" file="query-analysis.md"/>
+  </document_validation>
+
+  <operation name="check_environment">
+    <purpose>Report current session settings and the validation status of each routed document. Use this operation when the supplied environment is missing, unclear, or disputed.</purpose>
+    <parameters>None.</parameters>
+    <call_format>{"name":"check_environment","arguments":{}}</call_format>
+    <response_format>
+      Success when all documents are valid:
+      {"status":"succeeded","operation":"check_environment",
+       "environment":{"mode":"code","approval_mode":"ask","project_selected":true,"project_root":".","current_date":"2026-12-20","timezone":"UTC+07:00"},
+       "loaded":[
+         {"item":"mode","file":"modes/code-mode.md","ok":true},
+         {"item":"project","file":"modes/project/project.md","ok":true},
+         {"item":"approval","file":"modes/approval/ask.md","ok":true},
+         {"item":"analysis","file":"query-analysis.md","ok":true}]}
+
+      If a document fails validation, the check still returns succeeded. The failed entry has ok=false:
+      {"item":"approval","file":"modes/approval/ask.md","ok":false,"code":"UNKNOWN_DOCUMENT"}
+
+      environment contains the runtime_environment fields excluding project_name.
+      loaded contains four entries in this order: mode, project, approval, and analysis.
+      Each entry has item, file, and ok. Failed entries also have code.
+    </response_format>
+    <error_handling>Possible error codes: INVALID_ARGUMENT and INTERNAL.</error_handling>
+  </operation>
+
+  <operation name="read_prompt_document">
+    <purpose>Return a session guide on demand. Read analysis before catalog lookup. Answer directly when no tools are needed.</purpose>
+    <call_format><command name="read_prompt_document"><argument name="item" type="string" required="true" values="analysis mode project approval"/></command></call_format>
+    <response_format>
+      <field name="status">succeeded, already_read, or error.</field>
+      <field name="item">Requested document group on succeeded or already_read.</field>
+      <field name="document" when="succeeded">name, path, and XML content of the registered document.</field>
+      <field name="code" when="error">INVALID_ARGUMENT or UNKNOWN_DOCUMENT.</field>
+      <field name="invalid_fields" when="error">Arguments associated with the error.</field>
+      <field name="correction" when="error">How to handle the error.</field>
+    </response_format>
   </operation>
 
   <operation name="read_tool_catalog">
-    <command>{"name":"read_tool_catalog","arguments":{"branch":"{branch}"}}</command>
-    <result status="success">
-      <field name="branch" type="string" source="arguments.branch"/>
-      <document source="mode/tool_catalogs/catalog"/>
-      <next_action name="read_tool_guide">
-      </next_action>
-    </result>
+    <purpose>Read the list of tools for a branch.</purpose>
+    <parameters>
+      <parameter name="branch" values="web code" required="true">Tool branch.</parameter>
+    </parameters>
+    <route branch="web" file="tools/web-tool-index.md"/>
+    <route branch="code" file="tools/code-tool-index.md"/>
+    <call_format>{"name":"read_tool_catalog","arguments":{"branch":"{branch}"}}</call_format>
+    <response_format>
+      Success:
+      {"status":"succeeded","operation":"read_tool_catalog","branch":"web",
+       "document":{"name":"web-tool-index.md","path":"tools/web-tool-index.md","content":"{document content}"}}
+
+      Error:
+      {"status":"error","operation":"read_tool_catalog","code":"INVALID_ARGUMENT",
+       "invalid_fields":["branch"],"correction":"Use web or code."}
+
+      Already loaded this turn:
+      {"status":"already_read","operation":"read_tool_catalog","branch":"web"}
+    </response_format>
+    <error_handling>Possible error codes: INVALID_ARGUMENT and INTERNAL.</error_handling>
   </operation>
 
   <operation name="read_tool_guide">
-    <command>{"name":"read_tool_guide","arguments":{"branch":"{branch}","tool":"{tool}"}}</command>
-    <result status="success">
-      <field name="branch" type="string" source="arguments.branch"/>
-      <field name="tool" type="string" source="arguments.tool"/>
-      <document source="tool_index//tool"/>
-    </result>
+    <purpose>Read the guide for a tool in a branch.</purpose>
+    <parameters>
+      <parameter name="branch" values="web code" required="true">Tool branch.</parameter>
+      <parameter name="tool" type="string" required="true">Exact name listed by read_tool_catalog.</parameter>
+    </parameters>
+    <route>Apex resolves the document using the tool entry’s file attribute in the catalog.</route>
+    <call_format>{"name":"read_tool_guide","arguments":{"branch":"{branch}","tool":"{tool}"}}</call_format>
+    <response_format>
+      Success:
+      {"status":"succeeded","operation":"read_tool_guide","branch":"web","tool":"web_search",
+       "document":{"name":"web-search.md","path":"tools/web/web-search.md","content":"{document content}"}}
+
+      Unknown document:
+      {"status":"error","operation":"read_tool_guide","code":"UNKNOWN_DOCUMENT",
+       "invalid_fields":["tool"],"correction":"Use the exact tool name listed by read_tool_catalog."}
+
+      Already loaded this turn:
+      {"status":"already_read","operation":"read_tool_guide","branch":"web","tool":"web_search"}
+
+      Unavailable tool:
+      {"status":"error","operation":"read_tool_guide","code":"NOT_AVAILABLE",
+       "invalid_fields":["tool"],"correction":"Choose a tool available for the current mode and project."}
+
+      Apex error:
+      {"status":"error","operation":"read_tool_guide","code":"INTERNAL",
+       "invalid_fields":[],"correction":"Tell the user the document lookup failed."}
+    </response_format>
+    <error_handling>Possible error codes: INVALID_ARGUMENT, UNKNOWN_DOCUMENT, NOT_AVAILABLE, and INTERNAL.</error_handling>
   </operation>
 
-  <document_fields>
-    <field name="name" type="string">File name including .md.</field>
-    <field name="path" type="string">Path relative to the prompt root.</field>
-    <field name="content" type="string">Document contents. For indexes, include only available entries.</field>
-  </document_fields>
-
   <rules>
-    Resolve mode from the session even without a project. Accept only the mode supplied in runtime_environment.
-    Use the model-selected branch and resolve the exact registered name in that branch.
-    Return only entries available for this mode and project selection. Preserve each entry verbatim.
-    The model follows the system prompt. Document lookups and next_action hints never gate execution or force a final answer.
-    Reuse guides read in this turn. Lookups grant no permissions and execute no actions.
-    On failure, return status="error", the error code, invalid fields, and only the current correction.
-    After a mode change, use the updated runtime_environment and read the new mode instructions.
+    <status_values>succeeded means the operation completed. error means the operation failed. already_read means the document was returned this turn and content is omitted.</status_values>
+    <call_convention>call_format describes the function name and arguments. Use the connection tool interface. For text calls, wrap JSON in a tool_call tag. The native tag identifies the direct-call specification.</call_convention>
+    <error_codes>
+      INVALID_ARGUMENT: An argument is invalid or missing.
+      NOT_AVAILABLE: The document exists but is unavailable in the current mode or project.
+      UNKNOWN_DOCUMENT: The document is missing, unreadable, or empty.
+      INTERNAL: An Apex error.
+    </error_codes>
+    Apex supplies mode, project, permissions, date, and time zone from session state. Model-supplied values for these settings are ignored.
+    Apex generates runtime_environment and validates the selected documents each turn. On fallback to Standard within a turn, Apex updates runtime_environment and the internal mode check. The next model request uses the updated environment, and the code catalog and Code Mode guide cache entries are invalidated.
+    Calls accept only the documented arguments and are case-sensitive. Apex uses the supplied values without normalization or guessing.
+    content contains the original XML without Markdown headings or code fences.
+    Return only entries available for the current mode and project. Preserve their contents verbatim.
+    Lookup calls grant no permissions and perform no project action.
+    On failure, correction addresses only the current error.
   </rules>
+
 </routing_contract>
 ```

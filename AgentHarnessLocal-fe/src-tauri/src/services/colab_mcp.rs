@@ -3,6 +3,7 @@ use crate::config::{COLAB_MCP_CONNECT_SECS, COLAB_MCP_PACKAGE};
 use super::models::{model_timeout, types::ProbeError};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     future::Future,
     path::{Path, PathBuf},
     process::Stdio,
@@ -23,7 +24,106 @@ const COULD_NOT_START: &str = "Could not start Colab MCP.";
 const COULD_NOT_OPEN: &str = "Could not open Google Colab in the default browser.";
 const CONNECT_TIMED_OUT: &str = "Colab did not connect within 60 seconds.";
 pub const MODEL_ID: &str = "apex-colab-gpu-qwen3-1-7b";
-pub const MODEL_NAME: &str = "Qwen3 1.7B · Colab GPU";
+#[derive(Clone, Copy)]
+pub struct ColabModel<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub repo: &'a str,
+}
+
+pub const MODELS: [ColabModel<'static>; 4] = [
+    ColabModel { id: MODEL_ID, name: "Qwen3 1.7B · Colab GPU", repo: "Qwen/Qwen3-1.7B" },
+    ColabModel { id: "apex-colab-gpu-qwen3-0-6b", name: "Qwen3 0.6B · Colab GPU", repo: "Qwen/Qwen3-0.6B" },
+    ColabModel { id: "apex-colab-gpu-qwen3-4b", name: "Qwen3 4B · Colab GPU", repo: "Qwen/Qwen3-4B" },
+    ColabModel { id: "apex-colab-gpu-qwen3-8b", name: "Qwen3 8B · Colab GPU", repo: "Qwen/Qwen3-8B" },
+];
+
+pub fn find_model(id: &str) -> Option<ColabModel<'static>> {
+    MODELS.into_iter().find(|model| model.id == id)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelConfig {
+    pub id: String,
+    pub name: String,
+    pub repo: String,
+    pub format: String,
+    pub context: u32,
+    pub output: u32,
+    pub thinking: bool,
+    pub tools: bool,
+}
+
+impl From<ColabModel<'_>> for ModelConfig {
+    fn from(m: ColabModel<'_>) -> Self {
+        Self { id: m.id.into(), name: m.name.into(), repo: m.repo.into(), format: "fp16".into(),
+            context: 16384, output: 4096, thinking: true, tools: true }
+    }
+}
+
+impl ModelConfig {
+    pub fn view(&self) -> ColabModel<'_> {
+        ColabModel { id: &self.id, name: &self.name, repo: &self.repo }
+    }
+
+    fn apply(&self, payload: &mut serde_json::Value) {
+        let output = if payload["outputTokens"] == crate::config::MODEL_CHAT_TOKENS {
+            self.output
+        } else {
+            self.output.min(payload["outputTokens"].as_u64().unwrap_or(1) as u32)
+        };
+        payload["inputTokens"] = (self.context - output).into();
+        payload["outputTokens"] = output.into();
+        if !self.thinking { payload["thinking"] = false.into(); }
+        if !self.tools { payload.as_object_mut().unwrap().remove("tools"); }
+    }
+}
+
+pub fn valid_repo(repo: &str) -> bool {
+    repo.len() <= 193 && repo.split('/').count() == 2 && repo.split('/').all(|part|
+        !part.is_empty() && part.len() <= 96 && !part.starts_with(['.', '-']) &&
+        !part.ends_with(['.', '-']) && !part.contains("..") && !part.contains("--") &&
+        part.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')))
+}
+
+// Chỉ cho phép cấu hình dữ liệu. Mã Python luôn lấy từ notebook đóng gói.
+pub fn notebook_selection(models: &[ModelConfig]) -> Result<serde_json::Value, ProbeError> {
+    let invalid = || ProbeError::new("colab_selection", "Invalid Colab model settings.");
+    if models.len() > 64 { return Err(invalid()); }
+    let mut repos = Vec::new();
+    let mut formats = HashMap::new();
+    for (i, m) in models.iter().enumerate() {
+        let known = find_model(&m.id).is_some_and(|preset| preset.repo == m.repo);
+        let custom = m.id.strip_prefix("apex-colab-user-").is_some_and(|id|
+            !id.is_empty() && id.len() <= 64 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'));
+        if !(known || custom) || !valid_repo(&m.repo) || m.name.trim().is_empty() || m.name.len() > 512 ||
+            !matches!(m.format.as_str(), "auto" | "fp16" | "bf16" | "8bit" | "4bit") ||
+            !(512..=2097152).contains(&m.context) || m.output == 0 || m.output >= m.context ||
+            m.output > 65536 || models[..i].iter().any(|other| other.id == m.id || other.repo.eq_ignore_ascii_case(&m.repo)) {
+            return Err(invalid());
+        }
+        repos.push(&m.repo);
+        formats.insert(&m.repo, &m.format);
+    }
+    Ok(serde_json::json!({"loadModels":repos, "formats":formats}))
+}
+
+pub fn load_selection(models: &[ModelConfig]) -> Result<serde_json::Value, ProbeError> {
+    let invalid = || ProbeError::new("colab_selection", "Invalid Colab model settings.");
+    if models.is_empty() { return Err(invalid()); }
+    let mut request = notebook_selection(models)?;
+    let notebook: serde_json::Value = serde_json::from_str(SAMPLE_NOTEBOOK).map_err(|_| invalid())?;
+    let cells = notebook["cells"].as_array().ok_or_else(invalid)?;
+    let mut scripts = Vec::new();
+    for name in ["model-loader", "free-memory", "load-model", "install"] {
+        let cell = cells.iter().find(|cell| cell["id"] == name).ok_or_else(invalid)?;
+        let source = cell["source"].as_array().ok_or_else(invalid)?;
+        scripts.push(source.iter().filter_map(|line| line.as_str()).collect::<String>());
+    }
+    request["loadCells"] = scripts.into();
+    Ok(request)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,6 +144,8 @@ pub struct Status {
     connected_at: Option<u64>,
     notebook: Option<NotebookStatus>,
     model: Option<ModelStatus>,
+    loaded_models: Option<Vec<String>>,
+    applied_models: Vec<ModelConfig>,
     error: Option<&'static str>,
 }
 
@@ -92,7 +194,7 @@ enum BridgeEvent {
     Connected,
     NotebookReady,
     NotebookError,
-    ModelResult { status: String, answer: String },
+    ModelResult { id: u64, status: String, answer: String },
     Disconnected,
 }
 
@@ -158,6 +260,22 @@ impl ColabMcp {
         (colab, server)
     }
 
+    pub async fn load(&self, models: Vec<ModelConfig>) -> Result<(), ProbeError> {
+        let generation = self.connection_generation()?;
+        let payload = load_selection(&models)?;
+        self.model_request(Some(generation), payload, None).await?;
+        let mut current = self.session.lock().unwrap();
+        if current.generation != generation { return Err(disconnected()); }
+        current.status.applied_models = models;
+        Ok(())
+    }
+
+    pub fn resolve(&self, id: &str) -> Option<ModelConfig> {
+        let current = self.session.lock().unwrap();
+        current.status.applied_models.iter().find(|m| m.id == id).cloned()
+            .or_else(|| find_model(id).map(ModelConfig::from))
+    }
+
     pub fn status(&self) -> Status {
         self.session.lock().unwrap().status.clone()
     }
@@ -179,19 +297,32 @@ impl ColabMcp {
         }
     }
 
-    pub async fn model_request(&self, generation: Option<u64>, payload: serde_json::Value, timeout_seconds: Option<u32>) -> Result<String, ProbeError> {
+    pub async fn model_request(&self, generation: Option<u64>, mut payload: serde_json::Value, timeout_seconds: Option<u32>) -> Result<String, ProbeError> {
         let (send, receive) = oneshot::channel();
         {
             let mut current = self.session.lock().unwrap();
             if current.status.phase != Phase::Connected || generation.is_some_and(|id| id != current.generation) {
                 return Err(disconnected());
             }
-            if current.status.model == Some(ModelStatus::Checking) || current.status.notebook == Some(NotebookStatus::Loading) {
+            if current.status.notebook == Some(NotebookStatus::Loading) {
                 return Err(ProbeError::new("colab_busy", "The Colab model is busy. Try again shortly."));
             }
+            let checking = payload.is_null() || payload.get("loadModels").is_some();
+            if checking && current.status.model == Some(ModelStatus::Checking) {
+                return Err(ProbeError::new("colab_busy", "The Colab model is busy. Try again shortly."));
+            }
+            if let Some(config) = current.status.applied_models.iter().find(|m| payload["model"] == m.repo) {
+                config.apply(&mut payload);
+            }
             current.requests.as_ref().ok_or_else(disconnected)?
-                .try_send(ModelRequest { payload, timeout_seconds, reply: send }).map_err(|_| disconnected())?;
-            current.status.model = Some(ModelStatus::Checking);
+                .try_send(ModelRequest { payload, timeout_seconds, reply: send })
+                .map_err(|err| match err {
+                    mpsc::error::TrySendError::Closed(_) => disconnected(),
+                    mpsc::error::TrySendError::Full(_) => ProbeError::new("colab_busy", "Colab queue is full."),
+                })?;
+            if checking {
+                current.status.model = Some(ModelStatus::Checking);
+            }
         }
         receive.await.map_err(|_| disconnected())?
     }
@@ -201,6 +332,7 @@ impl ColabMcp {
         cache: PathBuf,
         notebook_id: Option<&str>,
         force: bool,
+        selection: Option<serde_json::Value>,
         open: F,
     ) -> Result<Status, String>
     where
@@ -223,7 +355,7 @@ impl ColabMcp {
                 let _ = stop.send(());
             }
             let (send, receive) = oneshot::channel();
-            let (request_tx, request_rx) = mpsc::channel(1);
+            let (request_tx, request_rx) = mpsc::channel(8);
             current.generation += 1;
             current.target = target.clone();
             current.stop = Some(send);
@@ -237,15 +369,16 @@ impl ColabMcp {
         let state = self.clone();
         tauri::async_runtime::spawn(async move {
             let update = |phase, notebook| state.update(generation, phase, notebook, None);
-            let set_model = |status| {
+            let set_model = |status, models| {
                 let mut current = state.session.lock().unwrap();
                 if current.generation == generation {
                     current.status.model = Some(status);
+                    current.status.loaded_models = models;
                 }
             };
             tokio::select! {
                 _ = stop => {}
-                result = run(&cache, &target, open, update, requests, set_model) => {
+                result = run(&cache, &target, selection, open, update, requests, set_model) => {
                     match result {
                         Ok(()) => state.update(generation, Phase::Disconnected, None, None),
                         Err(error) => state.update(generation, Phase::Error, None, Some(error)),
@@ -278,6 +411,7 @@ impl ColabMcp {
         current.status.phase = phase;
         if phase != Phase::Connected {
             current.status.model = None;
+            current.status.loaded_models = None;
         }
         current.status.notebook = notebook;
         current.status.error = error;
@@ -343,10 +477,11 @@ fn bridge_command(cache: &Path, seed_sample: bool) -> Command {
 async fn run<F, R>(
     cache: &Path,
     target: &str,
+    selection: Option<serde_json::Value>,
     open: F,
     update: impl Fn(Phase, Option<NotebookStatus>),
-    mut requests: mpsc::Receiver<ModelRequest>,
-    set_model: impl Fn(ModelStatus),
+    requests: mpsc::Receiver<ModelRequest>,
+    set_model: impl Fn(ModelStatus, Option<Vec<String>>),
 ) -> Result<(), &'static str>
 where
     F: FnOnce(String) -> R,
@@ -355,6 +490,9 @@ where
     std::fs::create_dir_all(cache).map_err(|_| COULD_NOT_START)?;
     let seed_sample = target == COLAB_HOME;
     let mut command = bridge_command(cache, seed_sample);
+    if let Some(selection) = selection {
+        command.env("APEX_NOTEBOOK_SELECTION", selection.to_string());
+    }
     let mut child = command.spawn().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             "Colab MCP needs the uv runtime on this device."
@@ -365,7 +503,7 @@ where
     #[cfg(unix)]
     let _group = WorkerGroup(child.id());
     let stdout = child.stdout.take().ok_or(COULD_NOT_START)?;
-    let mut stdin = child.stdin.take().ok_or(COULD_NOT_START)?;
+    let stdin = child.stdin.take().ok_or(COULD_NOT_START)?;
     let mut lines = BufReader::new(stdout).lines();
     timeout(Duration::from_secs(COLAB_MCP_CONNECT_SECS), async {
         let ready = lines.next_line().await
@@ -393,21 +531,50 @@ where
     .await
     .map_err(|_| CONNECT_TIMED_OUT)??;
     update(Phase::Connected, seed_sample.then_some(NotebookStatus::Loading));
-    let mut pending = None;
+    route_requests(lines, stdin, requests, seed_sample, update, set_model).await
+}
+
+async fn route_requests(
+    mut lines: tokio::io::Lines<impl tokio::io::AsyncBufRead + Unpin>,
+    mut stdin: impl tokio::io::AsyncWrite + Unpin,
+    mut requests: mpsc::Receiver<ModelRequest>,
+    seed_sample: bool,
+    update: impl Fn(Phase, Option<NotebookStatus>),
+    set_model: impl Fn(ModelStatus, Option<Vec<String>>),
+) -> Result<(), &'static str> {
+    // Mỗi phản hồi chỉ được chuyển về đúng phiên đã gửi yêu cầu.
+    let mut pending = HashMap::<u64, ModelRequest>::new();
+    let mut next_id = 0_u64;
+    let mut cancellation = tokio::time::interval(Duration::from_millis(250));
     loop {
         let line = tokio::select! {
             line = lines.next_line() => match line {
                 Ok(Some(line)) => line,
                 _ => break,
             },
-            Some(request) = requests.recv(), if pending.is_none() => {
+            _ = cancellation.tick(), if !pending.is_empty() => {
+                let cancelled: Vec<_> = pending.iter()
+                    .filter_map(|(&id, request)| request.reply.is_closed().then_some(id)).collect();
+                for id in cancelled {
+                    pending.remove(&id);
+                    let line = format!("{{\"cancel\":{id}}}\n");
+                    stdin.write_all(line.as_bytes()).await.map_err(|_| "The Colab MCP connection ended.")?;
+                }
+                continue;
+            }
+            Some(request) = requests.recv(), if pending.len() < 4 => {
+                if request.reply.is_closed() {
+                    continue;
+                }
+                next_id += 1;
                 let mut data = serde_json::to_vec(&serde_json::json!({
+                    "id": next_id,
                     "request": &request.payload,
                     "timeoutSeconds": request.timeout_seconds,
                 })).map_err(|_| COULD_NOT_START)?;
                 data.push(b'\n');
                 stdin.write_all(&data).await.map_err(|_| "The Colab MCP connection ended.")?;
-                pending = Some(request);
+                pending.insert(next_id, request);
                 continue;
             }
         };
@@ -419,16 +586,30 @@ where
                 update(Phase::Connected, Some(NotebookStatus::Error));
             }
             Ok(BridgeEvent::Disconnected) => break,
-            Ok(BridgeEvent::ModelResult { status, answer }) if pending.is_some() => {
-                let request = pending.take().unwrap();
+            Ok(BridgeEvent::ModelResult { id, status, answer }) => {
+                let Some(request) = pending.remove(&id) else { continue };
+                let checking = request.payload.is_null() || request.payload.get("loadModels").is_some();
+                let loaded = if status == "needsModel" {
+                    Some(Vec::new())
+                } else if checking {
+                    serde_json::from_str::<Vec<String>>(&answer).ok()
+                } else {
+                    None
+                };
                 let (model, result) = match status.as_str() {
                     "ready" => (ModelStatus::Ready, Ok(answer)),
                     "contextLimit" => (ModelStatus::Ready, Err(ProbeError::new("context_limit", "This conversation is too large. Start a new chat or remove attachments."))),
+                    "syncError" => (ModelStatus::Error, Err(ProbeError::new("colab_sync", "Could not update the model selection cell."))),
+                    "busy" => (ModelStatus::Ready, Err(ProbeError::new("colab_busy", "Stop active Colab chats before changing models."))),
+                    "setup" => (ModelStatus::Error, Err(ProbeError::new("colab_setup", "Select a GPU and run cells 1 and 2 in Colab first."))),
                     "modelTimeout" => (ModelStatus::Timeout, Err(model_timeout::exceeded())),
+                    "outOfMemory" => (ModelStatus::Error, Err(ProbeError::new("colab_memory", "Not enough Colab GPU memory. Load fewer or smaller models."))),
                     "needsModel" => (ModelStatus::NeedsModel, Err(ProbeError::new("colab_needs_model", "Run the model loading cell on a Colab GPU first."))),
                     _ => (ModelStatus::Error, Err(ProbeError::new("colab_model_error", "Could not run the model in the Colab notebook."))),
                 };
-                set_model(model);
+                if checking {
+                    set_model(model, loaded);
+                }
                 let _ = request.reply.send(result);
             }
             _ => {}
@@ -455,6 +636,84 @@ impl Drop for WorkerGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_uses_bundled_loader_and_known_models() {
+        assert!(load_selection(&[]).is_err());
+        assert!(load_selection(&[ModelConfig { repo: "../bad".into(), ..MODELS[0].into() }]).is_err());
+        let selection = load_selection(&[MODELS[0].into(), MODELS[1].into()]).unwrap();
+        assert_eq!(selection["loadModels"], serde_json::json!([MODELS[0].repo, MODELS[1].repo]));
+        assert_eq!(selection["loadCells"].as_array().unwrap().len(), 4);
+        assert!(selection["loadCells"][0].as_str().unwrap().contains("def load_pair"));
+    }
+
+    #[tokio::test]
+    async fn custom_models_keep_loader_and_inference_settings() {
+        let custom = ModelConfig {
+            id: "apex-colab-user-test".into(), repo: "Example/Chat_2-7B".into(), name: "Example".into(),
+            format: "4bit".into(), context: 8192, output: 1024, tools: false, thinking: false,
+        };
+        assert!(load_selection(&[custom.clone(),custom.clone()]).is_err());
+        for invalid in ["../bad","org/../../file","org/repo;cmd","org/repo/sub","https://host/x"] {
+            assert!(!valid_repo(invalid));
+        }
+        let (colab, server) = ColabMcp::test_connection(vec!["ready", "answer"]);
+        colab.load(vec![custom.clone()]).await.unwrap();
+        let loaded = colab.resolve(&custom.id).unwrap();
+        assert_eq!(loaded.view().repo, custom.repo);
+        colab.model_request(Some(0), serde_json::json!({
+            "model":custom.repo, "tools":[{}], "thinking":true,
+            "inputTokens":12288, "outputTokens":crate::config::MODEL_CHAT_TOKENS
+        }), None).await.unwrap();
+        let requests = server.await.unwrap();
+        assert_eq!(requests[0]["formats"]["Example/Chat_2-7B"], "4bit");
+        assert_eq!(requests[1]["inputTokens"], 7168);
+        assert_eq!(requests[1]["outputTokens"], 1024);
+        assert_eq!(requests[1]["thinking"], false);
+        assert!(requests[1].get("tools").is_none());
+    }
+
+    #[tokio::test]
+    async fn concurrent_turns_keep_their_model_and_accept_reversed_results() {
+        let colab = ColabMcp::default();
+        let (tx, rx) = mpsc::channel(4);
+        {
+            let mut session = colab.session.lock().unwrap();
+            session.requests = Some(tx);
+            session.status.phase = Phase::Connected;
+        }
+        let (app, bridge) = tokio::io::duplex(4096);
+        let (reader, writer) = tokio::io::split(app);
+        let router = tokio::spawn(route_requests(
+            BufReader::new(reader).lines(), writer, rx, false, |_, _| {}, |_, _| {},
+        ));
+        let (reader, mut writer) = tokio::io::split(bridge);
+        let mut lines = BufReader::new(reader).lines();
+        let simulate = async {
+            let mut events = Vec::new();
+            for _ in 0..2 {
+                let line = lines.next_line().await.unwrap().unwrap();
+                let call: serde_json::Value = serde_json::from_str(&line).unwrap();
+                events.push(serde_json::json!({
+                    "event":"modelResult", "id":call["id"], "status":"ready",
+                    "answer":call["request"]["model"]
+                }));
+            }
+            for event in events.iter().rev() {
+                writer.write_all(format!("{event}\n").as_bytes()).await.unwrap();
+            }
+            writer.shutdown().await.unwrap();
+        };
+        let request = |model: ColabModel| colab.model_request(
+            Some(0), serde_json::json!({"model":model.repo}), None,
+        );
+        let (a, b, _) = timeout(Duration::from_secs(3), async {
+            tokio::join!(request(MODELS[0]), request(MODELS[1]), simulate)
+        }).await.unwrap();
+        assert_eq!(a.unwrap(), MODELS[0].repo);
+        assert_eq!(b.unwrap(), MODELS[1].repo);
+        router.await.unwrap().unwrap();
+    }
 
     #[test]
     fn bridge_requests_a_python_version_supported_by_colab_mcp() {

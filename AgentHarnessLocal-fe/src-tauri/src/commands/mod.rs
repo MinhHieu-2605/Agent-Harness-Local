@@ -102,6 +102,7 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
             windows::connect_colab,
             windows::colab_status,
             windows::colab_check_model,
+            windows::colab_model_info,
             windows::chat_open,
             windows::chat_exists,
             crate::smoke::smoke_browser_frame,
@@ -175,6 +176,7 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
             windows::connect_colab,
             windows::colab_status,
             windows::colab_check_model,
+            windows::colab_model_info,
             windows::chat_open,
             windows::chat_exists
         ]

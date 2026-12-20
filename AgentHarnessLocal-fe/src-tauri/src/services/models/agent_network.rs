@@ -47,8 +47,7 @@ pub(crate) async fn send_stream_for_mode(
         .map_err(http::network_error)?;
     let url = http::endpoint(&base, protocol, true);
     let body = agent_adapters::body_for_mode(protocol, endpoint, messages, thinking, code_mode)?;
-    // The initial request has no function schemas. Buffer only a possible
-    // standalone mode lookup, never ordinary prose or code examples.
+    // Tiếp nhận lệnh tra cứu dạng văn bản từ model tương thích cũ.
     let mut emit = emit;
     let mut candidate = messages.first().is_some_and(|m| m.project_selected.is_some());
     let mut pending = String::new();
@@ -69,8 +68,8 @@ pub(crate) async fn send_stream_for_mode(
         let lookup = raw.and_then(|s| serde_json::from_str::<Value>(s).ok());
         if lookup.as_ref().is_some_and(|call| {
             call.as_object().is_some_and(|fields| fields.len() == 2)
-                && call["name"] == "read_mode"
-                && crate::services::tool_catalog::valid("read_mode", &call["arguments"])
+                && call["name"].as_str().is_some_and(crate::services::tool_catalog::is_lookup)
+                && call.get("arguments").is_some()
         }) {
             let mut parsed = super::agent_colab::reply(reply.content.trim())?;
             parsed.environment_envelope = Some(reply.content);

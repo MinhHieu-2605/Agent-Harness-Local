@@ -395,7 +395,7 @@ test('environment lookup logs raw JSON from the model and Apex without a fake do
   activities:[activity({status:'succeeded',preview:{name:'tool_catalog',query},output})]};
  const html=renderToStaticMarkup(createElement(ChatMessageItem,{message}));
  assert.equal((html.match(/<details class="agent-prompt-document"/g)??[]).length,2);
- assert.match(html,/<summary>[^]*?<span>Model called<\/span><code>tool_catalog<\/code><\/summary>/);
+ assert.match(html,/<summary>[^]*?<span>Model called<\/span><code>tool_catalog<\/code><code>succeeded<\/code><\/summary>/);
  assert.match(html,/Model called.*tool_catalog.*get_environment/s);
  assert.ok(html.includes(query.replaceAll('"','&quot;')));
  assert.ok(html.includes(output.replaceAll('"','&quot;')));
@@ -531,4 +531,25 @@ test('runtime and prompt stay separate from model read_mode in live and saved ch
   assert.match(html,/Apex[^<]*<\/span>.*query-analysis\.md.*icon--settings.*Apex[^<]*<\/span>.*runtime_environment.*Model[^<]*<\/span>.*read_mode/s);
   assert.ok(html.includes(raw.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')));
  }
+});
+
+
+test('prompt snapshots use the fallback activity ID and keep lookup results visible', async () => {
+ const {ChatMessageItem} = await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
+ const message = {
+  id:'r', role:'assistant', content:'',
+  promptDocuments:[
+   {id:'root',path:'system-root.md',output:'<system_prompt/>'},
+   {id:'approval',path:'modes/approval/ask.md',output:'<document/>',status:'error',code:'UNKNOWN_DOCUMENT'},
+   {id:'switch:environment',activityId:'switch',path:'runtime_environment',output:'<mode>standard</mode>'},
+   {id:'switch:mode',activityId:'switch',path:'modes/standard-mode.md',output:'<document/>',status:'ok'},
+  ],
+  activities:[
+   activity({id:'check',status:'succeeded',preview:{name:'check_environment',query:'{}'},output:'{"loaded":[{"item":"approval","ok":false}]}'}),
+   activity({id:'switch',status:'succeeded',preview:{name:'code_mode_fallback'},output:'Fallback applied'}),
+   activity({id:'catalog',status:'already_read',preview:{name:'read_tool_catalog',query:'{"branch":"code"}'},output:'{"status":"already_read"}'}),
+  ],
+ };
+ const html = renderToStaticMarkup(createElement(ChatMessageItem,{message}));
+ assert.match(html,/system-root\.md.*UNKNOWN_DOCUMENT.*check_environment.*Fallback applied.*runtime_environment.*standard-mode\.md.*read_tool_catalog.*already_read/s);
 });

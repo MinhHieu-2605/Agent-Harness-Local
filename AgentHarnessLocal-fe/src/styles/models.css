@@ -19,8 +19,6 @@
 }
 .model-catalog-action-heading {display:block;overflow-wrap:anywhere;}
 .model-row-actions [aria-pressed="true"] {color:var(--color-accent-text);}
-.colab-models-title {display:flex;align-items:center;gap:var(--space-2);font-size:var(--font-body);font-weight:600;}
-.colab-models-table {table-layout:fixed;}
 .model-execution-settings {min-width:0;}
 .model-setting-row {display:flex;align-items:start;justify-content:space-between;flex-wrap:wrap;gap:var(--space-3);padding-block:var(--space-4);border-top:var(--size-border) solid var(--color-border);}
 .model-setting-row > label {font-weight:500;margin-block-start:var(--space-3);}
@@ -33,15 +31,6 @@
   .model-setting-row {align-items:flex-start;flex-direction:column;}
   .model-setting-row > label {margin-block-start:0;}
 }
-.colab-model-name-column {width:28%;}
-.colab-model-actions-column {width:34%;}
-.colab-model-actions > .ui-button {inline-size:10rem;max-inline-size:100%;min-inline-size:0;}
-.colab-model-actions > .ui-button > span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.models-table td > .colab-model-status {display:flex;align-items:center;gap:var(--space-2);margin:0;font-family:inherit;}
-.colab-model-status[data-state="ready"] {color:var(--color-success);}
-.colab-model-status[data-state="error"] {color:var(--color-danger);}
-.colab-model-status > .icon {flex:none;width:var(--size-icon-small);height:var(--size-icon-small);}
-.colab-model-status-label {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .model-delete,.model-delete:hover {color:var(--color-danger);}
 .model-default {display:inline-block;margin-inline-start:var(--space-2);padding:0 var(--space-2);border-radius:var(--radius-small);background:var(--color-active-bg);color:var(--color-accent-text);font-weight:400;}
 .models-empty {display:grid;justify-items:center;text-align:center;gap:var(--space-2);padding:var(--space-dialog);}

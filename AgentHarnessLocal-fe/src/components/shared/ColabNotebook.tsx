@@ -1,5 +1,5 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Thành phần hiển thị notebook và trạng thái kết nối ===
-import { useContext, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import type { FormEvent, MouseEvent } from 'react';
 import type { ColabMcpStatus } from '../../config/colab.config';
 import { highlightCode } from '../../core/utils/highlightCode.util';
@@ -8,14 +8,19 @@ import { Icon } from '../ui/Icon';
 import { SettingsFormDialog } from '../ui/SettingsFormDialog';
 import { CodeTokenNode } from './CodeTokenNode';
 import notebookSource from '../../assets/notebooks/apex-colab-qwen3.ipynb?raw';
-import notebookUrl from '../../assets/notebooks/apex-colab-qwen3.ipynb?url';
+import { selectionSource, useSelectedColabModels } from '../../core/services/colabModels.service';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Nhãn và dữ liệu tĩnh của notebook mẫu ===
 const NOTEBOOK_FILENAME = 'apex-colab-qwen3.ipynb';
 const CODE_TITLES: Record<string, string> = {
   'check-gpu': 'Check GPU',
-  'load-model': 'Load the model',
-  'test-response': 'Test a response',
+  'install': 'Install dependencies',
+  'choose-models': 'Choose models',
+  'free-memory': 'Release unused models',
+  'model-loader': 'Prepare the model loader',
+  'load-model': 'Load the models',
+  'test-agent': 'Prepare a test request',
+  'test-response': 'Test two agents in parallel',
 };
 const CONNECTION_LABELS: Record<ColabMcpStatus['phase'], string> = {
   idle: '',
@@ -37,10 +42,16 @@ interface NotebookCell {
   source: string[];
 }
 const notebook = JSON.parse(notebookSource) as { cells: NotebookCell[] };
-const cells = notebook.cells.filter(cell => cell.cell_type === 'code').map(cell => {
-  const code = cell.source.join('');
-  return {id: cell.id, code, tokens: highlightCode(code, 'python')};
-});
+function buildNotebook(selection: string) {
+  const view = {...notebook, cells: notebook.cells.map(cell => cell.id === 'choose-models'
+    ? {...cell, source: selection.split(/(?<=\n)/)} : cell)};
+  const notebookUrl = 'data:application/x-ipynb+json;charset=utf-8,' + encodeURIComponent(JSON.stringify(view, null, 2));
+  const cells = view.cells.filter(cell => cell.cell_type === 'code').map(cell => {
+    const code = cell.source.join('').replace(/^#@title .*\n/, '');
+    return {id: cell.id, code, tokens: highlightCode(code, 'python')};
+  });
+  return { cells, notebookUrl };
+}
 
 interface Props {
   status: ColabMcpStatus | null;
@@ -77,7 +88,7 @@ export function ColabConnectionStatus({ status }: { status: ColabMcpStatus }) {
   );
 }
 
-function ColabCell({ cell, onCopyCode }: { cell: typeof cells[number]; onCopyCode: Props['onCopyCode'] }) {
+function ColabCell({ cell, onCopyCode }: { cell: ReturnType<typeof buildNotebook>['cells'][number]; onCopyCode: Props['onCopyCode'] }) {
   const t = useTranslation();
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Mỗi cell giữ trạng thái mở và phản hồi sao chép ===
   const [open, setOpen] = useState(true);
@@ -116,6 +127,8 @@ function ColabCell({ cell, onCopyCode }: { cell: typeof cells[number]; onCopyCod
 export function ColabNotebook({ status, notebookId, url, onOpen, onSaveLink, onCopyCode }: Props) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Chỉ giữ bản nháp của hộp thoại ===
   const t = useTranslation();
+  const selection = selectionSource(useSelectedColabModels());
+  const {cells, notebookUrl} = useMemo(() => buildNotebook(selection), [selection]);
   const [linkDraft, setLinkDraft] = useState<string | null>(null);
   const [linkError, setLinkError] = useState('');
 
@@ -158,7 +171,7 @@ export function ColabNotebook({ status, notebookId, url, onOpen, onSaveLink, onC
           <Icon name="notebook" />
           <div>
             <h2 id="colab-notebook-title">{t('Notebook')}</h2>
-            <div className="colab-notebook-meta">Qwen3 1.7B</div>
+            <div className="colab-notebook-meta">Qwen3 · 0.6B / 1.7B / 4B / 8B</div>
           </div>
           <div className="colab-notebook-actions">
             <a className="ui-button" href={notebookUrl} download={NOTEBOOK_FILENAME}>{t('Download notebook')}</a>

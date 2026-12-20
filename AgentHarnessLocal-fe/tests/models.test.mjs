@@ -59,16 +59,33 @@ test('Colab GPU uses the Colab icon in chat and exposes connection controls in M
   createElement(UiLanguageContext.Provider,{value:language},createElement(ColabModelsSettings,{status,operation,error:'',onAction}))
  );
  const html=render({phase:'idle'});
- assert.match(html,/Google Colab[\s\S]*<th>Connection status<\/th>[\s\S]*Qwen3 1\.7B · Colab GPU[\s\S]*Not ready[\s\S]*>Connect<\/span>/);
- assert.match(html,/<colgroup><col class="colab-model-name-column"\/><col\/><col class="colab-model-actions-column"\/><\/colgroup>/);
- assert.doesNotMatch(html,/Ready on Colab GPU|API key|Base URL/);
+ assert.match(html,/Google Colab.*>Model<.*>Check connection<.*>Status<.*>Connect<\/span>/s);
+ assert.doesNotMatch(html,/Colab GPU|API key|Base URL/);
+ const vi=render({phase:'idle'},null,'vi');
+ assert.doesNotMatch(vi,/colab-models-footer|Tích mô hình, bấm Kết nối/);
+ assert.deepEqual([...vi.matchAll(/<th scope="col">([^<]+)/g)].map(m=>m[1]),['Mô hình','Kiểm tra kết nối','Trạng thái']);
+ assert.equal([...vi.matchAll(/data-state="disconnected">Chưa kết nối/g)].length,4);
  for(const phase of ['idle','starting','waiting','connected','disconnected','error']){
   const row=render({phase},null,'vi');
-  assert.equal([...row.matchAll(/<button\b/g)].length,1);
-  assert.match(row,phase==='connected'?/>Kiểm tra<\/span>/:/>Kết nối<\/span>/);
+  assert.equal([...row.matchAll(/<button\b/g)].length,2);
+  assert.match(row,/rowspan="4"/i);
+  if(phase==='error') assert.equal([...row.matchAll(/data-state="error">Lỗi kết nối/g)].length,4);
  }
- const checking=render({phase:'connected'},'check','vi');
- assert.match(checking,/Đang kiểm tra[\s\S]*disabled=""[\s\S]*>Kiểm tra<\/span>/);
+ const loaded=render({phase:'connected',model:'ready',loadedModels:['Qwen/Qwen3-0.6B','Qwen/Qwen3-4B']});
+ assert.deepEqual([...loaded.matchAll(/data-state="(\w+)"/g)].map(m=>m[1]),['disconnected','connected','connected','disconnected']);
+ assert.match(render({phase:'connected',loadedModels:['Qwen/Qwen3-4B']},null,'vi'),/data-state="connected">Đã kết nối/);
+ assert.match(render({phase:'connected',model:'timeout'}),/data-state="error"[^>]*>Connection error/);
+ assert.equal([...loaded.matchAll(/checked=""/g)].length,2);
+ assert.doesNotMatch(html,/Load models/);
+ assert.match(html,/>Add model<\/button>/);
+ assert.match(loaded,/>Update<\/span>/);
+ assert.match(render({phase:'connected',loadedModels:['Qwen/Qwen3-1.7B','Qwen/Qwen3-0.6B']}),/>Check<\/span>/);
+ for(const view of [html, loaded, render({phase:'connected'},'load','vi'),render({phase:'connected',model:'error'}),render({phase:'connected',notebook:'loading'})]){
+  assert.doesNotMatch(view,/colab-models-footer|Tích các mô hình muốn dùng|Loading will remove unchecked models/);
+  assert.match(view,/<\/table><\/div><\/div><\/section>$/);
+ }
+ assert.match(render({phase:'connected'},'load','vi'),/Đang nạp mô hình…/);
+ assert.match(render({phase:'connected'},'check','vi'),/disabled=""[^]*>Đang kiểm tra<\/span>/);
 });
 test('Models opens the add flow even without connections and permits a handwritten API format',async()=>{
  const {createElement}=await import('react');const {renderToStaticMarkup}=await import('react-dom/server');
@@ -152,4 +169,37 @@ test('model preview shows disconnected Colab as disabled and enables it when con
  const row = html => html.match(/<button[^>]*role="menuitemradio"[^>]*>(?:(?!<\/button>)[\s\S])*?Colab GPU(?:(?!<\/button>)[\s\S])*?<\/button>/)?.[0];
  assert.match(row(render('idle')) ?? '', /^<button[^>]*disabled=""[\s\S]*Not connected/);
  assert.match(row(render('connected')) ?? '', /^<button(?![^>]*disabled=)[^>]*>[\s\S]*Google Colab/);
+});
+
+test('Colab waits for pairing and notebook setup before applying the checked models once',async()=>{
+ const {connectSelection,validLimits,validRepo,needsUpdate}=await server.ssrLoadModule('/src/core/services/colabModels.service.ts');
+ assert.ok(validRepo('owner/chat_2.0-7B'));
+ for(const id of ['owner/../file','https://host','owner/a b','/tmp/model','owner/..']) assert.ok(!validRepo(id));
+ assert.ok(validLimits(8192,1024));
+ assert.ok(!validLimits(512,512));
+ const model={id:'apex-colab-user-test',name:'Example',repo:'owner/chat_2.0-7B',format:'4bit',context:8192,output:1024,thinking:false,tools:false};
+ const events=[];
+ const status={phase:'connected',loadedModels:[model.repo],appliedModels:[model]};
+ let count=0;
+ const desktop={connectColab:async()=>({phase:'waiting'}),colabStatus:async()=>({phase:'connected',notebook:++count===1?'loading':'ready'}),
+   checkColabModel:async list=>{assert.deepEqual(list,[model]);events.push('apply');return status;}};
+ const result=await connectSelection(desktop,'test',[model],s=>events.push(s.notebook??s.phase),()=>events.push('load'));
+ assert.deepEqual(events,['waiting','loading','ready','load','apply']);
+ assert.equal(needsUpdate([model],result),false);
+ assert.equal(needsUpdate([{...model,format:'8bit'}],result),true);
+ const failed=await connectSelection({...desktop,connectColab:async()=>({phase:'error'})},undefined,[model],()=>{},()=>{});
+ assert.equal(failed.phase,'error');
+ assert.equal(events.filter(e=>e==='apply').length,1);
+});
+
+test('Colab selection source lists only checked repositories and preserves formats', async()=>{
+ const {selectionSource}=await server.ssrLoadModule('/src/core/services/colabModels.service.ts');
+ const {COLAB_GPU_MODELS}=await server.ssrLoadModule('/src/config/colab.config.ts');
+ const four=COLAB_GPU_MODELS.map(m=>({...m,format:'fp16'}));
+ const code=selectionSource(four);
+ for(const m of four) assert.ok(code.includes('    "'+m.repo+'",'));
+ assert.doesNotMatch(code,/# "Qwen|globals\(\)/);
+ const one=selectionSource([{...four[2],format:'4bit'}]);
+ assert.match(one,/"Qwen\/Qwen3-4B": "4bit"/);
+ assert.doesNotMatch(one,/0\.6B|1\.7B|8B/);
 });

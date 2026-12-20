@@ -219,6 +219,12 @@ Trong **Cài đặt → Giao diện → Chữ hiển thị**, chọn phông Inte
 ## Models và kết nối API
 **Cài đặt → Mô hình** gồm bảng kết nối API, bảng mô hình đã lưu và mục Google Colab. Nút **Thêm kết nối** và **Thêm mô hình** nằm phía trên bảng tương ứng. Google Colab hiển thị trạng thái kết nối và một thao tác theo trạng thái hiện tại. Chọn **Kết nối** để mở luồng kết nối hoặc **Kiểm tra** sau khi đã kết nối. Form kết nối nhận Base URL cùng máy, LAN, VPN hoặc cloud, chuẩn OpenAI-compatible, Ollama hoặc Anthropic và thông tin xác thực tùy chọn. API key được che mặc định và có nút hiện khi cần. Form mô hình nhận Model ID, tên hiển thị và khả năng Thinking. Xóa kết nối cần xác nhận và xóa cả các mô hình phụ thuộc.
 
+**Google Colab** — Trong **Cài đặt → Mô hình → Google Colab**, tích các mô hình rồi bấm **Kết nối**. Xác nhận liên kết trên Colab và chọn GPU. Apex chờ ghép nối, cài thư viện và tự nạp các mô hình được tích. Nếu Colab đang dùng CPU, chuyển sang GPU rồi bấm **Kết nối** lại. Khi thay đổi lựa chọn, bấm **Cập nhật** để giải phóng các mô hình bỏ chọn và nạp thêm. **Kiểm tra** đọc lại trạng thái khi lựa chọn đã khớp. Hãy đợi các phiên đang sinh trả lời xong trước khi đổi.
+
+**Thêm mô hình** mở hộp thoại riêng cho Hugging Face. Nhập `chủ-sở-hữu/tên-repo` và rời ô ID hoặc bấm **Kiểm tra** để đọc cấu hình công khai. Kiểm tra lại gợi ý ngữ cảnh, Thinking và gọi công cụ. Có thể nhập thủ công. **Lưu** ghi cấu hình trên máy và tích model mới. Sửa hoặc xóa bằng biểu tượng cạnh tên model tự thêm. Dùng model chat dạng causal LM hỗ trợ Transformers, có chat template và safetensors, không cần mã tùy chỉnh hay quyền tải riêng. Tùy chọn 4-bit và 8-bit dùng bitsandbytes. Khả năng chạy phụ thuộc GPU và model.
+
+**Hai phiên song song** dùng cùng hoặc khác model trên một notebook. Nút **Dừng** chỉ áp dụng cho phiên đó. [Notebook](src/assets/notebooks/apex-colab-qwen3.ipynb) vẫn hỗ trợ chạy thủ công ô 1–6 và kiểm thử song song ô 7–8. Ô 3 trong bản xem trước, bản tải xuống và notebook mẫu hiển thị danh sách model đã tích. Khi đã kết nối, thay đổi lựa chọn tự sửa mã ô 3. Bấm **Cập nhật** để áp dụng thay đổi lên GPU. Với notebook Drive, Apex chỉ sửa ô chọn mô hình có dấu nhận diện của Apex.
+
 Ô **Thử phản hồi** nằm ngay dưới **Giới hạn gọi công cụ** trong trang **Cài đặt → Mô hình**. Bộ chọn dưới ô nhập hiển thị mô hình có kết nối đã lưu cùng tên nhà cung cấp. Mô hình Colab luôn hiện và có thể chọn sau khi kết nối. Mô hình mặc định được chọn trước nếu có. Mỗi lượt gửi chỉ chứa câu vừa nhập và chỉ dẫn trả lời theo ngôn ngữ của câu hỏi. Apex yêu cầu tắt Thinking theo adapter, không cung cấp công cụ và không lưu cuộc thử vào lịch sử chat. Ô thử chỉ hiện lượt gần nhất trong lúc mở trang cài đặt.
 
 Cấu hình được lưu tại dữ liệu ứng dụng trên máy bằng Rust, không nằm trong mã nguồn. Chat chính/chat riêng đồng bộ danh sách model; model mặc định được gắn khi tạo chat, lựa chọn và Thinking lưu theo phiên. Mô hình không hỗ trợ sẽ khóa Thinking. Lưu cấu hình tham gia rào chắn đóng cửa sổ. Test connection kiểm tra endpoint metadata; Test model gửi một prompt kiểm tra ngắn đến đúng Model ID. Vòng lặp agent dùng các adapter hỗ trợ gọi công cụ.
@@ -324,16 +330,18 @@ Trong box Linux, lệnh `python` được ánh xạ riêng sang Python 3 khi run
 
 Trong **Hoạt động công cụ**, Apex mở nhóm mặc định và hiển thị trực tiếp tên tool, đường dẫn, lệnh terminal hoặc script Code Mode, diff và log gốc. Nếu công cụ ghi hoặc chạy mã bị từ chối trước khi có diff hay lệnh đã xác thực, bản ghi hiện đoạn mã Apex đã nhận, trong giới hạn lưu trữ. Nhãn **Thành công** hoặc **Thất bại**, cùng mã thoát nếu có, nằm ở chân thẻ. Những bản ghi cũ chỉ hiển thị dữ liệu đã lưu từ lúc chạy.
 
-Apex chỉ tự nạp [query-analysis.md](AgentHarnessLocal-library/system-prompts/query-analysis.md). [routing-contract.md](AgentHarnessLocal-library/system-prompts/routing-contract.md) quy định giao thức tích hợp cho backend và không được gửi kèm prompt. Model quyết định có cần công cụ và chọn nhánh theo yêu cầu.
+Apex gửi [system-root.md](AgentHarnessLocal-library/system-prompts/system-root.md) và khối `runtime_environment` do Rust tạo từ phiên. BE kiểm tra nội bộ bốn nhóm tài liệu mode, dự án, quyền và phân tích theo [routing-contract.md](AgentHarnessLocal-library/system-prompts/routing-contract.md).
 
-1. `get_environment` nhận `{}`, trả `environment` gồm `mode`, `approval_mode`, `project_selected` và lệnh `read_mode` trong `next_action.command`.
-2. `read_mode` nhận `mode` của phiên, trả tài liệu chế độ và chỉ dẫn chọn nhánh.
-3. `read_tool_catalog` nhận `branch` là `web` hoặc `code`, trả danh mục khả dụng. Có thể chọn thêm nhánh trong cùng lượt.
-4. `read_tool_guide` nhận `branch` và `tool`, trả hướng dẫn cấp 3. Model gọi công cụ thực tế trong đợt tiếp theo. Mỗi tài liệu trả về gồm `document.name`, `document.path` và `document.content`.
+- `check_environment` nhận `{}` và báo dữ liệu phiên cùng tình trạng kiểm tra nội bộ của bốn tài liệu. Model có thể dùng lệnh này khi người dùng mô tả trạng thái dự án khác với thông tin đang có.
+- `read_prompt_document` nhận `item=analysis` để trả `query-analysis.md`. Các mục `mode`, `project` và `approval` trả hướng dẫn tương ứng của phiên khi model cần tra.
+- `read_tool_catalog` nhận nhánh `code` hoặc `web` và trả catalog phù hợp với môi trường. Model có thể tra thêm nhánh trong cùng lượt.
+- `read_tool_guide` nhận `branch` và tên `tool` để đọc hướng dẫn. Tài liệu trả về gồm `document.name`, `document.path` và `document.content`.
 
-Các bước trên là hướng dẫn cho model. Backend công bố ngay các công cụ phù hợp với chế độ và dự án. Model có thể gọi trực tiếp, đọc tài liệu theo thứ tự tự chọn hoặc trả lời bằng văn bản. Backend kiểm tra cấu trúc lệnh, quyền, đường dẫn, giới hạn thực thi và yêu cầu phê duyệt. Các quy tắc an toàn khi ghi tệp vẫn áp dụng.
+Apex công bố `check_environment` và `read_prompt_document` ở yêu cầu đầu. Model trả lời trực tiếp khi đủ dữ kiện. Trước khi tra web hoặc thao tác với dự án, model đọc analysis. Sau analysis, model có `read_tool_catalog`. Sau catalog, model có `read_tool_guide`. Sau guide, model nhận schema công cụ tương ứng. Backend tiếp tục kiểm tra tham số, quyền, đường dẫn, giới hạn thực thi và phê duyệt trước khi chạy thao tác.
 
-Mở **Model gọi** để xem tên lệnh, tham số và kết quả JSON. Chỉ lần đọc thành công mới được ghi nhận. `already_read` cho biết tài liệu đã được trả trong lượt này. Việc tra cứu lặp lại không đóng công cụ hoặc buộc model trả lời. Tra cứu không trừ hạn mức thao tác. Lịch sử cũ giữ nguyên bản ghi đã lưu.
+**Apex tự nạp** hiển thị tài liệu và môi trường mà Rust gửi. **Model gọi** hiển thị tên lệnh, tham số, trạng thái và kết quả tra cứu. `already_read` cho biết tài liệu đã được trả trong lượt và tra cứu không trừ hạn mức thao tác. Khi Code Mode tự chuyển sang Standard, bản cập nhật môi trường xuất hiện sau hoạt động chuyển chế độ. Các bản ghi cũ giữ nhãn và dữ liệu của lượt gốc.
+
+Luồng chat và nhật ký prompt có smoke test với model giả lập trên desktop. Chạy `npm run build` rồi `npm run desktop:smoke -- --prompt` để kiểm tra cả phiên có và chưa có dự án.
 
 Chat và kiểm tra kết nối dùng chung bảng [mã lỗi HTTP của mô hình](src/config/modelHttpErrors.config.json). Tiêu đề chẩn đoán hiển thị mã HTTP thực nhận và loại lỗi. Với `402 payment_required`, kiểm tra thanh toán trước khi gửi lại. Với `503 service_unavailable`, chat có thể tự thử lại trong giới hạn của lượt. Nếu không nhận được phản hồi HTTP, Apex chỉ hiển thị mã lỗi nội bộ.
 

@@ -5,7 +5,14 @@ use tauri::AppHandle;
 pub fn seed(state: &NativeState) -> Result<(), String> {
     let directory = std::env::var_os("AGENT_HARNESS_SMOKE_DATA")
         .ok_or("Isolated smoke data directory required")?;
-    let root = std::path::PathBuf::from(directory).join("fixture");
+    let directory = std::path::PathBuf::from(directory);
+    let prompt_url = std::env::var("AGENT_HARNESS_PROMPT_SMOKE_URL").ok();
+    // Project agent nằm ngoài kho riêng để smoke test đi qua cùng kiểm tra phạm vi.
+    let root = if prompt_url.is_some() {
+        directory.parent().ok_or("Missing smoke fixture parent")?.join("prompt-fixture")
+    } else {
+        directory.join("fixture")
+    };
     std::fs::create_dir_all(root.join("src")).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(root.join("src/nested")).map_err(|e| e.to_string())?;
     std::fs::write(root.join("src/nested/deep.ts"), "export const deep = true;\n").map_err(|e| e.to_string())?;
@@ -14,6 +21,23 @@ pub fn seed(state: &NativeState) -> Result<(), String> {
     state.store.save_project(
         json!({"id":"smoke-project","title":"Native Smoke Project","rootPath":root}),
     )?;
+    if let Some(base_url) = prompt_url {
+        let project = std::env::var_os("AGENT_HARNESS_PROMPT_SMOKE_PROJECT").is_some();
+        state.store.save_session(json!({
+            "id":"smoke-session","title":"Prompt smoke","titleMode":"custom",
+            "folderId":project.then_some("smoke-project"),"draft":"Check this project's state",
+            "approvalMode":"ask","modelId":"smoke-model","messages":[],"attachments":[],
+            "expectedRevision":0,"revision":1
+        }))?;
+        return state.store.save_state(json!({
+            "activeSessionId":"smoke-session","activeProjectId":project.then_some("smoke-project"),
+            "settings":{"smokePromptProject":project,"modelCatalog":{
+                "connections":[{"id":"smoke","name":"Smoke","location":"self-hosted","protocol":"ollama","baseUrl":base_url,"auth":"none","apiKey":""}],
+                "models":[{"id":"smoke-model","connectionId":"smoke","modelId":"fixture","name":"Fixture model","thinking":false}],
+                "defaultModelId":"smoke-model"
+            }}
+        }));
+    }
     if state.store.load_session("smoke-session").is_err() {
         state.store.save_session(json!({"id":"smoke-session","title":"Native smoke","titleMode":"custom","folderId":"smoke-project","pinned":false,"archived":false,"draft":"Seed draft","approvalMode":"ask","modelId":null,"messages":[],"attachments":[],"expectedRevision":0,"revision":1}))?;
     }

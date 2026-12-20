@@ -2,7 +2,7 @@
 use super::allowed;
 use crate::{
     config::MODEL_MAX_PROBES,
-    services::colab_mcp::{self, ColabMcp},
+    services::colab_mcp::ColabMcp,
     services::models::{
         connections, model_preview, model_timeout, preflight,
         types::{ConnectionConfig, ModelProbeRequest, ProbeError, ProbeResult},
@@ -89,8 +89,8 @@ pub(super) async fn model_preview_reply(
     let _permit = Permit::acquire()?;
     let state = app.state::<NativeState>();
     let seconds = model_timeout::configured(&state.store)?;
-    if model_id == colab_mcp::MODEL_ID {
-        model_preview::colab(&app.state::<ColabMcp>(), &prompt, seconds).await
+    if let Some(selected) = app.state::<ColabMcp>().resolve(&model_id) {
+        model_preview::colab(&app.state::<ColabMcp>(), selected.view(), &prompt, seconds).await
     } else {
         let endpoint = state.store.model_endpoint(&model_id)?;
         model_preview::endpoint(&endpoint, &prompt, seconds).await

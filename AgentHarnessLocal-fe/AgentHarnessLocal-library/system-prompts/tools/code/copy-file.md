@@ -1,82 +1,28 @@
-# Apex Local — Copy a file (`copy_file`)
-
 ```xml
 <tool_guide name="copy_file" level="3" branch="code">
-  <purpose>
-    Copy a file to a new path within the project.
-  </purpose>
-
-  <usage_conditions>
-    Duplicate a regular file in the same project without resending its contents.
-  </usage_conditions>
-
+  <purpose>Copy a file to a new path in the same project.</purpose>
+  <usage_conditions>A project must be selected. Wait for approval when required.</usage_conditions>
   <parameters>
-    <parameter name="source" type="string" required="true">
-      Relative path to the source file.
-    </parameter>
-    <parameter name="destination" type="string" required="true">
-      Relative path including the new destination filename.
-    </parameter>
+    <parameter name="source" type="string" required="true">Source file path relative to the project root.</parameter>
+    <parameter name="destination" type="string" required="true">Destination path relative to the project root, including the filename.</parameter>
   </parameters>
-
-  <call_format>
-    Replace placeholders with actual values. Use the call form for the active mode.
-    <native modes="standard code">
-      {
-        "name": "copy_file",
-        "arguments": {
-          "source": "{source}",
-          "destination": "{destination}"
-        }
-      }
-    </native>
-  </call_format>
-
+  <call_format><native modes="standard code">
+      <command name="copy_file">
+        <argument name="source" type="string" required="true"/>
+        <argument name="destination" type="string" required="true"/>
+      </command>
+      Call the function through the connection tool interface, passing the declared values in arguments.
+    </native></call_format>
   <response_format>
-    <native>
-      {
-        "status": "succeeded",
-        "output": "{output}",
-        "exitCode": null
-      }
-    </native>
-    The output field contains a JSON string. Check destination and bytesCopied to
-    verify the target and byte count.
+    Returned fields depend on the result. A failure or denial may omit output or exitCode.
+    <fields>
+      <field name="status" type="string">Operation status. Possible values include succeeded, error, blocked, denied, and not_run.</field>
+      <field name="output" type="string">A JSON string containing destination and bytesCopied.</field>
+      <field name="error" type="string, when present">Error details.</field>
+    </fields>
   </response_format>
-
-  <constraints>
-    Stay within the selected project. Wait for approval when required.
-    The destination must be new and its parent directory must exist.
-  </constraints>
-
-  <error_handling>
-    The condition labels describe situations. Match them against the actual Apex
-    response.
-    <error condition="destination_exists">
-      Preserve the existing file and check the requested destination name.
-    </error>
-    <error condition="missing_parent">
-      Check the destination directory.
-    </error>
-    <error condition="stale_preview">
-      Check the current state before retrying and request approval again if required.
-    </error>
-    <error condition="access_denied">
-      Stop the denied operation. Never change modes to bypass permissions.
-    </error>
-  </error_handling>
-
-  <next_action>
-    If the next tool’s guide has not been read this turn, request it through its catalog.
-    <tool name="list_files" file="./list-files.md">
-      Check the source and destination names.
-    </tool>
-    <tool name="create_directory" file="./create-directory.md">
-      Create the parent directory if needed.
-    </tool>
-    <completion>
-      Check the destination path against the request.
-    </completion>
-  </next_action>
+  <constraints>The destination must be new and the parent directory must exist. Pass paths in arguments and omit file contents.</constraints>
+  <error_handling>Check the destination if it exists or its parent is missing. Stop the operation if denied.</error_handling>
+  <next_action>Verify destination and the number of bytes copied.</next_action>
 </tool_guide>
 ```

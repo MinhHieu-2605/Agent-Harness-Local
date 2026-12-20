@@ -1,80 +1,29 @@
-# Apex Local — Run a sandbox command (`run_command`)
-
 ```xml
 <tool_guide name="run_command" level="3" branch="code">
-  <purpose>
-    Run a shell command on a project copy in an isolated offline environment.
-  </purpose>
-
-  <usage_conditions>
-    Check or perform a task that requires a shell in either mode.
-  </usage_conditions>
-
+  <purpose>Run a shell command in an isolated project copy.</purpose>
+  <usage_conditions>A project must be selected. Wait for approval under the session policy.</usage_conditions>
   <parameters>
-    <parameter name="shell" type="string" required="true">
-      Choose bash or powershell.
-    </parameter>
-    <parameter name="command" type="string" required="true">
-      A nonempty command without NUL characters.
-    </parameter>
+    <parameter name="shell" type="string" required="true">Choose bash or powershell.</parameter>
+    <parameter name="command" type="string" required="true">Nonempty shell command without NUL characters.</parameter>
   </parameters>
-
-  <call_format>
-    Replace placeholders with actual values. Use the call form for the active mode.
-    <native modes="standard code">
-      {
-        "name": "run_command",
-        "arguments": {
-          "shell": "{shell}",
-          "command": "{command}"
-        }
-      }
-    </native>
-  </call_format>
-
+  <call_format><native modes="standard code">
+      <command name="run_command">
+        <argument name="shell" type="string" required="true"/>
+        <argument name="command" type="string" required="true"/>
+      </command>
+      Call the function through the connection tool interface, passing the declared values in arguments.
+    </native></call_format>
   <response_format>
-    <native>
-      {
-        "status": "succeeded",
-        "output": "{output}",
-        "exitCode": 0
-      }
-    </native>
-    Read output and exitCode. A nonzero exit code sets status to error. If the command
-    failed to start, check error.
+    Returned fields depend on the result. A failure or denial may omit output or exitCode.
+    <fields>
+      <field name="status" type="string">Operation status. Possible values include succeeded, error, blocked, denied, and not_run.</field>
+      <field name="output" type="string">Command output.</field>
+      <field name="exitCode" type="integer or null, when present">Process exit code.</field>
+      <field name="error" type="string, when present">Error details.</field>
+    </fields>
   </response_format>
-
-  <constraints>
-    Wait for approval when required. Each call starts a fresh offline Linux sandbox at
-    /workspace. Select a project before calling this tool. Changes to the copy are
-    discarded when the command ends.
-  </constraints>
-
-  <error_handling>
-    The condition labels describe situations. Match them against the actual Apex
-    response.
-    <error condition="invalid_shell">
-      Check the shell and command text.
-    </error>
-    <error condition="nonzero_exit">
-      Read the error in output and address its cause before retrying.
-    </error>
-    <error condition="access_denied">
-      Stop the denied operation. Never change modes to bypass permissions.
-    </error>
-  </error_handling>
-
-  <next_action>
-    If the next tool’s guide has not been read this turn, request it through its catalog.
-    <tool name="read_file" file="./read-file.md">
-      Read the configuration or file involved in the failure.
-    </tool>
-    <tool name="edit_file" file="./edit-file.md">
-      Apply the requested fix to the actual project after reading the file.
-    </tool>
-    <completion>
-      Report the command result and the limits of verification in the sandbox.
-    </completion>
-  </next_action>
+  <constraints>Each call uses a fresh offline sandbox. Changes to the copy do not persist to the original project.</constraints>
+  <error_handling>Read output and exitCode to diagnose failures. Respect denials and avoid repeating denied operations.</error_handling>
+  <next_action>Report the command result and what was verified in the project copy.</next_action>
 </tool_guide>
 ```

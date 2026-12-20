@@ -631,7 +631,7 @@ fn api_tool_arguments_preserve_schema_types_in_json_and_gemini_streams() {
 fn api_tool_arguments_still_reject_invalid_types_and_duplicate_keys() {
     for (name, args) in [
         ("read_tool_guide", r#"{"branch":"web","branch":"web","tool":"web_search"}"#),
-        ("read_tool_catalog", r#"{"branch":2}"#),
+        ("read_file", r#"{"path":2}"#),
         ("read_file", r#"{"path":"a","limit":false}"#),
         ("web_search", r#"{"query":["hidden"]}"#),
         ("record_intent", r#"{"intent":"a","target":"b","constraints":[1],"deliverable":"d","next_action":"web"}"#),
@@ -653,7 +653,7 @@ fn gemini_receives_source_verification_rules_before_optional_lookups() {
     for code in [false,true] {
         let wire = body_for_mode(Protocol::OpenAi, &target, &turns, false, code).unwrap();
         let root = wire["messages"][0]["content"].as_str().unwrap();
-        for rule in ["each requested item", "data timestamp", "Search titles and snippets"] {
+        for rule in ["follow the instructions relevant to this turn", "Keep private data", "read_prompt_document"] {
             assert!(root.contains(rule), "missing root rule: {rule}");
         }
         assert!(!root.contains("web_api") && !root.contains("<tool_guide"));
@@ -672,16 +672,19 @@ fn code_mode_extends_standard_tools_without_changing_their_schemas() {
 }
 
 #[test]
-fn fresh_turn_exposes_no_function_schemas_on_any_provider() {
+fn fresh_turn_exposes_only_initial_lookups_on_each_provider() {
     let turns = [
         ModelTurn { role: "system".into(), content: tool_catalog::root().into(),
-            project_selected: Some(true), ..Default::default() },
+            project_selected: Some(true), discovered_tools: tool_catalog::INITIAL_LOOKUPS.map(str::to_owned).into(), ..Default::default() },
         ModelTurn { role: "user".into(), content: "Review this repository".into(), ..Default::default() },
     ];
     for code in [false, true] {
         for protocol in [Protocol::OpenAi, Protocol::Ollama, Protocol::Anthropic] {
             let body = body_for_mode(protocol, &endpoint(), &turns, false, code).unwrap();
-            assert!(body.get("tools").is_none() && body.get("tool_choice").is_none());
+            assert_eq!(body["tools"].as_array().unwrap().len(),2);
+            assert!(body["tools"].to_string().contains("check_environment"));
+            assert!(body["tools"].to_string().contains("read_prompt_document"));
+            assert!(!body["tools"].to_string().contains("read_tool_catalog"));
             let root = if protocol == Protocol::Anthropic {
                 &body["system"]
             } else {
@@ -691,6 +694,6 @@ fn fresh_turn_exposes_no_function_schemas_on_any_provider() {
         }
         let colab = super::super::agent_colab::payload(&turns, code, true).unwrap();
         assert_eq!(colab["messages"][0]["content"], tool_catalog::root());
-        assert!(colab.get("tools").is_none());
+        assert_eq!(colab["tools"].as_array().unwrap().len(),2);
     }
 }

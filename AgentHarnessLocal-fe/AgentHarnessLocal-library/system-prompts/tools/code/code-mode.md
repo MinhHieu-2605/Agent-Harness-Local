@@ -1,97 +1,32 @@
-# Apex Local — Run code in a sandbox (`code_mode`)
-
 ```xml
 <tool_guide name="code_mode" level="3" branch="code">
-  <purpose>
-    Write and run code in an isolated environment to process data and coordinate
-    multiple operations.
-  </purpose>
-
-  <usage_conditions>
-    In Code Mode, write code to inspect and process a read-only snapshot of the
-    selected project.
-  </usage_conditions>
-
+  <purpose>Run Python or Java to inspect and process a project snapshot.</purpose>
+  <usage_conditions>Available only in Code Mode with a project selected.</usage_conditions>
   <parameters>
-    <parameter name="language" type="string" required="true">
-      Choose python or java.
-    </parameter>
-    <parameter name="code" type="string" required="true">
-      Provide nonempty executable source without Markdown fences or NUL characters.
-    </parameter>
+    <parameter name="language" type="string" required="true">Choose python or java.</parameter>
+    <parameter name="code" type="string" required="true">Nonempty executable source without NUL characters or Markdown fences.</parameter>
   </parameters>
-
-  <call_format>
-    Replace placeholders with actual values. Use the call form for the active mode.
-    <native modes="code">
-      {
-        "name": "code_mode",
-        "arguments": {
-          "language": "{language}",
-          "code": "{code}"
-        }
-      }
-    </native>
-    In Python, use list_files, search_files, read_file, and print. parallel(*calls)
-    accepts up to 16 zero-argument functions for independent tasks and returns results
-    in input order.
-    For Java, provide one source file with public static void main(String[] args). Use
-    java.nio.file to read /workspace and System.out.println for output. Requires JDK
-    17 or later.
-  </call_format>
-
+  <call_format><native modes="code">
+      <command name="code_mode">
+        <argument name="language" type="string" required="true"/>
+        <argument name="code" type="string" required="true"/>
+      </command>
+      Call the function through the connection tool interface, passing the declared values in arguments.
+    </native> Python provides list_files(path=".", limit=40), search_files(query, path=".", limit=12), read_file(path, start_line=1, end_line=None), and parallel(*calls) for up to 16 zero-argument functions. For Java, supply a single source file with public static void main(String[] args), read /workspace with java.nio.file, and print with System.out.println. Java requires JDK 17 or later.</call_format>
   <response_format>
-    <native>
-      {
-        "status": "succeeded",
-        "output": "{output}",
-        "exitCode": 0,
-        "projectFilesChanged": false
-      }
-    </native>
-    Read output and exitCode. projectFilesChanged is always false. If output is empty,
-    check guidance. If fallbackMode is standard, continue in Standard Mode.
+    Returned fields depend on the result. A failure or denial may omit output or exitCode.
+    <fields>
+      <field name="status" type="string">Execution status.</field>
+      <field name="output" type="string, when present">Program output.</field>
+      <field name="exitCode" type="integer or null, when present">Process exit code.</field>
+      <field name="projectFilesChanged" type="boolean, when present">false indicates that the original project was left untouched.</field>
+      <field name="fallbackMode" type="string, when present">Mode selected by Apex after a failure.</field>
+      <field name="error" type="string, when present">Error details.</field>
+      <field name="guidance" type="string, when present">Guidance when execution succeeds with empty output.</field>
+    </fields>
   </response_format>
-
-  <constraints>
-    The sandbox is offline. Limits are 16 KiB of code, 4 KiB of output, and 12 seconds
-    of runtime. Call web and write tools outside the sandbox under the session's
-    permissions.
-  </constraints>
-
-  <error_handling>
-    The condition labels describe situations. Match them against the actual Apex
-    response.
-    <error condition="syntax_error">
-      For Python syntax errors, correct the code and retry once if Apex permits.
-    </error>
-    <error condition="empty_output">
-      Print the required results. Do not repeat a script that produced no output.
-    </error>
-    <error condition="fallback">
-      Follow the fallback instructions in ../../modes/code-mode.md. Explain the reason
-      once, retain confirmed results, and continue the remaining work.
-    </error>
-    <error condition="cancelled">
-      Stop when the user cancels. Never switch modes to bypass permissions.
-    </error>
-  </error_handling>
-
-  <next_action>
-    If the next tool’s guide has not been read this turn, request it through its catalog.
-    <tool name="list_files" file="./list-files.md">
-      Look up the Python directory listing function signature.
-    </tool>
-    <tool name="search_files" file="./search-files.md">
-      Look up the text search function.
-    </tool>
-    <tool name="read_file" file="./read-file.md">
-      Read the details. Call the native tool before editing the actual file.
-    </tool>
-    <completion>
-      Check the printed results against the request. Do not report changes to the
-      actual project.
-    </completion>
-  </next_action>
+  <constraints>The sandbox is offline and the snapshot is read-only. Limits are 16 KiB of source, 4 KiB of output, and 12 seconds. Use dedicated tools for web access and project changes under the session's permissions.</constraints>
+  <error_handling>Read the error. Correct a Python syntax error once if Apex allows it. If Apex switches modes, follow the mode instructions and retain confirmed results. Respect cancellations and denials.</error_handling>
+  <next_action>Check output. If empty, adjust the approach and print the result. Read the file with the direct tool before edit_file.</next_action>
 </tool_guide>
 ```

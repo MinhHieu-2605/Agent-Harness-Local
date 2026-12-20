@@ -101,3 +101,28 @@
 .option-menu .ui-menu-item[aria-checked="true"] {background:var(--color-active-bg);color:var(--color-active-text);}
 .option-menu .ui-menu-item>.icon {color:var(--color-accent-text);}
 .option-menu[data-committing="true"] {transition:none!important;}
+
+/* Checkbox dùng chung, giữ tương tác bàn phím và ngữ nghĩa của input. */
+input.ui-checkbox[type="checkbox"] {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  inline-size: var(--size-icon-small);
+  block-size: var(--size-icon-small);
+  margin: 0;
+  border: var(--size-border) solid var(--color-secondary);
+  border-radius: 4px;
+  cursor: pointer;
+}
+input.ui-checkbox[type="checkbox"]:checked { background: var(--color-button-primary-bg); border-color: var(--color-button-primary-bg); }
+input.ui-checkbox[type="checkbox"]:checked::before {
+  content: "";
+  inline-size: 8px;
+  block-size: 4px;
+  border-inline-start: 2px solid var(--color-button-primary-text);
+  border-block-end: 2px solid var(--color-button-primary-text);
+  transform: translateY(-1px) rotate(-45deg);
+}
+input.ui-checkbox:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+input.ui-checkbox:disabled { opacity: .6; cursor: default; }

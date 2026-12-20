@@ -113,14 +113,8 @@ mod tests {
     use crate::services::models::agent_colab;
 
     #[tokio::test]
-    async fn attributes_invalid_catalog_and_argument_types_without_echoing_values() {
+    async fn attributes_invalid_action_arguments_without_echoing_values() {
         for (name, args, key) in [
-            (
-                "read_tool_guide",
-                json!({"branch":"web","tool":"fixture-private"}),
-                "tool",
-            ),
-            ("read_tool_catalog", json!({"level":"2","branch":"web"}), "level"),
             (
                 "record_intent",
                 json!({"intent":"x","target":"y","next_action":"web","deliverable":"z","constraints":[true]}),

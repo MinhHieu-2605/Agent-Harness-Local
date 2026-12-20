@@ -1,113 +1,32 @@
-# Apex Local — Inspect page structure (`web_inspect`)
-
 ```xml
 <tool_guide name="web_inspect" level="3" branch="web">
-  <purpose>
-    Read a page's title and headings to identify sections worth reading.
-  </purpose>
-
-  <usage_conditions>
-    Use when you have a URL and need to select a specific section before reading.
-  </usage_conditions>
-
+  <purpose>Read a public page's title and headings.</purpose>
+  <usage_conditions>Use to identify which part of a known page to read.</usage_conditions>
   <parameters>
-    <parameter name="url" type="string" required="true">
-      Public HTTPS URL on the default port, provided by the user or found in search
-      results.
-    </parameter>
+    <parameter name="url" type="string" required="true">Public HTTPS URL on the default port.</parameter>
   </parameters>
-
-  <call_format>
-    Replace placeholders with actual values. Use the call form for the active mode.
-    <native modes="standard code">
-      {
-        "name": "web_inspect",
-        "arguments": {
-          "url": "{url}"
-        }
-      }
-    </native>
-  </call_format>
-
+  <call_format><native modes="standard code">
+      <command name="web_inspect">
+        <argument name="url" type="string" required="true"/>
+      </command>
+      Call the function through the connection tool interface, passing the declared values in arguments.
+    </native></call_format>
   <response_format>
-    <native>
-      {
-        "status": "succeeded",
-        "stage": "inspect",
-        "code": "OK",
-        "httpStatus": 200,
-        "title": "{title}",
-        "url": "{url}",
-        "articles": [
-          {"title": "{article_title}", "url": "{article_url}"}
-        ],
-        "headings": [
-          {
-            "id": "{id}",
-            "level": 1,
-            "title": "{heading}"
-          }
-        ]
-      }
-    </native>
-    Each entry in headings contains id, level, and title. Copy the relevant id
-    exactly. If headings is empty, you can still read the page with web_fetch.
-    On news indexes, articles lists up to six candidate links from the same site.
-    Read relevant articles with web_fetch before citing them. Check the event date.
+    Page, source, and data fields describe successful responses. On failure, use the fields actually returned.
+    <fields>
+      <field name="status" type="string">succeeded on completion or error on failure.</field>
+      <field name="error" type="string, when present">Failure details.</field>
+      <field name="repeatSkipped" type="boolean, when present">A repeated call was skipped.</field>
+      <field name="code" type="string">Result code.</field>
+      <field name="httpStatus" type="integer">HTTP status code.</field>
+      <field name="title" type="string">Page title.</field>
+      <field name="url" type="string">URL trang.</field>
+      <field name="headings" type="array">Headings with id, level, and title.</field>
+      <field name="articles" type="array">Article links found on the page.</field>
+    </fields>
   </response_format>
-
-  <constraints>
-    Call directly outside the sandbox in both modes. In Code Mode, Apex can run up to
-    three consecutive, independent calls to the same tool in parallel within one
-    batch. Use section IDs only with their original URL. A heading alone cannot verify
-    unread content.
-  </constraints>
-
-  <error_handling>
-    When status is error, read httpStatus, code, and error. If repeatSkipped is true,
-    switch sources or adjust the request.
-    <error condition="INVALID_INPUT">
-      400 — Check the input.
-    </error>
-    <error condition="RESPONSE_TOO_LARGE">
-      413 — Choose a smaller document.
-    </error>
-    <error condition="WEB_TIMEOUT">
-      504 — The request timed out. The source may still contain relevant data. Try
-      another source.
-    </error>
-    <error condition="UPSTREAM_ERROR">
-      502 — Review the service error and select another available source.
-    </error>
-    <error condition="URL_BLOCKED">
-      403 — Stop accessing addresses outside the public web.
-    </error>
-    <error condition="PAGE_BLOCKED">
-      403 — The page denied access. Choose another public source.
-    </error>
-    <error condition="PAGE_NOT_FOUND">
-      404 — Check the URL or find a replacement source.
-    </error>
-    <error condition="PAGE_UNREADABLE">
-      422 — Text extraction failed. Find a readable version.
-    </error>
-    <error condition="UNSUPPORTED_CONTENT">
-      422 — Choose HTML, plain text, or Markdown.
-    </error>
-  </error_handling>
-
-  <next_action>
-    If the next tool’s guide has not been read this turn, request it through its catalog.
-    <tool name="web_fetch" file="./web-fetch.md">
-      Use the returned url and pass id as section_id to read the selected section.
-    </tool>
-    <tool name="web_search" file="./web-search.md">
-      Find another page if the source is unsuitable.
-    </tool>
-    <completion>
-      Stop inspecting once the relevant section is identified or the requested outline
-      is complete.
-    </completion>
-  </next_action>
+  <constraints>Use each heading ID with its original URL. Read the section before treating its contents as evidence.</constraints>
+  <error_handling>Check code and error. Use another source if the page is blocked or unreadable.</error_handling>
+  <next_action>Pass id as section_id to web_fetch, or read the page directly if there are no headings.</next_action>
 </tool_guide>
 ```

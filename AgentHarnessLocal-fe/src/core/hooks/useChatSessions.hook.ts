@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import {runStoredChatCode} from '../services/runCode.service';
 import {writeClipboard} from '../../api/clipboard.api';
 import { NEW_CHAT_TITLE } from '../../config/chat.config';
-import { COLAB_GPU_MODEL } from '../../config/colab.config';
+import { useColabModels } from '../services/colabModels.service';
 import type { ApprovalMode, ChatAttachment, ChatAttachmentKind, ChatFolder, ChatPageContext, ChatSession } from '../../config/chat.config';
 import { SESSION_SAVE_DELAY_MS } from '../../config/storage.config';
 import { SessionPersistence, storageBootstrap, deserializeSession, persistStorageMutation, hasPendingStorageMutation } from '../services/sessionPersistence.service';
@@ -18,7 +18,8 @@ import { getAutoChatTitle } from '../utils/getAutoChatTitle.util';
 export function useChatSessions(initialSessionId?: string) {
   const {preferences: {defaultApprovalMode}} = useAppearance();
   const {catalog}=useModelCatalog();const models=chatModels(catalog);
-  if (typeof window !== 'undefined' && window.desktop?.checkColabModel) models.push(COLAB_GPU_MODEL);
+  const colabModels = useColabModels();
+  if (typeof window !== 'undefined' && window.desktop?.checkColabModel) models.push(...colabModels);
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Giữ phiên khi đóng/mở panel trong cùng layout ===
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [folders, setFolders] = useState<ChatFolder[]>([]);

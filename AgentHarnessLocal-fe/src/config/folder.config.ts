@@ -6,7 +6,7 @@ import type { TerminalBridge } from './terminal.config';
 import type { BrowserOwnerChange, BrowserRequest, BrowserSnapshot } from './browser.config';
 import type { StoredSession, StorageBootstrap, StorageState } from './storage.config';
 import type { ProjectSourceLine } from './projectAnalysis.config';
-import type { ColabMcpStatus } from './colab.config';
+import type { ColabMcpStatus, ColabModel } from './colab.config';
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Dữ liệu thư mục độc lập với API chọn file của trình duyệt ===
 export const SSH_OPEN_FILE_LIMIT = 24;
 export const SSH_FOLDER_CACHE_MAX_ENTRIES = 25_000;
@@ -122,9 +122,10 @@ export interface DesktopBridge {
   testModelPreflight?:TestModelPreflight;
   openModelSettings?:(focusColab?:boolean)=>Promise<void>;
   openColab?:(notebookId?:string)=>Promise<void>;
-  connectColab?:(notebookId?:string,reconnect?:boolean)=>Promise<ColabMcpStatus>;
+  connectColab?:(notebookId?:string,reconnect?:boolean,models?:ColabModel[])=>Promise<ColabMcpStatus>;
   colabStatus?:()=>Promise<ColabMcpStatus>;
-  checkColabModel?:()=>Promise<ColabMcpStatus>;
+  colabModelInfo?:(repo:string)=>Promise<{context?:number;thinking:boolean;tools:boolean}>;
+  checkColabModel?:(models?:ColabModel[],syncOnly?:boolean)=>Promise<ColabMcpStatus>;
   onOpenModelSettings?:(callback:(focusColab:boolean)=>void)=>()=>void;
   onBrowserOwnerChanged?: (callback: (change: BrowserOwnerChange)=>void) => ()=>void;
   openBrowserSource?: (url: string) => Promise<void>;

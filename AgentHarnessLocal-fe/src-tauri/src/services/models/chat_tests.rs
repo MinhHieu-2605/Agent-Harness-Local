@@ -98,7 +98,7 @@ async fn colab_continues_after_many_interruptions_in_one_user_turn() {
     let original = json!({"id":"resume","messages":rows});
     store.save_session(original.clone()).unwrap();
     let colab = ColabMcp::default();
-    let prepared = super::chat_compaction::prepare(&store, "resume", AgentModel::Colab(&colab, 0, None), None)
+    let prepared = super::chat_compaction::prepare(&store, "resume", AgentModel::Colab(&colab, 0, crate::services::colab_mcp::MODELS[0], None), None)
         .await.unwrap();
     let text = prepared.turns.iter().map(|turn| turn.content.as_str()).collect::<Vec<_>>().join("\n");
     assert_eq!(prepared.parent, "question");
@@ -129,7 +129,7 @@ async fn colab_compaction_keeps_recent_tool_results_and_reuses_local_summary() {
     let (colab, requests) = ColabMcp::test_connection(vec![
         "The user asked for an inventory screen.", "Đã cập nhật màn hình kho."
     ]);
-    let model = AgentModel::Colab(&colab, 0, None);
+    let model = AgentModel::Colab(&colab, 0, crate::services::colab_mcp::MODELS[0], None);
     let prepared = super::chat_compaction::prepare(&store, "colab-chat", model, None).await.unwrap();
     assert_eq!(prepared.parent, "latest");
     let reply = agent::run(
@@ -217,7 +217,7 @@ async fn compaction_reuses_saved_summary_and_preserves_original_session() {
     let wire = body["messages"].as_array().unwrap();
     assert_eq!(wire.iter().filter(|turn| turn["role"] == "system").count(), 1);
     assert!(wire[0]["content"].as_str().unwrap().starts_with(crate::services::tool_catalog::root()));
-    assert!(wire[0]["content"].as_str().unwrap().ends_with("</runtime_environment>"));
+    assert!(wire[0]["content"].as_str().unwrap().contains("</runtime_environment>"));
     assert!(wire[1]["content"].as_str().unwrap().contains("The user wants the inventory test."));
     assert!(!text.contains("Earlier message 0"));
     assert_eq!(wire.last().unwrap()["content"], "Now rerun it");
@@ -332,9 +332,10 @@ async fn model_preview_sends_only_the_current_prompt_and_returns_answer_text() {
     server.join().unwrap();
 
     let (colab, requests) = crate::services::colab_mcp::ColabMcp::test_connection(vec!["Hallo!"]);
-    let answer = super::model_preview::colab(&colab, "Sag Hallo.", Some(5)).await.unwrap();
+    let answer = super::model_preview::colab(&colab, crate::services::colab_mcp::MODELS[1], "Sag Hallo.", Some(5)).await.unwrap();
     assert_eq!(answer, "Hallo!");
     let sent = requests.await.unwrap();
+    assert_eq!(sent[0]["model"], "Qwen/Qwen3-0.6B");
     assert_eq!(sent[0]["messages"].as_array().unwrap().len(), 2);
     assert_eq!(sent[0]["messages"][1]["content"], "Sag Hallo.");
     assert_eq!(sent[0]["tools"], json!([]));

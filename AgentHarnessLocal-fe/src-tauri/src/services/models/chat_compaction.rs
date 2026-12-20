@@ -345,8 +345,9 @@ async fn summarize_batch(
             timeout_seconds,
             chat_network::summarize(endpoint, &prompt),
         ).await.map_err(|error| if error.code == "model_timeout" { error } else { failed() })?,
-        AgentModel::Colab(colab, generation, timeout_seconds) => {
+        AgentModel::Colab(colab, generation, selected, timeout_seconds) => {
             let request = json!({
+                "model":selected.repo,
                 "messages":[{"role":"user", "content":prompt}],
                 "tools":[],
                 "inputTokens":COLAB_AGENT_INPUT_TOKENS,

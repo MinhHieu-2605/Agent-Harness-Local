@@ -172,11 +172,13 @@ fn allow_colab(window: &Webview) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(super) fn connect_colab(window: Webview, app: AppHandle, notebook_id: Option<String>, reconnect: Option<bool>) -> Result<colab_mcp::Status, String> {
+pub(super) fn connect_colab(window: Webview, app: AppHandle, notebook_id: Option<String>, reconnect: Option<bool>, models: Option<Vec<colab_mcp::ModelConfig>>) -> Result<colab_mcp::Status, String> {
     allow_colab(&window)?;
     let cache = app.path().cache_dir().map_err(|_| "Could not start Colab MCP.")?.join(COLAB_MCP_CACHE);
     let launcher = app.clone();
-    app.state::<ColabMcp>().start(cache, notebook_id.as_deref(), reconnect.unwrap_or_default(), move |url| async move {
+    let selection = models.as_deref().map(colab_mcp::notebook_selection).transpose()
+        .map_err(|_| "Invalid Colab model settings.")?;
+    app.state::<ColabMcp>().start(cache, notebook_id.as_deref(), reconnect.unwrap_or_default(), selection, move |url| async move {
         let (send, receive) = tokio::sync::oneshot::channel();
         launcher.run_on_main_thread(move || {
             let _ = send.send(open_colab_url(&url));
@@ -186,16 +188,53 @@ pub(super) fn connect_colab(window: Webview, app: AppHandle, notebook_id: Option
 }
 
 #[tauri::command]
-pub(super) async fn colab_check_model(window: Webview, app: AppHandle) -> Result<colab_mcp::Status, crate::services::models::types::ProbeError> {
+pub(super) async fn colab_check_model(window: Webview, app: AppHandle, models: Option<Vec<colab_mcp::ModelConfig>>, sync_only: Option<bool>) -> Result<colab_mcp::Status, crate::services::models::types::ProbeError> {
     allow_colab(&window).map_err(|_| crate::services::models::types::ProbeError::new("permission", "This window cannot send model requests."))?;
     let colab = app.state::<ColabMcp>();
     let timeout_seconds = model_timeout::configured(&app.state::<NativeState>().store)?;
-    let _ = colab.model_request(None, Value::Null, timeout_seconds).await;
+    if let Some(models) = models {
+        if sync_only.unwrap_or(false) {
+            let selection = colab_mcp::notebook_selection(&models)?;
+            colab.model_request(Some(colab.connection_generation()?), json!({"syncSelection":selection}), Some(20)).await?;
+        } else {
+            colab.load(models).await?;
+        }
+    } else {
+        let _ = colab.model_request(None, Value::Null, timeout_seconds).await;
+    }
     Ok(colab.status())
 }
 
 #[tauri::command]
 pub(super) fn colab_status(window: Webview, state: State<'_, ColabMcp>) -> Result<colab_mcp::Status, String> {
-    allow_colab(&window)?;
+    allowed(&window)?;
     Ok(state.status())
+}
+
+#[tauri::command]
+pub(super) async fn colab_model_info(window: Webview, repo: String) -> Result<Value, String> {
+    allow_colab(&window)?;
+    let failure = "Could not read public model metadata.";
+    if !colab_mcp::valid_repo(&repo) { return Err(failure.into()); }
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none()).build().map_err(|_| failure)?;
+    // Chỉ đọc JSON công khai từ Hugging Face. Không tải trọng số hay mã của repo.
+    async fn read(client: &reqwest::Client, repo: &str, file: &str) -> Option<Value> {
+        let mut response = client.get(format!("https://huggingface.co/{repo}/raw/main/{file}"))
+            .send().await.ok()?.error_for_status().ok()?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if bytes.len() + chunk.len() > 2_000_000 { return None; }
+            bytes.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&bytes).ok()
+    }
+    let (config, tokenizer) = tokio::join!(read(&client, &repo, "config.json"), read(&client, &repo, "tokenizer_config.json"));
+    let config = config.ok_or(failure)?;
+    let template = tokenizer.as_ref().and_then(|t| t["chat_template"].as_str()).unwrap_or("");
+    Ok(json!({
+        "context": config.get("max_position_embeddings").or_else(|| config.pointer("/text_config/max_position_embeddings")),
+        "thinking": template.contains("enable_thinking"),
+        "tools": template.contains("tools"),
+    }))
 }

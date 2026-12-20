@@ -39,7 +39,7 @@ pub type Publisher = Arc<dyn Fn(AgentUpdate) + Send + Sync>;
 #[derive(Clone, Copy)]
 pub enum AgentModel<'a> {
     Endpoint(&'a ChatEndpoint, Option<u32>),
-    Colab(&'a ColabMcp, u64, Option<u32>),
+    Colab(&'a ColabMcp, u64, colab_mcp::ColabModel<'a>, Option<u32>),
 }
 
 impl<'a> From<&'a ChatEndpoint> for AgentModel<'a> {
@@ -52,12 +52,12 @@ impl AgentModel<'_> {
     fn identity(self) -> (String, String) {
         match self {
             Self::Endpoint(endpoint, _) => (endpoint.model_id.clone(), endpoint.model_name.clone()),
-            Self::Colab(..) => (colab_mcp::MODEL_ID.into(), colab_mcp::MODEL_NAME.into()),
+            Self::Colab(_, _, selected, _) => (selected.id.into(), selected.name.into()),
         }
     }
 
     fn require_current_session(self) -> Result<(), ProbeError> {
-        if let Self::Colab(colab, generation, _) = self {
+        if let Self::Colab(colab, generation, _, _) = self {
             colab.require_generation(generation)?;
         }
         Ok(())
@@ -75,16 +75,23 @@ impl AgentModel<'_> {
                 timeout_seconds,
                 agent_network::send_stream_for_mode(endpoint, turns, thinking, code_mode, emit),
             ).await,
-            Self::Colab(colab, generation, timeout_seconds) => {
+            Self::Colab(colab, generation, selected, timeout_seconds) => {
                 let mut compact = None;
                 let reply = loop {
                     let wire_turns = compact.as_deref().unwrap_or(turns);
                     let result = match agent_colab::payload(wire_turns, code_mode, thinking) {
-                        Ok(request) => colab.model_request(Some(generation), request, timeout_seconds).await,
+                        Ok(mut request) => {
+                            request["model"] = selected.repo.into();
+                            colab.model_request(Some(generation), request, timeout_seconds).await
+                        }
                         Err(error) => Err(error),
                     }.and_then(|text| {
                         response_diagnostic::receive(text.as_bytes());
-                        agent_colab::reply(&text)
+                        let reply = agent_colab::reply(&text)?;
+                        if !reply.calls.is_empty() && colab.resolve(selected.id).is_some_and(|m| !m.tools) {
+                            return Err(ProbeError::new("colab_tools_disabled", "Tool calling is disabled for this model."));
+                        }
+                        Ok(reply)
                     });
                     match result {
                         Err(error) if error.code == "context_limit" && compact.is_none() => {
@@ -461,41 +468,19 @@ fn require_active(
 }
 const EMPTY_BOX_GUIDANCE: &str = "The box produced no output and changed no project files. Use a different script that prints useful read results, or call native create_directory, edit_file or write_file for requested project changes.";
 
-// Chỉ đưa tên hiển thị và đường dẫn tương đối vào prompt. Không gửi đường dẫn máy chủ.
-fn runtime_environment(policy: &AgentPolicyKey, title: Option<&str>, code: bool) -> PromptDocument {
-    let now = chrono::Local::now();
-    let mode = if code { "code" } else { "standard" };
-    let approval = serde_json::json!(policy.mode);
-    let project = title.unwrap_or_default().chars()
-        .filter(|c| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}'))
-        .collect::<String>().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    let selected = policy.project_id.is_some();
-    let root = if selected { "." } else { "" };
-    let output = format!(
-        "<runtime_environment>\n  <mode>{mode}</mode>\n  <approval_mode>{}</approval_mode>\n  <project_selected>{selected}</project_selected>\n  <project_name>{project}</project_name>\n  <project_root>{root}</project_root>\n  <current_date>{}</current_date>\n  <timezone>UTC{}</timezone>\n</runtime_environment>",
-        approval.as_str().expect("approval mode is a string"), now.format("%Y-%m-%d"), now.format("%:z")
-    );
-    PromptDocument { path: "runtime_environment".into(), output }
-}
-
-// Dùng cùng hai chuỗi cho payload và log, kể cả khi chuyển chế độ giữa lượt.
-fn system_instruction(documents: &[PromptDocument]) -> String {
-    format!("{}\n\n{}", documents[0].output, documents.last().unwrap().output)
-}
-
 fn code_mode_fallback(
     job: &AgentJob,
     publish: &Publisher,
     turns: &mut [ModelTurn],
     code_mode: &mut bool,
     reason: &str,
-) -> Result<(), ProbeError> {
+) -> Result<String, ProbeError> {
     *code_mode = false;
     turns[0].discovered_tools.remove("code_mode");
     let id = uuid::Uuid::new_v4().to_string();
     job.push(AgentActivity {
         tool_call_id: id.clone(),
-        id,
+        id: id.clone(),
         session_id: job.session_id.clone(),
         request_id: job.request_id.clone(),
         status: "succeeded".into(),
@@ -505,7 +490,7 @@ fn code_mode_fallback(
         exit_code: None,
     }).map_err(error)?;
     notify(publish, job);
-    Ok(())
+    Ok(id)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -535,16 +520,16 @@ pub async fn run<'a>(
     let job = &registration.job;
     let title = policy_key.project_id.as_deref().map(|id| store.project_title(id))
         .transpose().map_err(error)?;
-    let mut prompt_documents = vec![
-        PromptDocument { path: "query-analysis.md".into(), output: tool_catalog::root().into() },
-        runtime_environment(&policy_key, title.as_deref(), code_mode),
-    ];
-    let instruction = system_instruction(&prompt_documents);
+    let mut prompt = tool_catalog::TurnPrompt::new(policy_key.mode, policy_key.project_id.is_some(), title.as_deref(), code_mode)
+        .ok_or_else(|| ProbeError::new("prompt_document", "Apex could not load system-root.md."))?;
+    let mut prompt_documents = prompt.snapshot();
+    let instruction = prompt.instruction();
     publish(AgentUpdate::PromptDocuments(prompt_documents.clone()));
     let mut turns = vec![ModelTurn {
         role: "system".into(),
         content: instruction,
-        project_selected: Some(policy_key.project_id.is_some()),
+        project_selected: Some(prompt.project_available()),
+        discovered_tools: tool_catalog::INITIAL_LOOKUPS.map(str::to_owned).into(),
         ..Default::default()
     }];
     turns.extend(messages.iter().map(|turn| ModelTurn {
@@ -658,12 +643,13 @@ pub async fn run<'a>(
                 if !call_ids.insert(requested.id.clone()) {
                     return Err(error("Duplicate tool call ID"));
                 }
-                let result = catalog.request(&requested.name, &requested.arguments, code_mode, &policy_key);
-                if result["status"] == "success" {
-                    let next = if requested.name == "read_tool_guide" {
-                        result["tool"].as_str()
-                    } else {
-                        result["next_action"]["name"].as_str()
+                let result = catalog.request(&requested.name, &requested.arguments, &prompt);
+                if result["status"] == "succeeded" {
+                    let next = match requested.name.as_str() {
+                        "read_prompt_document" if result["item"] == "analysis" => Some("read_tool_catalog"),
+                        "read_tool_catalog" => Some("read_tool_guide"),
+                        "read_tool_guide" => result["tool"].as_str(),
+                        _ => None,
                     };
                     if let Some(name) = next {
                         turns[0].discovered_tools.insert(name.to_owned());
@@ -672,12 +658,12 @@ pub async fn run<'a>(
                 job.push(AgentActivity {
                     id: uuid::Uuid::new_v4().to_string(), tool_call_id: requested.id.clone(),
                     session_id: session.into(), request_id: request.into(),
-                    status: if result["status"] == "error" { "error" } else { "succeeded" }.into(),
+                    status: result["status"].as_str().unwrap_or("error").into(),
                     preview: ToolPreview { name: requested.name.clone(),
                         path: result["document"]["path"].as_str().map(str::to_owned),
                         query: Some(requested.arguments.to_string()), ..Default::default() },
                     output: result.to_string(),
-                    error: result["error"].as_str().map(str::to_owned), exit_code: None,
+                    error: result["correction"].as_str().map(str::to_owned), exit_code: None,
                 }).map_err(error)?;
                 notify(&publish, job);
                 turns.push(if text_environment {
@@ -685,6 +671,27 @@ pub async fn run<'a>(
                 } else {
                     ModelTurn { role: "tool".into(), content: result.to_string(),
                         tool_call_id: Some(requested.id), tool_name: Some(requested.name), ..Default::default() }
+                });
+                continue;
+            }
+            if !prompt.allows_action(&requested.name) && requested.name != "code_mode" {
+                require_active(job, gate, store, &policy_key)?;
+                model.require_current_session()?;
+                if !call_ids.insert(requested.id.clone()) {
+                    return Err(error("Duplicate tool call ID"));
+                }
+                let reason = "This action is unavailable in the current prompt environment.";
+                let outcome = serde_json::json!({"status":"blocked","error":reason}).to_string();
+                job.push(AgentActivity {
+                    id: uuid::Uuid::new_v4().to_string(), tool_call_id: requested.id.clone(),
+                    session_id: session.into(), request_id: request.into(), status: "blocked".into(),
+                    preview: ToolPreview { name: requested.name.clone(), ..Default::default() },
+                    output: outcome.clone(), error: Some(reason.into()), exit_code: None,
+                }).map_err(error)?;
+                notify(&publish, job);
+                turns.push(ModelTurn {
+                    role: "tool".into(), content: outcome, tool_call_id: Some(requested.id),
+                    tool_name: Some(requested.name), ..Default::default()
                 });
                 continue;
             }
@@ -781,6 +788,8 @@ pub async fn run<'a>(
                 Err(agent_tools::PrepareError::Blocked(EMPTY_BOX_GUIDANCE.into()))
             } else if !code_mode && call.name == "code_mode" {
                 Err(agent_tools::PrepareError::Blocked("Enable Code Mode in the chat composer to use this tool.".into()))
+            } else if !prompt.allows_action(&call.name) {
+                Err(agent_tools::PrepareError::Blocked("This action is unavailable in the current prompt environment.".into()))
             } else if let Some((_, problem)) = recovery_refusal {
                 Err(agent_tools::PrepareError::Failed(problem.into()))
             } else {
@@ -1224,13 +1233,12 @@ pub async fn run<'a>(
                 if syntax_fix {
                     corrected_code_once = true;
                 } else if failed {
-                    code_mode_fallback(job, &publish, &mut turns, &mut code_mode,
+                    let activity_id = code_mode_fallback(job, &publish, &mut turns, &mut code_mode,
                         "The Code Mode script failed. Continuing with standard tools.")?;
                     result["fallbackMode"] = "standard".into();
                     catalog.reset_mode();
-                    prompt_documents.push(runtime_environment(&policy_key, title.as_deref(), code_mode));
-                    turns[0].content = system_instruction(&prompt_documents);
-                    turns[0].discovered_tools.insert("read_mode".into());
+                    prompt_documents.push(prompt.fallback(&activity_id));
+                    turns[0].content = prompt.instruction();
                     publish(AgentUpdate::PromptDocuments(prompt_documents.clone()));
                     outcome = result.to_string();
                 }

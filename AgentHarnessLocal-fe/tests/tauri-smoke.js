@@ -5,6 +5,45 @@
   let browserStage='before browser';
   try {
     const boot = await invoke('storage_bootstrap');
+    if (typeof boot.settings.smokePromptProject === 'boolean') {
+      const waitFor = async (find, message) => {
+        for (let attempt = 0; attempt < 200; attempt++) {
+          const value = await find();
+          if (value) return value;
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        throw new Error(message);
+      };
+      const send = await waitFor(() => document.querySelector('.chat-send-button:not(:disabled)'), 'Prompt smoke composer');
+      send.click();
+      const row = await waitFor(() => {
+        const elements = [...document.querySelectorAll('.chat-message--assistant')];
+        return elements.find(element => element.textContent.includes('Prompt smoke finished'));
+      }, 'Prompt smoke assistant reply');
+      const documentName = boot.settings.smokePromptProject ? 'modes/project/project.md' : 'modes/project/no-project.md';
+      const text = row.textContent;
+      for (const expected of ['system-root.md', 'runtime_environment', documentName, 'check_environment',
+        'read_prompt_document', 'query-analysis.md', 'read_tool_catalog', 'read_tool_guide', 'Prompt smoke finished']) {
+        assert(text.includes(expected), 'Missing prompt log: ' + expected);
+      }
+      const reply = await waitFor(async () => {
+        const session = await invoke('storage_load_session', {id: 'smoke-session'});
+        return session.messages.find(message => message.content === 'Prompt smoke finished');
+      }, 'Saved prompt smoke reply');
+      const paths = reply.promptDocuments.map(document => document.path);
+      assert(paths.join(',') === 'system-root.md,runtime_environment', 'Only transmitted prompt sections are saved');
+      assert(!reply.promptDocuments.some(document => document.output.includes('<document name=')), 'Prompt log excludes internal routing documents');
+      const lookupOrder = reply.activities.map(activity => activity.preview.name);
+      assert(lookupOrder.join(',') === 'check_environment,read_prompt_document,read_tool_catalog,read_tool_guide', 'Model loads documents in order');
+      const analysis = JSON.parse(reply.activities[1].output);
+      assert(analysis.document.path === 'query-analysis.md' && analysis.document.content.startsWith('<query_analysis>'), 'Model call returned analysis XML');
+      const check = reply.activities.find(activity => activity.preview.name === 'check_environment');
+      const result = JSON.parse(check.output);
+      assert(result.environment.project_selected === boot.settings.smokePromptProject, 'BE verifies selected project');
+      assert(result.loaded.find(item => item.item === 'project').file === documentName, 'BE checked the same project document');
+      await invoke('smoke_finish', {result: {ok:true, promptProject:boot.settings.smokePromptProject}});
+      return;
+    }
     if (boot.settings.smokeBrowserUrl === 'chat-source-close') {
       const waitUntil = async check => {
         for (let i=0; i<200; i++) {
@@ -42,10 +81,10 @@
     const saved = await invoke('storage_load_session', { id: 'smoke-session' });
     assert(saved.draft === 'Native restart persistence' || saved.draft === 'Seed draft', 'stored draft');
     const root = await invoke('workspace_reopen', { projectId: 'smoke-project' });
-    assert(root.entries.some(entry => entry.relativePath === 'src' && entry.loaded === false), 'shallow tree');
-    assert(!root.entries.some(entry => entry.relativePath === 'src/main.ts'), 'no eager scan');
+    assert(root.entries.some(entry => entry.relativePath === 'src' && entry.loaded === true), 'workspace tree includes loaded directory');
+    assert(root.entries.some(entry => entry.relativePath === 'src/main.ts'), 'workspace tree includes nested file');
     const branch = await invoke('workspace_list', { request: { workspaceId: root.workspaceId, relativePath: 'src' } });
-    assert(branch.entries.some(entry => entry.relativePath === 'src/main.ts'), 'lazy branch');
+    assert(branch.entries.some(entry => entry.relativePath === 'src/main.ts'), 'workspace branch listing');
     const file = await invoke('file_read', { request: { workspaceId: root.workspaceId, relativePath: 'src/main.ts' } });
     assert(file.ok && file.content.includes('answer'), 'native read');
     const denied = await invoke('file_read', { request: { workspaceId: root.workspaceId, relativePath: '../escape' } });

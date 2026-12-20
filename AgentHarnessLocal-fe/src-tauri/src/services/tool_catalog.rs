@@ -1,16 +1,22 @@
 // Chỉ nhúng tài liệu đã đăng ký. Không mở đường dẫn do model cung cấp.
+use super::models::chat_types::PromptDocument;
+use super::permissions::ApprovalMode;
+use quick_xml::{events::Event, Reader};
 use serde_json::{json, Value};
+use std::collections::HashSet;
+
+pub(super) const INITIAL_LOOKUPS: [&str; 2] = ["check_environment", "read_prompt_document"];
 
 pub(super) fn is_lookup(name: &str) -> bool {
     matches!(
         name,
-        "get_environment" | "read_mode" | "read_tool_catalog" | "read_tool_guide"
+        "check_environment" | "read_prompt_document" | "read_tool_catalog" | "read_tool_guide"
     )
 }
 
 macro_rules! prompt {
     ($path:literal) => {
-        xml(include_str!(concat!(
+        fenced_xml(include_str!(concat!(
             "../../../AgentHarnessLocal-library/system-prompts/",
             $path,
             ".md"
@@ -18,31 +24,269 @@ macro_rules! prompt {
     };
 }
 
-fn xml(markdown: &'static str) -> &'static str {
+fn fenced_xml(markdown: &'static str) -> Option<&'static str> {
     markdown
         .split_once("```xml")
         .and_then(|(_, body)| body.split_once("```"))
-        .expect("embedded prompt must contain an XML block")
-        .0
-        .trim()
+        .map(|(body, _)| body.trim())
+        .filter(|body| !body.is_empty())
 }
 
-pub(super) fn mode(code: bool) -> &'static str {
-    if code {
-        prompt!("modes/code-mode")
-    } else {
-        prompt!("modes/standard-mode")
+// Kiểm tra số phần tử gốc và cấu trúc XML trước khi gửi nội dung đã nhúng.
+fn valid_xml(content: &str, fragments: bool) -> bool {
+    let mut reader = Reader::from_str(content);
+    let mut depth = 0usize;
+    let mut roots = 0;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(tag)) => {
+                if tag.attributes().any(|attribute| attribute.is_err()) {
+                    return false;
+                }
+                roots += usize::from(depth == 0);
+                depth += 1;
+            }
+            Ok(Event::Empty(tag)) => {
+                if tag.attributes().any(|attribute| attribute.is_err()) {
+                    return false;
+                }
+                roots += usize::from(depth == 0);
+            }
+            Ok(Event::End(_)) if depth > 0 => depth -= 1,
+            Ok(Event::Text(text)) if depth == 0 => {
+                if !text.xml10_content().trim().is_empty() {
+                    return false;
+                }
+            }
+            Ok(Event::Eof) => return depth == 0 && roots > 0 && (fragments || roots == 1),
+            Ok(Event::DocType(_) | Event::End(_)) | Err(_) => return false,
+            Ok(_) => {}
+        }
     }
 }
 
+struct DocumentCheck {
+    item: &'static str,
+    path: &'static str,
+    content: Option<&'static str>,
+}
+
+fn check_document(
+    item: &'static str,
+    path: &'static str,
+    content: Option<&'static str>,
+) -> DocumentCheck {
+    DocumentCheck {
+        item,
+        path,
+        content: content.filter(|xml| valid_xml(xml, false)),
+    }
+}
+
+#[cfg(test)]
 pub(super) fn root() -> &'static str {
-    prompt!("query-analysis")
+    prompt!("system-root").unwrap()
+}
+
+pub(super) struct TurnPrompt {
+    environment: Value,
+    title: String,
+    root: &'static str,
+    document_checks: [DocumentCheck; 4],
+}
+
+impl TurnPrompt {
+    pub(super) fn new(
+        approval: ApprovalMode,
+        project: bool,
+        title: Option<&str>,
+        code: bool,
+    ) -> Option<Self> {
+        let root = prompt!("system-root").filter(|xml| valid_xml(xml, true))?;
+        let (project_path, project_xml) = if project {
+            ("modes/project/project.md", prompt!("modes/project/project"))
+        } else {
+            (
+                "modes/project/no-project.md",
+                prompt!("modes/project/no-project"),
+            )
+        };
+        let (approval, approval_path, approval_xml) = match approval {
+            ApprovalMode::Ask => (
+                "ask",
+                "modes/approval/ask.md",
+                prompt!("modes/approval/ask"),
+            ),
+            ApprovalMode::Assisted => (
+                "assisted",
+                "modes/approval/assisted.md",
+                prompt!("modes/approval/assisted"),
+            ),
+            ApprovalMode::Full => (
+                "full",
+                "modes/approval/full.md",
+                prompt!("modes/approval/full"),
+            ),
+        };
+        let now = chrono::Local::now();
+        let title = title
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}'))
+            .collect::<String>()
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        Some(Self {
+            environment: json!({
+                "mode": if code { "code" } else { "standard" },
+                "approval_mode": approval, "project_selected": project,
+                "project_root": if project { "." } else { "" },
+                "current_date": now.format("%Y-%m-%d").to_string(),
+                "timezone": format!("UTC{}", now.format("%:z")),
+            }),
+            title,
+            root,
+            document_checks: [
+                Self::mode_document(code),
+                check_document("project", project_path, project_xml),
+                check_document("approval", approval_path, approval_xml),
+                check_document("analysis", "query-analysis.md", prompt!("query-analysis")),
+            ],
+        })
+    }
+
+    fn mode_document(code: bool) -> DocumentCheck {
+        if code {
+            check_document("mode", "modes/code-mode.md", prompt!("modes/code-mode"))
+        } else {
+            check_document(
+                "mode",
+                "modes/standard-mode.md",
+                prompt!("modes/standard-mode"),
+            )
+        }
+    }
+
+    fn environment_document(&self) -> PromptDocument {
+        let mut output = String::from("<runtime_environment>\n");
+        for (key, value) in self.environment.as_object().unwrap() {
+            let value = value
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| value.to_string());
+            output.push_str(&format!("  <{key}>{value}</{key}>\n"));
+        }
+        output.push_str(&format!(
+            "  <project_name>{}</project_name>\n</runtime_environment>",
+            self.title
+        ));
+        PromptDocument {
+            path: "runtime_environment".into(),
+            output,
+            id: Some("environment".into()),
+            status: None,
+            code: None,
+            activity_id: None,
+        }
+    }
+
+    pub(super) fn snapshot(&self) -> Vec<PromptDocument> {
+        let root = PromptDocument {
+            path: "system-root.md".into(),
+            output: self.root.into(),
+            id: Some("root".into()),
+            status: None,
+            code: None,
+            activity_id: None,
+        };
+        vec![root, self.environment_document()]
+    }
+
+    pub(super) fn instruction(&self) -> String {
+        self.snapshot()
+            .into_iter()
+            .map(|doc| doc.output)
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+
+    fn valid_document(&self, index: usize) -> bool {
+        self.document_checks[index].content.is_some()
+    }
+
+    pub(super) fn project_available(&self) -> bool {
+        self.environment["project_selected"] == true && self.valid_document(1)
+    }
+
+    pub(super) fn code_available(&self) -> bool {
+        self.environment["mode"] == "code" && self.valid_document(0) && self.project_available()
+    }
+
+    pub(super) fn allows_action(&self, name: &str) -> bool {
+        if !self.valid_document(3) {
+            return false;
+        }
+        match name {
+            "record_intent" => true,
+            "code_mode" => self.code_available() && self.valid_document(2),
+            "run_command" => {
+                self.valid_document(0) && self.project_available() && self.valid_document(2)
+            }
+            "write_file" | "edit_file" | "copy_file" | "delete_file" | "create_directory" => {
+                self.project_available() && self.valid_document(2)
+            }
+            _ => super::web_research::is_tool(name) || self.project_available(),
+        }
+    }
+
+    pub(super) fn fallback(&mut self, activity_id: &str) -> PromptDocument {
+        self.environment["mode"] = json!("standard");
+        self.document_checks[0] = Self::mode_document(false);
+        let mut doc = self.environment_document();
+        doc.id = Some(format!("{activity_id}:environment"));
+        doc.activity_id = Some(activity_id.to_owned());
+        doc
+    }
+
+    fn lookup_document(&self, args: &Value) -> Value {
+        const OPERATION: &str = "read_prompt_document";
+        let Some(doc) = args["item"].as_str()
+            .filter(|_| args.as_object().is_some_and(|fields| fields.len() == 1))
+            .and_then(|item| self.document_checks.iter().find(|doc| doc.item == item))
+        else {
+            return failure(OPERATION, "INVALID_ARGUMENT", &["item"], "Use analysis, mode, project, or approval.");
+        };
+        let Some(content) = doc.content else {
+            return failure(OPERATION, "UNKNOWN_DOCUMENT", &["item"], "The selected prompt document is invalid or missing.");
+        };
+        json!({
+            "status": "succeeded", "operation": OPERATION, "item": doc.item,
+            "document": {"name": doc.path.rsplit('/').next(), "path": doc.path, "content": content},
+        })
+    }
+
+    fn report(&self) -> Value {
+        let loaded: Vec<_> = self
+            .document_checks
+            .iter()
+            .map(|doc| {
+                let mut entry = json!({"item": doc.item, "file": doc.path, "ok": doc.content.is_some()});
+                if doc.content.is_none() {
+                    entry["code"] = json!("UNKNOWN_DOCUMENT");
+                }
+                entry
+            })
+            .collect();
+        json!({"status":"succeeded","operation":"check_environment","environment":self.environment,"loaded":loaded})
+    }
 }
 
 pub(super) fn definitions() -> Vec<Value> {
     let branch = json!({"type":"string","enum":["code","web"]});
     [
-        ("read_mode","Read the mode returned by get_environment.",json!({"mode":{"type":"string","enum":["standard","code"]}})),
+        ("read_prompt_document","Read analysis first to interpret the request, or a session guide if needed.",json!({"item":{"type":"string","enum":["analysis","mode","project","approval"]}})),
+        ("check_environment","Check session mode, project, approval, and document validation.",json!({})),
         ("read_tool_guide","Read a listed tool's guide before its first use in this turn.",json!({"branch":branch,"tool":{"type":"string"}})),
         ("read_tool_catalog","Choose web for public information or code for project work in either mode.",json!({"branch":branch})),
     ].into_iter().map(|(name,description,properties)| {
@@ -53,7 +297,7 @@ pub(super) fn definitions() -> Vec<Value> {
 }
 
 fn guide(branch: &str, tool: &str) -> Option<&'static str> {
-    Some(match (branch, tool) {
+    match (branch, tool) {
         ("code", "code_mode") => prompt!("tools/code/code-mode"),
         ("code", "copy_file") => prompt!("tools/code/copy-file"),
         ("code", "create_directory") => prompt!("tools/code/create-directory"),
@@ -70,178 +314,148 @@ fn guide(branch: &str, tool: &str) -> Option<&'static str> {
         ("web", "web_fetch") => prompt!("tools/web/web-fetch"),
         ("web", "web_inspect") => prompt!("tools/web/web-inspect"),
         ("web", "web_search") => prompt!("tools/web/web-search"),
-        _ => return None,
-    })
+        _ => None,
+    }
 }
 
-pub(super) fn valid(name: &str, args: &Value) -> bool {
-    let Some(fields) = args.as_object() else {
-        return false;
-    };
-    match (name, fields.len()) {
-        ("get_environment", 0) => true,
-        ("read_mode", 1) => matches!(args["mode"].as_str(), Some("standard" | "code")),
-        ("read_tool_catalog", 1) => matches!(args["branch"].as_str(), Some("web" | "code")),
-        ("read_tool_guide", 2) => args["branch"]
-            .as_str()
-            .zip(args["tool"].as_str())
-            .is_some_and(|(b, t)| guide(b, t).is_some()),
+fn valid(name: &str, args: &Value) -> bool {
+    let count = args.as_object().map(|fields| fields.len());
+    let branch = matches!(args["branch"].as_str(), Some("web" | "code"));
+    match (name, count) {
+        ("check_environment", Some(0)) => true,
+        ("read_tool_catalog", Some(1)) => branch,
+        ("read_tool_guide", Some(2)) => {
+            branch && args["tool"].as_str().is_some_and(|name| !name.is_empty())
+        }
         _ => false,
     }
 }
 
-fn available(tool: &str, code: bool) -> bool {
-    code || tool != "code_mode"
-}
-
-fn index(code: bool, project: bool) -> String {
-    let mut contents = prompt!("tools/code-tool-index").to_owned();
-    for tool in [
-        "code_mode",
-        "copy_file",
-        "delete_file",
-        "run_command",
-        "list_files",
-        "read_file",
-        "search_files",
-        "write_file",
-        "edit_file",
-        "create_directory",
-    ] {
-        if !project || !available(tool, code) {
-            if let Some(start) = contents.find(&format!("<tool name=\"{tool}\"")) {
-                let end = contents[start..]
-                    .find("</tool>")
-                    .expect("embedded tool tag");
-                contents.replace_range(start..start + end + 7, "");
-            }
+fn index(branch: &str, allowed: impl Fn(&str) -> bool) -> Option<String> {
+    let raw = if branch == "web" {
+        prompt!("tools/web-tool-index")
+    } else {
+        prompt!("tools/code-tool-index")
+    };
+    let mut contents = raw.filter(|xml| valid_xml(xml, false))?.to_owned();
+    let mut cursor = 0;
+    while let Some(start) = contents[cursor..]
+        .find("<tool name=\"")
+        .map(|start| start + cursor)
+    {
+        let end = contents[start..].find("</tool>")? + start + "</tool>".len();
+        let name = contents[start + "<tool name=\"".len()..end]
+            .split_once('"')?
+            .0;
+        if allowed(name) {
+            cursor = end;
+        } else {
+            contents.replace_range(start..end, "");
+            cursor = start;
         }
     }
-    contents
+    Some(contents)
 }
 
-// Nhận diện tài liệu theo đường dẫn đã đăng ký.
-pub(super) fn document_path(args: &Value) -> String {
-    if let Some(mode) = args["mode"].as_str() {
-        return format!("modes/{mode}-mode.md");
-    }
-    let branch = args["branch"].as_str().unwrap_or_default();
-    match args["tool"].as_str() {
-        Some(tool) => format!("tools/{branch}/{}.md", tool.replace('_', "-")),
-        None => format!("tools/{branch}-tool-index.md"),
-    }
+fn failure(operation: &str, code: &str, fields: &[&str], correction: &str) -> Value {
+    json!({"status":"error","operation":operation,"code":code,"invalid_fields":fields,"correction":correction})
 }
 
-fn failure(code: &str, field: &str, error: &str) -> Value {
-    json!({"status":"error","code":code,"fields":[field],"error":error,"instruction":error})
-}
-
-fn command(name: &str, arguments: Value) -> Value {
-    json!({"name":name,"arguments":arguments})
-}
-
-pub(super) fn lookup(name: &str, args: &Value, code: bool, project: bool) -> Value {
-    if !valid(name, args) || name == "get_environment" {
+pub(super) fn document_lookup(name: &str, args: &Value, allowed: impl Fn(&str) -> bool) -> Value {
+    if !valid(name, args) {
+        let fields: &[&str] = match name {
+            "read_tool_catalog" => &["branch"],
+            "read_tool_guide" => &["branch", "tool"],
+            _ => &[],
+        };
         return failure(
-            "INVALID_TOOL_ARGUMENTS",
-            "arguments",
-            "Check the current document request.",
+            name,
+            "INVALID_ARGUMENT",
+            fields,
+            "Use only the arguments declared for this operation.",
         );
     }
-    let active = if code { "code" } else { "standard" };
-    let branch = args["branch"].as_str().unwrap_or_default();
-    let (content, mut result) = match name {
-        "read_mode" => {
-            if args["mode"] != active {
-                return failure("MODE_MISMATCH", "mode", "Read the active mode only.");
-            }
-            (
-                mode(code).to_owned(),
-                json!({"mode":active,"next_action":{"name":"read_tool_catalog","description":"Read the catalog relevant to the task."}}),
-            )
+    let branch = args["branch"].as_str().unwrap();
+    let mut result = json!({"status":"succeeded","operation":name,"branch":branch});
+    let (path, contents) = if name == "read_tool_catalog" {
+        (
+            format!("tools/{branch}-tool-index.md"),
+            index(branch, &allowed),
+        )
+    } else {
+        let tool = args["tool"].as_str().unwrap();
+        let Some(content) = guide(branch, tool).filter(|xml| valid_xml(xml, false)) else {
+            return failure(
+                name,
+                "UNKNOWN_DOCUMENT",
+                &["tool"],
+                "Use a tool listed in the selected catalog.",
+            );
+        };
+        if !allowed(tool) {
+            return failure(
+                name,
+                "NOT_AVAILABLE",
+                &["tool"],
+                "Choose a tool available in the current session.",
+            );
         }
-        "read_tool_catalog" => {
-            let contents = if branch == "web" {
-                prompt!("tools/web-tool-index").to_owned()
-            } else {
-                index(code, project)
-            };
-            (
-                contents,
-                json!({"branch":branch,"next_action":{"name":"read_tool_guide"}}),
-            )
-        }
-        _ => {
-            let tool = args["tool"].as_str().unwrap();
-            if !project && branch == "code" && tool != super::task_intent::TOOL {
-                return failure(
-                    "PROJECT_REQUIRED",
-                    "tool",
-                    "This tool requires a selected project.",
-                );
-            }
-            if !available(tool, code) {
-                return failure(
-                    "TOOL_UNAVAILABLE",
-                    "tool",
-                    "Choose an available tool in the current mode.",
-                );
-            }
-            (
-                guide(branch, tool).unwrap().to_owned(),
-                json!({"branch":branch,"tool":tool}),
-            )
-        }
+        result["tool"] = json!(tool);
+        (
+            format!("tools/{branch}/{}.md", tool.replace('_', "-")),
+            Some(content.to_owned()),
+        )
     };
-    let path = document_path(args);
-    result["status"] = json!("success");
-    result["document"] = json!({"name":path.rsplit('/').next(),"path":path,"content":content});
+    let Some(contents) = contents else {
+        return failure(
+            name,
+            "INTERNAL",
+            &[],
+            "Tell the user the catalog could not be loaded.",
+        );
+    };
+    result["document"] = json!({"name":path.rsplit('/').next(),"path":path,"content":contents});
     result
 }
 
-// Trạng thái tra cứu chỉ tồn tại trong một lượt. Không lấy quyền từ tham số của model.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct CatalogSession {
-    documents: std::collections::HashSet<String>,
+// Trạng thái tra cứu chỉ tồn tại trong một lượt.
+#[derive(Default)]
+pub(super) struct CatalogSession {
+    documents: HashSet<String>,
 }
 
 impl CatalogSession {
-    pub(crate) fn request(
-        &mut self,
-        name: &str,
-        args: &Value,
-        code: bool,
-        policy: &super::permissions::AgentPolicyKey,
-    ) -> Value {
-        if !valid(name, args) {
-            return failure(
-                "INVALID_TOOL_ARGUMENTS",
-                "arguments",
-                "Check the request schema.",
-            );
+    pub(super) fn request(&mut self, name: &str, args: &Value, prompt: &TurnPrompt) -> Value {
+        if name == "check_environment" {
+            return if valid(name, args) {
+                prompt.report()
+            } else {
+                failure(
+                    name,
+                    "INVALID_ARGUMENT",
+                    &[],
+                    "Pass an empty arguments object.",
+                )
+            };
         }
-        let project = policy.project_id.is_some();
-        if name == "get_environment" {
-            let active = if code { "code" } else { "standard" };
-            return json!({"status":"success","local_time":chrono::Local::now().to_rfc3339(),"environment":{"mode":active,"approval_mode":policy.mode,"project_selected":project},
-                "next_action":{"name":"read_mode","description":"Read the current mode instructions.",
-                "command":command("read_mode",json!({"mode":active}))}});
-        }
-        let result = lookup(name, args, code, project);
-        if result["status"] == "success" {
-            let path = document_path(args);
-            if !self.documents.insert(path.clone()) {
-                return json!({"status":"already_read","path":path,"repeatSkipped":true});
+        let mut result = if name == "read_prompt_document" {
+            prompt.lookup_document(args)
+        } else {
+            document_lookup(name, args, |tool| prompt.allows_action(tool))
+        };
+        if let Some(path) = result["document"]["path"].as_str() {
+            if !self.documents.insert(path.to_owned()) {
+                result.as_object_mut().unwrap().remove("document");
+                result["status"] = json!("already_read");
             }
         }
         result
     }
 
-    pub(crate) fn reset_mode(&mut self) {
-        self.documents.retain(|path| {
-            path.starts_with("tools/web/")
-                || (path.starts_with("tools/code/") && path != "tools/code/code-mode.md")
-        });
+    pub(super) fn reset_mode(&mut self) {
+        self.documents.remove("modes/code-mode.md");
+        self.documents.remove("tools/code-tool-index.md");
+        self.documents.remove("tools/code/code-mode.md");
     }
 }
 
@@ -251,7 +465,7 @@ mod tests {
 
     #[test]
     fn registered_operations_match_the_integration_contract() {
-        let contract = prompt!("routing-contract");
+        let contract = prompt!("routing-contract").unwrap();
         let names: Vec<_> = contract
             .split("<operation name=\"")
             .skip(1)
@@ -262,22 +476,92 @@ mod tests {
         for name in names {
             assert!(is_lookup(name) && schemas.iter().any(|schema| schema["name"] == name));
         }
-        assert!(!root().contains("<routing_contract>"));
+        assert!(!prompt!("system-root")
+            .unwrap()
+            .contains("<routing_contract>"));
+    }
+
+    #[test]
+    fn validates_four_documents_for_each_session_configuration() {
+        for code in [false, true] {
+            for project in [false, true] {
+                for (mode, approval) in [
+                    (ApprovalMode::Ask, "ask"),
+                    (ApprovalMode::Assisted, "assisted"),
+                    (ApprovalMode::Full, "full"),
+                ] {
+                    let prompt =
+                        TurnPrompt::new(mode, project, Some("Project & tools"), code).unwrap();
+                    let mode = if code { "code" } else { "standard" };
+                    let project_name = if project { "project" } else { "no-project" };
+                    let report = prompt.report();
+                    let loaded = report["loaded"].as_array().unwrap();
+                    assert_eq!(loaded.len(), 4);
+                    assert!(loaded.iter().all(|entry| entry["ok"] == true));
+                    assert_eq!(loaded[0]["file"], format!("modes/{mode}-mode.md"));
+                    assert_eq!(
+                        loaded[1]["file"],
+                        format!("modes/project/{project_name}.md")
+                    );
+                    assert_eq!(loaded[2]["file"], format!("modes/approval/{approval}.md"));
+                    assert_eq!(loaded[3]["file"], "query-analysis.md");
+                    assert_eq!(report["environment"]["project_selected"], project);
+                    let mut session = CatalogSession::default();
+                    for entry in loaded {
+                        let args = json!({"item": entry["item"]});
+                        let received = session.request("read_prompt_document", &args, &prompt);
+                        assert_eq!(received["status"], "succeeded");
+                        assert_eq!(received["document"]["path"], entry["file"]);
+                        assert!(received["document"]["content"].as_str().is_some());
+                        let reused = session.request("read_prompt_document", &args, &prompt);
+                        assert_eq!(reused["status"], "already_read");
+                        assert!(reused.get("document").is_none());
+                    }
+                    let unregistered = session.request(
+                        "read_prompt_document",
+                        &json!({"item":"../routing-contract.md"}),
+                        &prompt,
+                    );
+                    assert_eq!(unregistered["code"], "INVALID_ARGUMENT");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reports_missing_documents_and_limits_actions_by_failed_group() {
+        let mut prompt = TurnPrompt::new(ApprovalMode::Ask, true, None, true).unwrap();
+        prompt.document_checks[2] =
+            check_document("approval", "modes/approval/ask.md", Some("<broken>"));
+        assert_eq!(prompt.report()["status"], "succeeded");
+        assert_eq!(prompt.report()["loaded"][2]["code"], "UNKNOWN_DOCUMENT");
+        assert!(prompt.allows_action("read_file"));
+        assert!(!prompt.allows_action("write_file"));
+        assert!(!prompt.allows_action("code_mode"));
+        prompt.document_checks[3] = check_document("analysis", "query-analysis.md", None);
+        assert!(!prompt.allows_action("read_file"));
+        assert!(!prompt.allows_action("web_search"));
+        let mut session = CatalogSession::default();
+        let missing = session.request("read_prompt_document", &json!({"item":"analysis"}), &prompt);
+        assert_eq!(missing["code"], "UNKNOWN_DOCUMENT");
+        assert!(missing.get("document").is_none());
     }
 
     #[test]
     fn catalog_resolves_registered_guides_in_each_mode() {
         for code in [false, true] {
             for branch in ["code", "web"] {
-                let response = lookup("read_tool_catalog", &json!({"branch":branch}), code, true);
+                let response =
+                    document_lookup("read_tool_catalog", &json!({"branch":branch}), |tool| {
+                        code || tool != "code_mode"
+                    });
                 let index = response["document"]["content"].as_str().unwrap();
                 for tag in index.split("<tool name=\"").skip(1) {
                     let name = tag.split('"').next().unwrap();
-                    let detail = lookup(
+                    let detail = document_lookup(
                         "read_tool_guide",
                         &json!({"branch":branch,"tool":name}),
-                        code,
-                        true,
+                        |tool| code || tool != "code_mode",
                     );
                     assert!(detail["document"]["content"]
                         .as_str()
@@ -286,7 +570,13 @@ mod tests {
                 }
                 if branch == "code" {
                     assert_eq!(index.contains("name=\"code_mode\""), code);
-                    for tool in ["list_files", "search_files", "copy_file", "delete_file", "run_command"] {
+                    for tool in [
+                        "list_files",
+                        "search_files",
+                        "copy_file",
+                        "delete_file",
+                        "run_command",
+                    ] {
                         assert!(index.contains(&format!("name=\"{tool}\"")));
                     }
                 }
@@ -296,39 +586,23 @@ mod tests {
 
     #[test]
     fn catalog_rejects_unknown_paths_wrong_branches_and_mode_changes() {
-        for (name, args) in [
-            (
-                "read_tool_guide",
-                json!({"branch":"code","tool":"../query-analysis"}),
-            ),
-            (
-                "read_tool_guide",
-                json!({"branch":"web","tool":"read_file"}),
-            ),
-            ("read_mode", json!({"mode":"standard","path":"."})),
-            ("get_environment", json!({"approval_mode":"full"})),
-            ("read_tool_catalog", json!({"branch":"invalid"})),
-            ("read_tool_catalog", json!({"branch":"web","level":2})),
-            (
-                "read_tool_catalog",
-                json!({"branch":"web","purpose":"verify"}),
-            ),
-            ("tool_catalog", json!({"action":"get_environment"})),
+        for (branch, tool, expected) in [
+            ("code", "../query-analysis", "UNKNOWN_DOCUMENT"),
+            ("web", "read_file", "UNKNOWN_DOCUMENT"),
+            ("code", "code_mode", "NOT_AVAILABLE"),
         ] {
-            assert!(!valid(name, &args));
-        }
-        assert_eq!(
-            lookup("read_mode", &json!({"mode":"code"}), false, true)["status"],
-            "error"
-        );
-        assert_eq!(
-            lookup(
+            let result = document_lookup(
                 "read_tool_guide",
-                &json!({"branch":"code","tool":"code_mode"}),
-                false,
-                true
-            )["status"],
-            "error"
-        );
+                &json!({"branch":branch,"tool":tool}),
+                |name| name != "code_mode",
+            );
+            assert_eq!(result["code"], expected);
+            assert!(result.get("document").is_none());
+        }
+        assert!(!valid(
+            "check_environment",
+            &json!({"approval_mode":"full"})
+        ));
+        assert!(!valid("read_tool_catalog", &json!({"branch":"invalid"})));
     }
 }

@@ -1,50 +1,38 @@
-# Apex Local — Standard Mode
-
 ```xml
 <mode id="standard">
-  <purpose>
-    Use individual tools in sequence.
-    Read each result before deciding the next action.
-  </purpose>
-
+  <purpose>Complete the request with appropriate direct tools, track each result, and verify completed work.</purpose>
+  <environment_check>
+    If runtime_environment is missing or the current mode is unclear, call check_environment as directed in system-root.
+    <call_format><command name="check_environment" arguments="{}"/></call_format>
+    <response_format>
+      <field name="status">succeeded when the check completes or error when the call fails.</field>
+      <field name="environment">Session details. mode gives the current value.</field>
+      <field name="loaded">Status of the four documents: mode, project, approval, and analysis. A failed item has ok=false and a code.</field>
+    </response_format>
+    Use the mode confirmed by Apex. If a document or the call fails, follow run_commands in system-root.
+  </environment_check>
   <execution_rules>
-    Use only tools available in this session. Respect permissions and approval requirements.
-    Never invent tool names or parameters. Check actual results before proceeding.
+    Select a branch and load the guide as directed in query-analysis. Use only tools available in the session with the documented arguments.
+    Run dependent steps in order and wait for the results they need. Independent steps may run together when the guide allows it.
+    Read status, output, and other relevant result fields before continuing. Retain confirmed results when another step fails.
   </execution_rules>
-
-  <tool_catalogs>
-    <catalog branch="web" file="../tools/web-tool-index.md">
-      Research public information online, read pages, and verify facts.
-    </catalog>
-
-    <catalog branch="code" file="../tools/code-tool-index.md">
-      Read and search project code, manage files and directories, and run commands.
-    </catalog>
-  </tool_catalogs>
-
-  <catalog_selection>
-    Choose a catalog based on the task, domain, and scope.
-    Use multiple catalogs if needed. Retrieve only the one needed for the current step.
-    Send only the branch ID. File paths are for reference.
-  </catalog_selection>
-
-  <catalog_request>
-    <name>read_tool_catalog</name>
-
-    <arguments>
-      <branch type="string" required="true">
-        Choose web or code.
-      </branch>
-    </arguments>
-
-    <command>
-      {"name":"read_tool_catalog","arguments":{"branch":"{branch}"}}
-    </command>
-
-    <instruction>
-      Replace {branch} with the selected value.
-      Call the tool and wait for the result.
-    </instruction>
-  </catalog_request>
+  <project_work>
+    When a project is selected, use paths relative to project_root and inspect the files relevant to the request.
+    Before edit_file, call read_file directly in the current turn and use the latest text. Read an existing file in full before replacing it.
+    Create the parent directory before writing a file into it. Wait for write results and verify that the changes meet the request.
+    run_command runs in an isolated offline project copy. Read output and exitCode. Changes in that copy do not persist to the original project.
+    If the task requires a project and none is selected, ask the user to select one.
+  </project_work>
+  <web_work>
+    Use web tools for public information. Open the relevant sources to verify claims. Use search titles and snippets to choose sources.
+    Keep private data and internal URLs out of web tools. Cite the sources you read and mark claims as unverified when evidence is missing.
+  </web_work>
+  <permissions_and_errors>
+    Check approval_mode in runtime_environment before writing, editing, copying, deleting, or running a command. If Apex requests approval, wait for the decision before dependent steps.
+    If an operation is denied or returns access_denied, stop that operation and report the result. Respect the denial across mode changes. For other tool errors, fix the failed step and retain confirmed results.
+  </permissions_and_errors>
+  <mode_boundary>
+    code_mode is unavailable in standard mode. Use the available direct tools. run_command still uses an isolated environment under session permissions.
+  </mode_boundary>
 </mode>
 ```

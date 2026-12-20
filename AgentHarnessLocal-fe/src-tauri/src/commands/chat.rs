@@ -2,7 +2,7 @@
 use super::allowed;
 use crate::{
     services::agent::AgentModel,
-    services::colab_mcp::{self, ColabMcp},
+    services::colab_mcp::ColabMcp,
     services::models::{
         chat_compaction, model_timeout,
         chat_runtime::{wait_for_reply, ChatRuntime},
@@ -51,8 +51,8 @@ pub(super) async fn chat_begin(
                 "Could not load this chat. Reopen it and try again.",
             )
         })?;
-        if model == colab_mcp::MODEL_ID {
-            worker.state::<ColabMcp>().connection_generation().map(ChatTarget::Colab)
+        if let Some(selected) = worker.state::<ColabMcp>().resolve(&model) {
+            worker.state::<ColabMcp>().connection_generation().map(|generation| ChatTarget::Colab(generation, selected))
         } else {
             state.store.model_endpoint(&model).map(ChatTarget::Endpoint)
         }
@@ -133,7 +133,7 @@ pub(super) async fn chat_generate(
         let timeout_seconds = model_timeout::configured(&state.store)?;
         let model = match &target {
             ChatTarget::Endpoint(endpoint) => AgentModel::Endpoint(endpoint, timeout_seconds),
-            ChatTarget::Colab(generation) => AgentModel::Colab(&colab, *generation, timeout_seconds),
+            ChatTarget::Colab(generation, selected) => AgentModel::Colab(&colab, *generation, selected.view(), timeout_seconds),
         };
         let chat_compaction::PreparedChat { parent, turns } = chat_compaction::prepare(
             &state.store, &source_session, model, regenerate_message_id.as_deref(),

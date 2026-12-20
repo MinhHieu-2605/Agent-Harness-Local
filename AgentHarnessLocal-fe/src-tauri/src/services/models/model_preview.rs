@@ -36,12 +36,14 @@ pub(crate) async fn endpoint(
 
 pub(crate) async fn colab(
     colab: &ColabMcp,
+    selected: crate::services::colab_mcp::ColabModel<'_>,
     prompt: &str,
     seconds: Option<u32>,
 ) -> Result<String, ProbeError> {
     let messages = messages(prompt)?.map(|turn| json!({"role": turn.role, "content": turn.content}));
     let generation = colab.connection_generation()?;
     let payload = json!({
+        "model": selected.repo,
         "messages": messages,
         "tools": [],
         "inputTokens": COLAB_AGENT_INPUT_TOKENS,

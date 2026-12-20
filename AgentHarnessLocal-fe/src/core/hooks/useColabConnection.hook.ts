@@ -1,12 +1,13 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Trạng thái bridge và lưu lựa chọn notebook riêng ===
 import { useEffect, useRef, useState } from 'react';
-import { COLAB_STATUS_INTERVAL_MS } from '../../config/colab.config';
+import { connectSelection, useSelectedColabModels } from '../services/colabModels.service';
+import { type ColabModel, COLAB_STATUS_INTERVAL_MS } from '../../config/colab.config';
 import type { ColabMcpStatus } from '../../config/colab.config';
 import { persistColabNotebookId, savedColabNotebookId } from '../services/colabNotebook.service';
 import { colabUrl, parseColabNotebookLink } from '../utils/colab.util';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Trạng thái trước khi bắt đầu kết nối ===
-type ColabOperation = 'connect' | 'check';
+type ColabOperation = 'connect' | 'check' | 'load';
 const IDLE_STATUS: ColabMcpStatus = { phase: 'idle' };
 
 // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Lấy bridge theo môi trường thực thi ===
@@ -43,16 +44,27 @@ export function useColabModelConnection() {
 
   // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Gọi kiểm tra hoặc kết nối lại bằng bridge hiện có ===
   // Giữ nguyên ID đã lưu và tham số kết nối lại của bảng cài đặt.
-  async function run(action: ColabOperation) {
+  async function run(action: ColabOperation, models: ColabModel[] = []) {
     setOperation(action);
     setError('');
     try {
+      if (!desktop) return;
       const next = action === 'connect'
-        ? await desktop?.connectColab?.(savedColabNotebookId(), true)
-        : await desktop?.checkColabModel?.();
+        ? await connectSelection(desktop, savedColabNotebookId(), models, setStatus, () => setOperation('load'))
+        : await desktop.checkColabModel?.(action === 'load' ? models : undefined);
       if (next) setStatus(next);
-    } catch {
-      setError(action === 'connect' ? 'Could not start Colab MCP.' : 'Could not run the model in the Colab notebook.');
+      if (action !== 'check' && next?.model === 'ready' && models.some(m => !next.loadedModels?.includes(m.repo))) {
+        setError('Only some models loaded. Check GPU memory and try fewer models.');
+      }
+    } catch (cause) {
+      const code = (cause as {code?: string} | null)?.code;
+      setError(code === 'colab_sync' ? 'Could not update the model selection cell.'
+        : code === 'colab_busy' ? 'Stop active Colab chats before changing models.'
+        : code === 'colab_setup' ? 'Select a Colab GPU and retry. Check notebook dependencies if setup fails.'
+        : code === 'colab_needs_model' ? 'No model loaded. Check the model ID, format and GPU memory.'
+        : code === 'colab_memory' ? 'Not enough Colab GPU memory. Load fewer or smaller models.'
+        : code === 'model_timeout' ? 'The model request exceeded the configured wait time.'
+        : !code && action === 'connect' ? 'Could not start Colab MCP.' : 'Could not run the model in the Colab notebook.');
     } finally {
       setOperation(null);
     }
@@ -64,6 +76,7 @@ export function useColabModelConnection() {
 export function useColabNotebook() {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Phiên runtime và ID notebook của màn Colab ===
   const [status, setStatus] = useState<ColabMcpStatus | null>(null);
+  const selected = useSelectedColabModels();
   const [notebookId, setNotebookId] = useState(savedColabNotebookId);
   const opening = useRef(false);
   const openRevision = useRef(0);
@@ -123,7 +136,7 @@ export function useColabNotebook() {
       try {
         if (desktop?.connectColab) {
           setStatus({ phase: 'starting' });
-          setStatus(await desktop.connectColab(notebookId));
+          setStatus(await desktop.connectColab(notebookId, false, selected));
         } else {
           await desktop?.openColab?.(notebookId);
         }

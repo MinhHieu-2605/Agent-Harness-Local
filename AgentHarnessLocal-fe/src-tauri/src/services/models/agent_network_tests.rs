@@ -338,7 +338,7 @@ async fn live_gemini_catalog_then_text() {
     let call = first.calls[0].clone();
     assert_eq!(call.name, "read_tool_catalog");
     assert_eq!(call.arguments, json!({"branch":"web"}));
-    let result = crate::services::tool_catalog::lookup(&call.name,&call.arguments, false,true);
+    let result = crate::services::tool_catalog::document_lookup(&call.name,&call.arguments, |_| true);
     turns.push(ModelTurn {
         role:"assistant".into(),tool_calls:first.calls,gemini_tool_signatures:first.gemini_tool_signatures,
         ..Default::default()

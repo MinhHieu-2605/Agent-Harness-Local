@@ -12,7 +12,7 @@ pub struct ChatEndpoint {
 #[derive(Clone)]
 pub enum ChatTarget {
     Endpoint(ChatEndpoint),
-    Colab(u64),
+    Colab(u64, crate::services::colab_mcp::ModelConfig),
 }
 
 impl From<ChatEndpoint> for ChatTarget {
@@ -25,7 +25,7 @@ impl ChatTarget {
     pub fn identity(&self) -> (&str, &str) {
         match self {
             Self::Endpoint(endpoint) => (&endpoint.model_id, &endpoint.model_name),
-            Self::Colab(_) => (crate::services::colab_mcp::MODEL_ID, crate::services::colab_mcp::MODEL_NAME),
+            Self::Colab(_, model) => (&model.id, &model.name),
         }
     }
 }
@@ -52,9 +52,18 @@ pub struct ChatJob {
     pub owner: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct PromptDocument {
     pub path: String,
     pub output: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
