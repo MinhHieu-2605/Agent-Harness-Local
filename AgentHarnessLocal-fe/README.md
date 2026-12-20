@@ -337,7 +337,7 @@ Apex gửi [system-root.md](AgentHarnessLocal-library/system-prompts/system-root
 - `read_tool_catalog` nhận nhánh `code` hoặc `web` và trả catalog phù hợp với môi trường. Model có thể tra thêm nhánh trong cùng lượt.
 - `read_tool_guide` nhận `branch` và tên `tool` để đọc hướng dẫn. Tài liệu trả về gồm `document.name`, `document.path` và `document.content`.
 
-Apex công bố `check_environment` và `read_prompt_document` ở yêu cầu đầu. Model trả lời trực tiếp khi đủ dữ kiện. Trước khi tra web hoặc thao tác với dự án, model đọc analysis. Sau analysis, model có `read_tool_catalog`. Sau catalog, model có `read_tool_guide`. Sau guide, model nhận schema công cụ tương ứng. Backend tiếp tục kiểm tra tham số, quyền, đường dẫn, giới hạn thực thi và phê duyệt trước khi chạy thao tác.
+Apex công bố `check_environment` và `read_prompt_document` ở yêu cầu đầu. Quy tắc `first_step` yêu cầu model gọi `read_prompt_document(item=analysis)` trước khi phân tích yêu cầu. Backend vẫn có thể nhận câu trả lời trực tiếp nếu model bỏ qua bước này. Xem [cách kiểm tra model đã đọc repo](../AgentHarnessLocal-docs/system-prompt-routing-map.md). Sau analysis, model có `read_tool_catalog`. Sau catalog, model có `read_tool_guide`. Sau guide, model nhận schema công cụ tương ứng. Backend tiếp tục kiểm tra tham số, quyền, đường dẫn, giới hạn thực thi và phê duyệt trước khi chạy thao tác.
 
 **Apex tự nạp** hiển thị tài liệu và môi trường mà Rust gửi. **Model gọi** hiển thị tên lệnh, tham số, trạng thái và kết quả tra cứu. `already_read` cho biết tài liệu đã được trả trong lượt và tra cứu không trừ hạn mức thao tác. Khi Code Mode tự chuyển sang Standard, bản cập nhật môi trường xuất hiện sau hoạt động chuyển chế độ. Các bản ghi cũ giữ nhãn và dữ liệu của lượt gốc.
 

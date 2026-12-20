@@ -1,10 +1,12 @@
 # Liên kết tài liệu system prompt
 
-BE gửi `system-root.md` cùng `runtime_environment` khi mở lượt. Khi đủ dữ kiện, model trả lời trực tiếp. Khi cần tra web hoặc thao tác với dự án, model gọi `read_prompt_document(item=analysis)` rồi đọc index và guide. BE trả mỗi tài liệu qua kết quả của lời gọi tương ứng.
+BE gửi `system-root.md` cùng `runtime_environment` khi mở lượt. Theo `first_step`, model cần gọi `read_prompt_document(item=analysis)` và chờ `document.content` trước khi phân tích yêu cầu. Sau đó model quyết định trả lời, hỏi rõ hoặc tra công cụ. Backend vẫn có thể nhận câu trả lời trực tiếp nếu model bỏ qua bước này.
+
+Model dùng ngôn ngữ người dùng yêu cầu hoặc ngôn ngữ chính trong lời nhắn hiện tại. Khi xác định ngôn ngữ, bỏ qua mã, log, trích dẫn, tệp đính kèm và kết quả công cụ. Nếu chưa rõ, dùng ngôn ngữ trao đổi gần nhất của người dùng. [Bản tiếng Việt để đối chiếu](../AgentHarnessLocal-library/system-prompts-vie/system-root.md).
 
 | Tệp | Bước trước | Bước sau | Lệnh đã khai báo |
 | --- | --- | --- | --- |
-| [system-root.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/system-root.md) | BE mở lượt cùng `runtime_environment` | Trả lời trực tiếp hoặc đọc `query-analysis.md` khi cần công cụ | `read_prompt_document(item=analysis)` trong root |
+| [system-root.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/system-root.md) | BE mở lượt cùng `runtime_environment` | Đọc `query-analysis.md` trước khi phân tích yêu cầu | `read_prompt_document(item=analysis)` trong root |
 | [routing-contract.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/routing-contract.md) | BE đối chiếu registry và trạng thái phiên | Quy tắc chọn tài liệu và hợp đồng trả kết quả | Đặc tả bốn lệnh tra cứu. File nội bộ |
 | [query-analysis.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/query-analysis.md) | `system-root.md` | Index code, index web, hướng dẫn phiên nếu cần, hoặc trả lời trực tiếp | `read_tool_catalog(branch)` hoặc `read_prompt_document(item)` |
 | [modes/standard-mode.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/modes/standard-mode.md) | `query-analysis.md` qua `item=mode` | `query-analysis.md` → index phù hợp | `check_environment({})` nếu chưa rõ mode |
@@ -34,3 +36,11 @@ BE gửi `system-root.md` cùng `runtime_environment` khi mở lượt. Khi đ�
 | [tools/web/web-browser.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/web/web-browser.md) | `tools/web-tool-index.md` qua `tool=web_browser` | Schema và kết quả thực thi công cụ | `web_browser` với tham số trong guide |
 
 FE ghi root và môi trường dưới **Apex tự nạp**. Tài liệu do model yêu cầu xuất hiện dưới **Model gọi**, kèm lệnh, tham số và kết quả.
+
+## Kiểm tra model có đọc repo trên Colab
+
+1. Kết nối Qwen3 1.7B theo [hướng dẫn Colab](../AgentHarnessLocal-fe/README.md), chọn dự án và mở chat mới. Ô **Thử phản hồi** không cấp công cụ.
+2. Gửi “view qua repo cho tôi và nhận xét”. Trong **Hoạt động công cụ**, kiểm tra `project_selected=true` ở `runtime_environment`.
+3. Xem các dòng **Model gọi**. `read_prompt_document(item=analysis)` thành công chỉ xác nhận model nhận được hướng dẫn phân tích. Nếu model dừng ở đây và lặp lại các câu hỏi trong hướng dẫn, lượt thử chưa đạt.
+4. Với công cụ trực tiếp, tìm `read_tool_catalog(branch=code)`, `read_tool_guide` và lệnh thực thi. `list_files` cho biết cấu trúc thư mục. Để xác nhận đã đọc nội dung, kiểm tra đường dẫn và kết quả `read_file` hoặc thao tác đọc tương ứng trong `code_mode`.
+5. Đối chiếu nhận xét với các tệp đã đọc và kiểm tra ngôn ngữ trả lời.
