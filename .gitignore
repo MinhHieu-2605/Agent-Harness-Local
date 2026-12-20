@@ -21,3 +21,4 @@ target/
 *.db
 .DS_Store
 Thumbs.db
+/AgentHarnessLocal-library/
