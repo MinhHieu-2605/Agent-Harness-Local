@@ -367,3 +367,44 @@ fn interface_typography_survives_reopen_and_is_shared_with_standalone_ui() {
     assert_eq!(ui["uiFont"], "noto-sans");
     assert_eq!(ui["uiFontSize"], 16);
 }
+
+#[test]
+fn removing_project_preserves_files_and_chats_across_restart_and_late_saves() {
+    let temp = Temp::new();
+    let store = temp.store();
+    let path = temp.0.join("keep.txt");
+    fs::write(&path, "keep").unwrap();
+    let project = json!({"id":"p","title":"P","rootPath":temp.0});
+    store.save_project(project.clone()).unwrap();
+    store.save_project(json!({"id":"other","title":"Other"})).unwrap();
+    let chat = json!({"id":"c","folderId":"p","messages":["keep"],"pinned":true});
+    store.save_session(chat.clone()).unwrap();
+    store.save_session(json!({"id":"another","folderId":"other"})).unwrap();
+    store.delete_project("p").unwrap();
+    drop(store);
+    let store = temp.store();
+    assert_eq!(store.bootstrap().unwrap()["folders"].as_array().unwrap().len(), 1);
+    assert!(store.bootstrap().unwrap()["sessions"].as_array().unwrap().iter()
+        .any(|s| s["id"] == "c" && s["folderId"].is_null()));
+    let saved = store.load_session("c").unwrap();
+    assert!(saved["folderId"].is_null());
+    assert_eq!(saved["messages"], chat["messages"]);
+    assert_eq!(saved["pinned"], true);
+    assert_eq!(store.load_session("another").unwrap()["folderId"], "other");
+    assert_eq!(fs::read_to_string(path).unwrap(), "keep");
+    assert!(store.save_project(project).is_err());
+    store.save_session(chat).unwrap();
+    assert!(store.load_session("c").unwrap()["folderId"].is_null());
+}
+
+#[test]
+fn unavailable_project_returns_recoverable_error_and_reopens_after_folder_returns() {
+    let temp = Temp::new();
+    let store = temp.store();
+    let root = temp.0.join("late-folder");
+    store.save_project(json!({"id":"late","title":"Late","rootPath":root})).unwrap();
+    assert_eq!(store.reopen_root("late").unwrap_err(), "Project folder not found. Check its location and try again.");
+    assert!(!root.exists());
+    fs::create_dir(&root).unwrap();
+    assert_eq!(store.reopen_root("late").unwrap(), root);
+}

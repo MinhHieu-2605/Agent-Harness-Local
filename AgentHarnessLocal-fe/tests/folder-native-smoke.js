@@ -137,7 +137,126 @@
       if (error) throw new Error(error.textContent);
       return entryAt('relocated/source-folder') && !entryAt('source-folder');
     });
-    await invoke('smoke_finish', { result: { ok: true, workspaceMutations: true, folderSelection: true, folderClipboard: true } });
+    stage = 'bring the most recently opened project chats to the top';
+    const projectRows = () => [...document.querySelectorAll('.chat-folder .chat-session-name')];
+    const addChat = document.querySelector('.chat-folder-actions button[aria-label^="New chat in"]');
+    const seedRow = projectRows()[0];
+    addChat.click();
+    await wait(() => projectRows().length === 2 && projectRows()[0] !== seedRow
+      && projectRows()[0].getAttribute('aria-current') === 'true');
+    const firstNew = projectRows()[0];
+    addChat.click();
+    await wait(() => projectRows().length === 3 && projectRows()[0] !== seedRow
+      && projectRows()[0].getAttribute('aria-current') === 'true');
+    const secondNew = projectRows()[0];
+    firstNew.click();
+    await wait(() => projectRows()[0] === firstNew && projectRows()[1] === secondNew);
+    seedRow.click();
+    await wait(() => projectRows()[0] === seedRow && projectRows()[1] === firstNew && projectRows()[2] === secondNew);
+    stage = 'select and delete two chats while keeping the seed chat';
+    document.querySelector('[aria-label="Select multiple chats"]').click();
+    await wait(() => document.querySelectorAll('.chat-folder .chat-session-checkbox').length === 3);
+    const selectionBar = document.querySelector('.chat-selection-toolbar');
+    const chatList = document.querySelector('.chat-panel-scroll');
+    if (selectionBar.previousElementSibling !== chatList
+      || selectionBar.getBoundingClientRect().top < chatList.getBoundingClientRect().bottom - 1) {
+      throw new Error('Selection controls must stay below the scrolling chat list');
+    }
+    const projectCheckbox = document.querySelector('.chat-folder .chat-session-checkbox');
+    const recentCheckbox = document.querySelector('section[aria-label="Recent"] .chat-session-checkbox');
+    const chatSections = [...document.querySelectorAll('.chat-panel-scroll .chat-section')];
+    const center = rect => rect.top + rect.height / 2;
+    if (Math.abs(projectCheckbox.getBoundingClientRect().left - recentCheckbox.getBoundingClientRect().left) > 1
+      || Math.abs(center(projectCheckbox.getBoundingClientRect()) - center(projectRows()[0].getBoundingClientRect())) > 1
+      || chatSections.some(section => getComputedStyle(section).borderBottomWidth !== '0px')) {
+      throw new Error('Project and recent selection rows must align without a divider');
+    }
+    stage = 'drag from the checkbox to chat titles across groups';
+    const checkboxFor = row => row.closest('.chat-session-row').querySelector('input');
+    const recentRow = [...document.querySelectorAll('section[aria-label="Recent"] [data-selection-id]')]
+      .find(row => row.dataset.selectionId === secondNew.closest('.chat-session-row').dataset.selectionId);
+    const pointer = (type, element, buttons) => {
+      const rect = element.getBoundingClientRect();
+      element.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', button: 0, buttons,
+        clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2,
+      }));
+    };
+    // WebKit only captures a pointer created by actual hardware input.
+    const nativeCapture = chatList.setPointerCapture;
+    chatList.setPointerCapture = () => {};
+    try {
+      pointer('pointerdown', checkboxFor(firstNew), 1);
+      pointer('pointermove', recentRow.querySelector('.chat-session-name'), 1);
+      await wait(() => checkboxFor(firstNew).checked && checkboxFor(secondNew).checked && recentRow.querySelector('input').checked);
+      pointer('pointermove', firstNew, 1);
+      await wait(() => checkboxFor(firstNew).checked && !checkboxFor(secondNew).checked);
+      pointer('pointerup', firstNew, 0);
+      firstNew.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, detail: 1}));
+      if (!checkboxFor(firstNew).checked) throw new Error('Releasing the mouse cleared the first selection');
+
+      stage = 'resume selection with a new drag after releasing the mouse';
+      pointer('pointerdown', secondNew, 1);
+      const nativeDrag = new DragEvent('dragstart', {bubbles: true, cancelable: true});
+      secondNew.querySelector('span').dispatchEvent(nativeDrag);
+      if (!nativeDrag.defaultPrevented) throw new Error('Native text dragging can steal the selection gesture');
+      pointer('pointermove', recentRow.querySelector('.chat-session-name'), 1);
+      await wait(() => checkboxFor(firstNew).checked && checkboxFor(secondNew).checked);
+      pointer('pointercancel', secondNew, 0);
+      stage = 'deselect a range and continue after releasing the mouse';
+      checkboxFor(seedRow).click();
+      await wait(() => checkboxFor(seedRow).checked);
+      pointer('pointerdown', secondNew, 1);
+      pointer('pointermove', firstNew, 1);
+      await wait(() => !checkboxFor(firstNew).checked && !checkboxFor(secondNew).checked
+        && checkboxFor(seedRow).checked && !recentRow.querySelector('input').checked);
+      pointer('pointerup', firstNew, 0);
+      firstNew.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, detail: 1}));
+
+      pointer('pointerdown', checkboxFor(seedRow), 1);
+      pointer('pointermove', firstNew, 1);
+      await wait(() => selectionBar.querySelector('[role="status"]').textContent === '0 selected');
+      pointer('pointerup', firstNew, 0);
+
+      pointer('pointerdown', firstNew, 1);
+      pointer('pointermove', secondNew, 1);
+      await wait(() => checkboxFor(firstNew).checked && checkboxFor(secondNew).checked);
+      pointer('pointerup', secondNew, 0);
+    } finally {
+      chatList.setPointerCapture = nativeCapture;
+    }
+    stage = 'confirm batch deletion after dragging';
+    if (document.querySelector('.chat-selection-toolbar [role="status"]').textContent !== '2 selected') {
+      throw new Error('Selection counted duplicate rows');
+    }
+    document.querySelector('.chat-selection-toolbar [aria-label="Delete selected chats"]').click();
+    const batchChats = await wait(() => document.querySelector('dialog[open][role="alertdialog"]'));
+    if (batchChats.querySelectorAll('.ui-delete-items li').length !== 2 || projectRows().length !== 3) {
+      throw new Error('Batch selection did not wait for confirmation');
+    }
+    batchChats.querySelector('.ui-button-danger').click();
+    await wait(() => projectRows().length === 1 && projectRows()[0] === seedRow && !document.querySelector('dialog[open]'));
+    if (!(await invoke('storage_load_session', {id:'smoke-session'})).id) throw new Error('Seed chat was deleted');
+    stage = 'cancel project removal';
+    const projectMenu = () => document.querySelector('.chat-folder-actions [aria-label^="Project actions"]');
+    async function requestRemoval() {
+      (await wait(projectMenu)).click();
+      (await menuItem('Delete project')).click();
+      return wait(() => document.querySelector('dialog[open][role="alertdialog"]'));
+    }
+    const remove = await requestRemoval();
+    if (!remove.textContent.includes('Native Smoke Project')) throw new Error('Missing project name');
+    remove.querySelector('[data-dialog-initial-focus]').click();
+    await wait(() => !document.querySelector('dialog[open]'));
+    if (!(await invoke('storage_bootstrap')).folders.length) throw new Error('Cancel removed project');
+    stage = 'remove project and keep the chat';
+    (await requestRemoval()).querySelector('.ui-button-danger').click();
+    await wait(() => !projectMenu() && !document.querySelector('dialog[open]') && !row('destination'));
+    const saved = await invoke('storage_load_session', {id: 'smoke-session'});
+    if (saved.folderId !== null || saved.draft !== 'Seed draft' || (await invoke('storage_bootstrap')).folders.length) {
+      throw new Error('Project removal did not preserve and detach the chat');
+    }
+    await invoke('smoke_finish', { result: { ok: true, workspaceMutations: true, folderSelection: true, folderClipboard: true, projectRemoval: true } });
   } catch (error) {
     await invoke('smoke_finish', { result: { ok: false, stage, error: String(error) } });
   }

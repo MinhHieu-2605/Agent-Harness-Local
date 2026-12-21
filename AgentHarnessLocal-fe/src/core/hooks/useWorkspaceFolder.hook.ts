@@ -4,6 +4,7 @@ import { FOLDER_SYNC_INTERVAL_MS } from '../../config/folder.config';
 import type { CodeFileSource, DirectorySelection, FileTreeNode, FolderClipboard, FolderClipboardEntry, FolderClipboardMode, WorkspaceEntryOperation } from '../../config/folder.config';
 import { mergeFolderListing } from '../utils/mergeFolderListing.util';
 import { buildFileTree } from '../utils/buildFileTree.util';
+import { reopenWhenReady } from '../services/reopenProject.service';
 import { persistStorageMutation } from '../services/sessionPersistence.service';
 
 export function useWorkspaceFolder() {
@@ -82,6 +83,16 @@ export function useWorkspaceFolder() {
     setLoadingPaths([]);
     setExpandedPaths(new Set());
   }
+  function forgetProject(id: string) {
+    if (active.current === id) closeProject();
+    setSelectionsByProject(current => {
+      if (!current[id]) return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    setFolderClipboard(current => current?.entries.some(entry => entry.projectId === id) ? null : current);
+  }
   // Mở gốc thư mục mới chọn và vô hiệu hóa kết quả mở cũ còn đang chạy.
   function openFolder(projectId: string, selection: DirectorySelection) {
     request.current++;
@@ -103,8 +114,9 @@ export function useWorkspaceFolder() {
     setError(null);
     if (selectionsByProject[projectId]) { setLoading(false); return true; }
     setLoading(true);
-    void bridge!.reopenProject!(projectId).then(selection => {
-      if (mounted.current && current === request.current) install(projectId, selection);
+    const isCurrent = () => mounted.current && current === request.current;
+    void reopenWhenReady(() => bridge!.reopenProject!(projectId), isCurrent).then(selection => {
+      if (selection && isCurrent()) install(projectId, selection);
     }).catch(cause => { if (current === request.current) reportError(cause); }).finally(() => {
       if (mounted.current && current === request.current) setLoading(false);
     });
@@ -231,5 +243,5 @@ export function useWorkspaceFolder() {
     return [selection.name, relativeParent, entry.name].filter(Boolean).join('/');
   }
 
-  return {getFileSource, root, activeProjectId, selectedPath, openFolder, openProject, closeProject, loadBranch, loading, error, loadingPaths, expandedPaths, toggleBranch, canMutate, mutateEntry, folderClipboard, copyEntries, pasteEntry, selectPath:setSelectedPath};
+  return {getFileSource, root, activeProjectId, selectedPath, openFolder, openProject, closeProject, forgetProject, loadBranch, loading, error, loadingPaths, expandedPaths, toggleBranch, canMutate, mutateEntry, folderClipboard, copyEntries, pasteEntry, selectPath:setSelectedPath};
 }

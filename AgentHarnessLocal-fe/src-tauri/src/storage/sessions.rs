@@ -9,6 +9,15 @@ use std::{
 
 // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Tuần tự hóa thao tác phiên và chống hồi sinh phiên đã xóa ===
 impl Store {
+    // Giữ nguyên tệp lịch sử. Bỏ liên kết đã xóa cả khi một cửa sổ lưu trễ.
+    fn detach_deleted_project(tx: &rusqlite::Transaction<'_>, session: &mut Value) -> Result<(), String> {
+        if let Some(id) = session["folderId"].as_str() {
+            if tx.query_row("SELECT EXISTS(SELECT 1 FROM deleted_projects WHERE id=?1)", [id], |row| row.get::<_, bool>(0)).map_err(error)? {
+                session["folderId"] = Value::Null;
+            }
+        }
+        Ok(())
+    }
     // Ghi thế hệ JSON mới trước khi chuyển con trỏ SQLite; bản trước luôn còn hợp lệ nếu bị gián đoạn.
     pub fn save_session(&self, mut session: Value) -> Result<(), String> {
         if session.get("approvalMode").is_some_and(|mode| {
@@ -30,7 +39,6 @@ impl Store {
         if let Some(object) = session.as_object_mut() {
             object.remove("expectedRevision");
         }
-        let id = record_id(&session)?;
         let revision = session
             .get("revision")
             .map(|value| {
@@ -44,6 +52,8 @@ impl Store {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
+        Self::detach_deleted_project(&transaction, &mut session)?;
+        let id = record_id(&session)?;
         let old: Option<(i64, Option<i64>, bool)> = transaction
             .query_row(
                 "SELECT generation,revision,deleted FROM sessions WHERE id=?1",
@@ -136,7 +146,8 @@ impl Store {
             return Err("Invalid body filename".into());
         }
         let body = fs::read(self.directory.join("sessions").join(filename)).map_err(error)?;
-        let value: Value = serde_json::from_slice(&body).map_err(error)?;
+        let mut value: Value = serde_json::from_slice(&body).map_err(error)?;
+        Self::detach_deleted_project(&transaction, &mut value)?;
         if record_id(&value)? != id {
             return Err("Session body ID mismatch".into());
         }

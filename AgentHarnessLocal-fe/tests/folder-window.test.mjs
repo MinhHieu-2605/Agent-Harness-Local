@@ -76,3 +76,11 @@ test('phân biệt nhánh không có quyền đọc với thư mục rỗng', ()
   const html = renderToStaticMarkup(createElement(FolderWindow, { ...props, root }));
   assert.match(html, /Unreadable/);
 });
+
+test('folder panel shows its empty icon only when there is no open folder or pending status', () => {
+  const render = overrides => renderToStaticMarkup(createElement(FolderWindow, { ...props, ...overrides }));
+  assert.match(render(), /class="folder-empty-state"><svg[^>]*class="icon icon--folder-open [^"]*"[^>]*>.*No folder open/);
+  assert.doesNotMatch(render({ loading: true }), /folder-empty-state/);
+  assert.doesNotMatch(render({ error: 'Project drive unavailable' }), /folder-empty-state/);
+  assert.doesNotMatch(render({ root: { kind: 'directory', name: 'repo', path: 'repo', children: [] } }), /folder-empty-state/);
+});

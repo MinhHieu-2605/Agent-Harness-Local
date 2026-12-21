@@ -67,6 +67,7 @@ pub fn run() {
             #[cfg(not(feature = "native-smoke"))]
             let path = app.path().app_data_dir()?;
             let store = Store::open(path).map_err(std::io::Error::other)?;
+            let _ = store.remember_project_volumes();
             let state = NativeState {
                 files: Mutex::new(FileAccess::default()),
                 store,

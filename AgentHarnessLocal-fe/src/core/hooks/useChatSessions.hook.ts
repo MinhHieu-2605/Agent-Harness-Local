@@ -6,7 +6,7 @@ import { NEW_CHAT_TITLE } from '../../config/chat.config';
 import { useColabModels } from '../services/colabModels.service';
 import type { ApprovalMode, ChatAttachment, ChatAttachmentKind, ChatFolder, ChatPageContext, ChatSession } from '../../config/chat.config';
 import { SESSION_SAVE_DELAY_MS } from '../../config/storage.config';
-import { SessionPersistence, storageBootstrap, deserializeSession, persistStorageMutation, hasPendingStorageMutation } from '../services/sessionPersistence.service';
+import { flushPendingStorage, SessionPersistence, storageBootstrap, deserializeSession, persistStorageMutation, hasPendingStorageMutation } from '../services/sessionPersistence.service';
 import {useChatRequests} from './useChatRequests.hook';
 import {createChatModelActions} from '../services/chatModels.service';
 import {useAppearance} from './useAppearance.hook';
@@ -214,6 +214,16 @@ export function useChatSessions(initialSessionId?: string) {
     setFolders((items) => items.map((item) => item.id === id ? { ...item, title: title.trim() } : item));
     if (typeof window !== 'undefined' && window.desktop?.saveProject) void persistStorageMutation(`project-rename:${id}`, () => window.desktop!.saveProject!({id, title: title.trim()})).catch(reportError);
   }
+  async function deleteFolder(id: string) {
+    const bridge = typeof window !== 'undefined' ? window.desktop : undefined;
+    if (bridge?.saveProject || bridge?.deleteProject) {
+      if (!bridge.deleteProject) throw new Error('Project deletion is unavailable.');
+      await flushPendingStorage();
+      await bridge.deleteProject(id);
+    }
+    setFolders(items => items.filter(folder => folder.id !== id));
+    setSessions(items => items.map(item => item.folderId === id ? { ...item, folderId: null } : item));
+  }
   // Ghim chỉ đổi cách nhóm hiển thị, không nhân bản một phiên thành nhiều dữ liệu.
   function togglePin(id: string) {
     updateSession(id, (item) => ({ ...item, pinned: !item.pinned }));
@@ -229,12 +239,19 @@ export function useChatSessions(initialSessionId?: string) {
   }
   // Xóa một nguồn dữ liệu chung để phiên biến mất khỏi Ghim, Dự án và Gần đây cùng lúc.
   function deleteSession(id: string) {
-    void requests.cancel(id);
-    deleted.current.add(id);
-    void persistence.current?.delete(id).catch(reportError);
-    setSessions((items) => items.filter((item) => item.id !== id));
-    if (activeSessionRef.current === id) activeSessionRef.current = null;
-    setActiveSessionId((current) => current === id ? null : current);
+    deleteSessions([id]);
+  }
+  function deleteSessions(ids: string[]) {
+    const targets = new Set(ids);
+    if (!targets.size) return;
+    for (const id of targets) {
+      void requests.cancel(id);
+      deleted.current.add(id);
+    }
+    void persistence.current?.deleteMany(targets).catch(reportError);
+    setSessions(items => items.filter(item => !targets.has(item.id)));
+    if (activeSessionRef.current && targets.has(activeSessionRef.current)) activeSessionRef.current = null;
+    setActiveSessionId(current => current && targets.has(current) ? null : current);
   }
   // Chọn phiên hiện có, đồng bộ tham chiếu cho các thao tác liên tiếp trong cùng một sự kiện.
   function selectSession(id: string) {
@@ -307,5 +324,22 @@ export function useChatSessions(initialSessionId?: string) {
       onThinkingChange: value=>setThinking(value,id), onModelChange: (modelId) => setModel(modelId, id), onSend: () => sendMessage(id),
       onAddAttachments: (files, kind) => addAttachments(files, kind, id), onRemoveAttachment: (attachmentId) => removeAttachment(attachmentId, id) };
   }
-  return { storageLoading, storageError, loadingSessionId, conflictSessionIds, saveAsNewSession, branchSession, archiveSession, restoreSession, sessionContext, sessions, folders, activeSessionId, deleteSession, createSession, createFolder, renameFolder, togglePin, renameSession, moveSession, selectSession, setDraft, setApprovalMode, setModel, sendMessage, addAttachments, removeAttachment };
+  const runningSessionIds = new Set(sessions.filter(session => requests.state(session.id).pending).map(session => session.id));
+  const [recentSessionIds, setRecentSessionIds] = useState<string[]>([]);
+  const previousRunning = useRef<ReadonlySet<string>>(new Set());
+  const previousActive = useRef<string | null>(null);
+
+  useEffect(() => {
+    const running = runningSessionIds;
+    const promoted = [...running].filter(id => !previousRunning.current.has(id));
+    const active = activeSessionId;
+    if (active && active !== previousActive.current && !promoted.includes(active)) promoted.unshift(active);
+    previousRunning.current = running;
+    previousActive.current = active;
+    if (promoted.length) {
+      setRecentSessionIds(ids => [...promoted, ...ids.filter(id => !promoted.includes(id))]);
+    }
+  }, [activeSessionId, runningSessionIds]);
+
+  return { recentSessionIds, runningSessionIds, storageLoading, storageError, loadingSessionId, conflictSessionIds, saveAsNewSession, branchSession, archiveSession, restoreSession, sessionContext, sessions, folders, activeSessionId, deleteSession, deleteSessions, createSession, createFolder, renameFolder, deleteFolder, togglePin, renameSession, moveSession, selectSession, setDraft, setApprovalMode, setModel, sendMessage, addAttachments, removeAttachment };
 }

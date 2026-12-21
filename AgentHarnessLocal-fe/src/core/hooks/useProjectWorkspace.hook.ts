@@ -1,5 +1,5 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Điều phối dự án và cây tại core, không đặt nghiệp vụ trong layout ===
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { DirectorySelection } from '../../config/folder.config';
 import { persistStorageMutation } from '../services/sessionPersistence.service';
 import { useChatSessions } from './useChatSessions.hook';
@@ -10,6 +10,14 @@ export function useProjectWorkspace() {
   const chat = useChatSessions();
   const [storageError, setStorageError] = useState<string | null>(null);
   const workspace = useWorkspaceFolder();
+
+  const previousFolders = useRef(chat.folders);
+  useEffect(() => {
+    for (const folder of previousFolders.current) {
+      if (!chat.folders.some(item => item.id === folder.id)) workspace.forgetProject(folder.id);
+    }
+    previousFolders.current = chat.folders;
+  }, [chat.folders]);
 
   const sessionProjectId = chat.sessions.find(session => session.id === chat.activeSessionId)?.folderId ?? null;
   // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Khôi phục/chuyển dự án theo phiên, kể cả khi chuyển nhóm hoặc xóa phiên ===

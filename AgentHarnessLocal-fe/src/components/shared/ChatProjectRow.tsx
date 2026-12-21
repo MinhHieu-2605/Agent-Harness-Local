@@ -13,11 +13,12 @@ interface ChatProjectRowProps {
   activeSessionId: string | null;
   rowProps: Omit<ComponentProps<typeof ChatSessionRow>, 'session' | 'active'>;
   onCreateSession: (folderId: string) => void;
+  onDelete: (folder: ChatFolder) => void;
   onRename: (folder: ChatFolder) => void;
   onOpenFolder: (projectId: string) => void;
 }
 
-export function ChatProjectRow({ folder, sessions, activeSessionId, rowProps, onCreateSession, onRename, onOpenFolder }: ChatProjectRowProps) {
+export function ChatProjectRow({ folder, sessions, activeSessionId, rowProps, onCreateSession, onRename, onDelete, onOpenFolder }: ChatProjectRowProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
   const t = useTranslation();
   // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Trạng thái rỗng lấy từ danh sách đã nhóm ===
@@ -42,7 +43,11 @@ export function ChatProjectRow({ folder, sessions, activeSessionId, rowProps, on
       <summary data-tooltip={folder.title}><Icon name="folder" className="folder-closed-icon" /><Icon name="folder-open" className="folder-open-icon" /><span>{folder.title}</span></summary>
       <div className="chat-folder-actions">
         <button className="ui-icon-button" type="button" onClick={handleCreateSession} aria-label={`${t('New chat in')} ${folder.title}`} data-tooltip={t("New chat")}><Icon name="new-chat" /></button>
-        <ActionMenu label={`${t('Project actions')}: ${folder.title}`} actions={[{ label: t("Open project folder"), icon: 'folder-open', onClick: handleOpenFolder }, { label: t("Rename project"), icon: 'edit', onClick: handleRename }]} />
+        <ActionMenu label={`${t('Project actions')}: ${folder.title}`} actions={[
+          { label: t("Open project folder"), icon: 'folder-open', onClick: handleOpenFolder },
+          { label: t("Rename project"), icon: 'edit', onClick: handleRename },
+          { label: t("Delete project"), icon: 'trash', danger: true, onClick: () => onDelete(folder) },
+        ]} />
       </div>
       <div className="chat-folder-children">
         {isEmpty ? <p className="chat-folder-empty">{t("No chats yet")}</p> : sessions.map((session) => <ChatSessionRow key={session.id} session={session} active={activeSessionId === session.id} {...rowProps} />)}

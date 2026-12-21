@@ -51,7 +51,7 @@ test('tạm ẩn Archived khỏi sidebar và giữ dữ liệu lưu trữ nguyê
  const {ChatSidebar}=await server.ssrLoadModule('/src/components/shared/ChatSidebar.tsx');
  const noop=()=>{};
  const session={id:'archived',title:'Saved chat',folderId:'p',pinned:true,archived:true,draft:'keep',approvalMode:'ask',modelId:null,messages:[],attachments:[]};
- const html=renderToStaticMarkup(createElement(ChatSidebar,{sessions:[session],folders:[{id:'p',title:'Project'}],activeSessionId:null,createSession:noop,onCreateProject:noop,onOpenProjectFolder:noop,renameFolder:noop,togglePin:noop,renameSession:noop,moveSession:noop,selectSession:noop,deleteSession:noop,restoreSession:noop}));
+ const html=renderToStaticMarkup(createElement(ChatSidebar,{sessions:[session],folders:[{id:'p',title:'Project'}],activeSessionId:null,recentSessionIds:[],deleteSessions:noop,createSession:noop,onCreateProject:noop,onOpenProjectFolder:noop,renameFolder:noop,togglePin:noop,renameSession:noop,moveSession:noop,selectSession:noop,deleteSession:noop,restoreSession:noop}));
  assert.equal((html.match(/title="Saved chat"/g)||[]).length,0);
  assert.doesNotMatch(html,/aria-label="Archived"|Restore chat/);assert.equal(session.archived,true);assert.equal(session.draft,'keep');
 });

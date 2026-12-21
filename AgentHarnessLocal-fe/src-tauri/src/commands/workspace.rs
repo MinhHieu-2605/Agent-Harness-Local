@@ -50,7 +50,7 @@ pub(super) async fn workspace_reopen(
 ) -> Result<Value, String> {
     allowed(&window)?;
     blocking(app, move |s| {
-        let root = s.store.get_project_root(&project_id)?;
+        let root = s.store.reopen_root(&project_id)?;
         s.files
             .lock()
             .map_err(|_| "File access is busy")?

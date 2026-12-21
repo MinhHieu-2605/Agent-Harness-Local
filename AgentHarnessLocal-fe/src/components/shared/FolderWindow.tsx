@@ -29,6 +29,7 @@ interface FolderWindowProps {
   error: string | null;
   onSelectPath: (path: string) => void;
   onRefresh?: () => void;
+  onRetry?: () => void;
   onOpenFolder?: (selection: DirectorySelection) => void;
   onError: (message: string) => void;
   onClose: () => void;
@@ -40,7 +41,7 @@ interface FolderWindowProps {
   onPasteEntry?: (mode: FolderClipboardMode, source: FolderClipboardEntry, destination: string, keepBoth: boolean) => Promise<FolderTransferResult>;
 }
 
-export function FolderWindow({ onExpand, loading, loadingPaths, expandedPaths, onToggleBranch, treeKey, resizeHandle, root, projectTitle, selectedPath, isOpen, error, onSelectPath, onOpenFolder, onRefresh, onError, onClose, onMutation, onEditFile, onValidateTrash, clipboard, onCopyEntries, onPasteEntry }: FolderWindowProps) {
+export function FolderWindow({ onExpand, loading, loadingPaths, expandedPaths, onToggleBranch, treeKey, resizeHandle, root, projectTitle, selectedPath, isOpen, error, onSelectPath, onOpenFolder, onRefresh, onRetry, onError, onClose, onMutation, onEditFile, onValidateTrash, clipboard, onCopyEntries, onPasteEntry }: FolderWindowProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
   const t = useTranslation();
   const presence=useMotionPresence<HTMLElement>(isOpen,'right');
@@ -185,6 +186,8 @@ export function FolderWindow({ onExpand, loading, loadingPaths, expandedPaths, o
             <button type="button" className="ui-icon-button" aria-label={t('New file')} data-tooltip={t('New file')} onClick={() => choose('create-file', root)}><Icon name="file" /></button>
             <button type="button" className="ui-icon-button" aria-label={t('New folder')} data-tooltip={t('New folder')} onClick={() => choose('create-folder', root)}><Icon name="folder-plus" /></button>
           </> : onOpenFolder && <FolderPicker onSelect={onOpenFolder} onError={onError} iconOnly />}
+          {onRetry && error && !root && <button className="ui-icon-button" type="button" disabled={loading} onClick={onRetry}
+            aria-label={t("Retry loading project")} data-tooltip={t("Retry loading project")}><Icon name="refresh" /></button>}
           {onRefresh && <button className="ui-icon-button" type="button" disabled={loading} onClick={onRefresh}
             aria-label={t("Refresh remote folder")} data-tooltip={t("Refresh remote folder")}><Icon name="refresh" /></button>}
           <button className="ui-icon-button" type="button" onClick={onClose} aria-label={t("Close folder window")} data-tooltip={t("Close folder window")}><Icon name="close" /></button>
@@ -195,6 +198,10 @@ export function FolderWindow({ onExpand, loading, loadingPaths, expandedPaths, o
       {pasteError && <p className="folder-window-error" role="alert">{t(pasteError)}</p>}
       <div className="file-tree-scroll" ref={scroll} tabIndex={root ? 0 : undefined}
         onPointerEnter={() => { pointerInside.current = true; }} onPointerLeave={() => { pointerInside.current = false; }}>
+        {!root && !loading && !error && !pasteError && <div className="folder-empty-state">
+          <Icon name="folder-open" />
+          <p>{t("No folder open")}</p>
+        </div>}
         {root && <ul className="file-tree-root" aria-label={t("File tree")}><FileTreeItem key={treeKey ?? root.path} node={root} isRoot selectedPath={selected.length ? null : selectedPath} onSelect={onSelectPath} onExpand={onExpand} loadingPaths={loadingPaths} expandedPaths={expandedPaths} onToggleBranch={onToggleBranch} onAction={onMutation ? choose : undefined} selectedEntries={selection} onEntryClick={onMutation ? selectEntry : undefined} /></ul>}
       </div>
       {pending?.action === 'trash' && pendingNode && <ConfirmDeleteDialog name={pendingNode.name} title="Move to Trash?"

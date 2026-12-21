@@ -140,6 +140,7 @@ export interface DesktopBridge {
   loadSession?: (id: string) => Promise<StoredSession>;
   saveSession?: (session: StoredSession) => Promise<void | { revision: number }>;
   deleteSession?: (id: string) => Promise<void>;
+  deleteProject?: (id: string) => Promise<void>;
   saveProject?: (project: { id: string; title: string; workspaceId?: string }) => Promise<void>;
   setUiFrameRate?: (frameRate:FrameRate)=>Promise<void>;
   saveState?: (state: StorageState) => Promise<void>;

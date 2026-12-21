@@ -115,6 +115,25 @@ pub(super) async fn storage_save_project(
     Ok(())
 }
 #[tauri::command]
+pub(super) async fn storage_delete_project(window: Webview, app: AppHandle, id: String) -> Result<(), String> {
+    allowed(&window)?;
+    let worker = app.clone();
+    blocking(app.clone(), move |s| {
+        let gate = worker.state::<crate::services::permissions::PermissionGate>();
+        let snapshots = worker.state::<crate::services::agent::runtime::AgentRuntime>()
+            .policy_snapshots(&s.store, &gate);
+        s.store.delete_project(&id)?;
+        for (session, before) in snapshots {
+            if before != gate.policy_key(&s.store, &session).ok() {
+                super::agent::scope_changed(&worker, &session);
+            }
+        }
+        Ok(Value::Null)
+    }).await?;
+    notify(&app, window.label(), None);
+    Ok(())
+}
+#[tauri::command]
 pub(super) async fn storage_save_state(
     window: Webview,
     app: AppHandle,

@@ -12,13 +12,14 @@ interface ConfirmDeleteDialogProps {
   confirmLabel?: string;
   description?: string;
   items?: string[];
+  itemsLabel?: string;
   busy?: boolean;
   error?: string;
   onConfirm: () => void;
   onClose: () => void;
 }
 
-export function ConfirmDeleteDialog({ name, items, onConfirm, onClose, title = "Delete chat?", confirmLabel="Delete chat", description="This action cannot be undone.", busy = false, error }: ConfirmDeleteDialogProps) {
+export function ConfirmDeleteDialog({ name, items, itemsLabel = 'Items to move to Trash ({count})', onConfirm, onClose, title = "Delete chat?", confirmLabel="Delete chat", description="This action cannot be undone.", busy = false, error }: ConfirmDeleteDialogProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
   const t = useTranslation();
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: ID trợ năng và vòng đời modal ===
@@ -41,8 +42,8 @@ export function ConfirmDeleteDialog({ name, items, onConfirm, onClose, title = "
       </header>
       <div className="ui-dialog-body ui-dialog-description" id={descriptionId}>
         {items ? <>
-          <p>{t('Items to move to Trash ({count})').replace('{count}', String(items.length))}</p>
-          <ul className="ui-delete-items">{items.map(item => <li key={item}>{item}</li>)}</ul>
+          <p>{t(itemsLabel).replace('{count}', String(items.length))}</p>
+          <ul className="ui-delete-items">{items.map((item, index) => <li key={index}>{item}</li>)}</ul>
         </> : <p>{t('Are you sure you want to delete')} “{name}”?</p>}
         <p>{t(description)}</p>
         {error && <p className="ui-field-error" role="alert">{t(error)}</p>}

@@ -139,8 +139,14 @@ export class SessionPersistence {
     return operation;
   }
   delete(id: string) {
-    this.deleted.add(id); this.pending.delete(id);
-    this.pendingDeletes.add(id);
+    return this.deleteMany([id]);
+  }
+  deleteMany(ids: Iterable<string>) {
+    for (const id of ids) {
+      this.deleted.add(id);
+      this.pending.delete(id);
+      this.pendingDeletes.add(id);
+    }
     return this.flush();
   }
   dispose() { clearTimeout(this.timer); queues.delete(this); }

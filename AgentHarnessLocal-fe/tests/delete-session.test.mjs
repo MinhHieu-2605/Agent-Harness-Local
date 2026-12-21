@@ -78,3 +78,22 @@ test('cửa sổ xác nhận nêu rõ tên phiên, có Hủy và không xóa khi
   assert.match(html, /ui-button-danger/);
   assert.equal(deleted, false);
 });
+
+test('row marks actual running state independently of selection and exposes a checkbox in selection mode', () => {
+  const session = { id: 'chat-in-background', title: 'Background chat' };
+  const props = {
+    session, active: false,
+    onSelect: noop, onPin: noop, onRename: noop, onMove: noop, onDelete: noop,
+  };
+  const running = renderToStaticMarkup(createElement(ChatSessionRow, {
+    ...props,
+    runningSessionIds: new Set([session.id]),
+    selectedSessionIds: new Set([session.id]),
+    onToggleSelection: noop,
+  }));
+  assert.match(running, /icon--chat-running/);
+  assert.match(running, /type="checkbox"[^>]*checked/);
+  assert.doesNotMatch(running, /chat-row-menu-trigger/);
+  const idle = renderToStaticMarkup(createElement(ChatSessionRow, {...props, active: true}));
+  assert.doesNotMatch(idle, /icon--chat-running/);
+});

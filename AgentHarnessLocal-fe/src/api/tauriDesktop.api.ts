@@ -61,6 +61,7 @@ export function createTauriDesktop(flushStorage: () => Promise<void>): DesktopBr
     transferWorkspaceEntry: (request) => invoke('workspace_transfer', { request }),
     storageBootstrap: () => invoke(current.label==='terminal-window'?'terminal_preferences':['browser-window','code-window'].includes(current.label)?'browser_preferences':'storage_bootstrap'), loadSession: (id) => invoke('storage_load_session', { id }),
     saveSession: (session) => invoke('storage_save_session', { session }), deleteSession: (id) => invoke('storage_delete_session', { id }),
+    deleteProject: (id) => invoke('storage_delete_project', { id }),
     saveProject: (project) => invoke('storage_save_project', { project }), saveState: (state) => invoke('storage_save_state', { state }),
     async openChatWindow(sessionId) { await flushStorage(); await invoke('chat_open', { sessionId }); },
     minimizeWindow: (target) => action(target, 'minimize'), toggleMaximizeWindow: (target) => action(target, 'maximize'),

@@ -1,3 +1,4 @@
+import { ChatRunningIcon, SelectChatsIcon } from './ChatStatusIcons';
 import { WebLayoutIcon } from './WebLayoutIcon';
 import { ServerStackIcon } from './ServerStackIcon';
 import {PlayIcon} from './PlayIcon';
@@ -61,6 +62,8 @@ import { NotebookIcon } from './NotebookIcon';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: ID ổn định để giao diện tra đúng component ===
 export const TOOL_ICONS = {
+  'select-chats': { id: 'select-chats', component: SelectChatsIcon },
+  'chat-running': { id: 'chat-running', component: ChatRunningIcon },
   'info': { id: 'info', component: InfoIcon },
   'device-storage': { id: 'device-storage', component: DeviceStorageIcon },
   'keyboard': { id: 'keyboard', component: KeyboardIcon },

@@ -7,6 +7,7 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 mod sessions;
+mod project_volume;
 mod models;
 pub(crate) mod ssh;
 mod chat_partial;
@@ -115,6 +116,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS chat_summaries (
                 session_id TEXT PRIMARY KEY, covered INTEGER NOT NULL,
                 digest TEXT NOT NULL, text TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS deleted_projects (id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS ssh_profiles (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT NOT NULL, username TEXT NOT NULL,
@@ -175,7 +177,7 @@ impl Store {
             "SELECT metadata FROM sessions WHERE deleted=0 ORDER BY rowid DESC",
         )?;
         let mut folders = read_json_rows(&connection, "SELECT data FROM projects ORDER BY rowid")?;
-        for folder in &mut folders {if let Some(object)=folder.as_object_mut() {object.remove("_permissionGeneration");}}
+        for folder in &mut folders {if let Some(object)=folder.as_object_mut() {object.remove("_permissionGeneration");object.remove("_volumeUuid");}}
         let state: Option<String> = connection
             .query_row("SELECT data FROM app_state WHERE id=1", [], |r| r.get(0))
             .optional()
@@ -202,6 +204,9 @@ impl Store {
         let transaction = connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(error)?;
+        if transaction.query_row("SELECT EXISTS(SELECT 1 FROM deleted_projects WHERE id=?1)", [id], |row| row.get::<_, bool>(0)).map_err(error)? {
+            return Err("Project has been deleted".into());
+        }
         let old: Option<String> = transaction
             .query_row("SELECT data FROM projects WHERE id=?1", [id], |r| r.get(0))
             .optional()
@@ -215,9 +220,15 @@ impl Store {
             if !PathBuf::from(root).is_absolute() {
                 return Err("Project root must be absolute".into());
             }
+            if let Some(uuid) = project_volume::uuid(std::path::Path::new(root)) {
+                data["_volumeUuid"] = json!(uuid);
+            }
             data["rootPath"] = json!(root);
         } else if let Some(old) = old {
             let old: Value = serde_json::from_str(&old).map_err(error)?;
+            if let Some(uuid) = old.get("_volumeUuid") {
+                data["_volumeUuid"] = uuid.clone();
+            }
             if let Some(root) = old.get("rootPath") {
                 data["rootPath"] = root.clone();
             }
@@ -228,10 +239,15 @@ impl Store {
     // Xóa liên kết dự án mà không đụng tới tệp nguồn của người dùng.
     pub fn delete_project(&self, id: &str) -> Result<(), String> {
         valid_id(id)?;
-        self.lock()?
-            .execute("DELETE FROM projects WHERE id=?1", [id])
-            .map_err(error)?;
-        Ok(())
+        let mut connection = self.lock()?;
+        let tx = connection.transaction().map_err(error)?;
+        if tx.execute("DELETE FROM projects WHERE id=?1", [id]).map_err(error)? > 0 {
+            // Chặn cửa sổ khác lưu lại tên hoặc liên kết cũ sau khi gỡ dự án.
+            tx.execute("INSERT INTO deleted_projects(id) VALUES(?1)", [id]).map_err(error)?;
+            tx.execute("UPDATE sessions SET metadata=json_set(metadata,'$.folderId',NULL)
+                        WHERE deleted=0 AND json_extract(metadata,'$.folderId')=?1", [id]).map_err(error)?;
+        }
+        tx.commit().map_err(error)
     }
     // Lưu các tùy chọn và lựa chọn hiện tại, không nhận dữ liệu phiên từ trạng thái tổng.
     pub fn save_state(&self, state: Value) -> Result<(), String> {

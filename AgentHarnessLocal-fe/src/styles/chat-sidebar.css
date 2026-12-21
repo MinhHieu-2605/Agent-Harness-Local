@@ -15,7 +15,6 @@
   scrollbar-width: thin;
   scrollbar-color: var(--color-border) transparent;
 }
-.chat-section { padding-bottom: var(--space-2); border-bottom: var(--size-border) solid var(--color-border); }
 .chat-section + .chat-section { margin-top: var(--space-chat-section); }
 .chat-section h2 { display: flex; flex: 1; min-width: 0; margin: 0; color: var(--color-secondary); font-size: var(--font-body); font-weight: 400; }
 .chat-section-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-2); }
@@ -57,3 +56,36 @@
 
 /* Điểm nhấn phụ cho hành động tạo phiên; màu lấy từ bảng UI chung. */
 .chat-new-button > .icon { color: var(--color-accent-secondary-text); }
+
+.chat-selection-toolbar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  color: var(--color-secondary);
+}
+/* Khi chọn nhiều, mọi nhóm dùng chung cột checkbox và một khoảng cách tới tên. */
+.chat-panel-scroll.is-selecting .chat-folder-children { padding-inline-start: 0; }
+.chat-panel-scroll.is-selecting .chat-session-row {
+  padding-inline-start: var(--space-2);
+  column-gap: var(--space-2);
+}
+.chat-panel-scroll.is-selecting .chat-session-name {
+  padding-inline-start: 0;
+}
+.chat-panel-scroll.is-selecting [data-selection-target],
+.chat-panel-scroll.is-selecting [data-selection-target] * {
+  -webkit-user-drag: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.chat-panel-scroll.is-selecting .chat-session-row:not(.is-active):has(.chat-session-checkbox:checked) {
+  background: var(--color-hover);
+}
+.chat-session-running { display: inline-flex; flex: none; margin-inline-end: var(--space-2); }
+.chat-session-running .icon { width: 16px; height: 16px; }
+.chat-running-arc { transform-origin: center; animation: chat-running-spin 1s linear infinite; }
+@keyframes chat-running-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .chat-running-arc { animation: none; } }
