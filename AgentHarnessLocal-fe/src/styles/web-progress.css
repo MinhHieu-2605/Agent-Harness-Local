@@ -1,0 +1,18 @@
+.web-progress {
+  min-width: 0;
+  margin-block: var(--space-3);
+  color: var(--color-text);
+}
+.web-progress > header {
+  margin-block-end: var(--space-2);
+  font-size: var(--font-caption);
+  font-weight: 600;
+}
+.web-progress > .web-progress-json {
+  box-sizing: border-box;
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--radius-small);
+  background: var(--color-sidebar);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

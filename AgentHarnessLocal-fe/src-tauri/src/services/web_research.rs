@@ -2,7 +2,8 @@
 use reqwest::{header, redirect, Client, Response, Url};
 use scraper::{ElementRef, Html, Selector};
 use serde_json::{json, Value};
-use std::{collections::HashSet, net::IpAddr, time::Duration};
+use super::agent_types::{WebHttpLog, WebLogText};
+use std::{cell::RefCell, collections::HashSet, net::IpAddr, time::Duration};
 
 mod structured;
 mod browser;
@@ -24,6 +25,78 @@ const MAX_EXTRACTED_BYTES: usize = 96_000;
 const SEARCH_ENDPOINT: &str = "https://api.search.brave.com/res/v1/web/search";
 pub(super) const MAX_PARALLEL: usize = 3;
 type WebResult = Result<(Value, String), &'static str>;
+
+const WEB_LOG_BODY_BYTES: usize = 12 * 1024;
+tokio::task_local! { static HTTP_LOG: RefCell<Vec<WebHttpLog>>; }
+
+fn log_response(response: &Response) {
+    let _ = HTTP_LOG.try_with(|log| {
+        let mut log = log.borrow_mut();
+        // At most four redirects per attempt and one body retry.
+        if log.len() < 8 {
+            let content_type = response.headers().get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .map(|value| value.chars().take(128).collect());
+            log.push(WebHttpLog {
+                url: response.url().to_string(),
+                status: response.status().as_u16(),
+                content_type,
+                body: None,
+            });
+        }
+    });
+}
+
+fn is_markup_response(content_type: Option<&str>, bytes: &[u8]) -> bool {
+    let mime = content_type.unwrap_or_default().split(';').next().unwrap_or_default().trim();
+    if ["text/html", "application/xhtml+xml", "application/rss+xml", "application/atom+xml",
+        "application/xml", "text/xml"].iter().any(|kind| mime.eq_ignore_ascii_case(kind))
+    {
+        return true;
+    }
+
+    // Feeds are sometimes served as plain text or with no Content-Type.
+    let prefix = &bytes[..bytes.len().min(4096)];
+    let mut reader = quick_xml::Reader::from_reader(prefix);
+    loop {
+        use quick_xml::events::Event;
+        match reader.read_event() {
+            Ok(Event::Start(element) | Event::Empty(element)) => {
+                let root = element.local_name();
+                return ["html", "rss", "rdf", "feed"]
+                    .iter().any(|name| root.as_ref().eq_ignore_ascii_case(name));
+            }
+            Ok(Event::Decl(_) | Event::Comment(_) | Event::DocType(_) | Event::Text(_)) => {}
+            _ => return false,
+        }
+    }
+}
+
+fn log_body(url: &Url, bytes: &[u8], truncated: bool) {
+    let _ = HTTP_LOG.try_with(|log| {
+        if let Some(response) = log.borrow_mut().last_mut()
+            .filter(|entry| entry.url == url.as_str() && entry.body.is_none())
+        {
+            response.body = Some(if is_markup_response(response.content_type.as_deref(), bytes) {
+                // The network reader already bounded these bytes. Keep the full text it read.
+                WebLogText { text: String::from_utf8_lossy(bytes).into_owned(), truncated }
+            } else {
+                let end = bytes.len().min(WEB_LOG_BODY_BYTES);
+                let text = String::from_utf8_lossy(&bytes[..end]);
+                WebLogText::bounded(&text, WEB_LOG_BODY_BYTES, truncated || end < bytes.len())
+            });
+        }
+    });
+}
+
+pub(super) async fn execute_traced(
+    name: &str, input: &str, focus: Option<&str>, section: Option<&str>, source: Option<&str>,
+) -> (WebResult, Vec<WebHttpLog>) {
+    HTTP_LOG.scope(RefCell::new(Vec::new()), async {
+        let result = execute(name, input, focus, section, source).await;
+        (result, HTTP_LOG.with(|log| log.take()))
+    }).await
+}
 
 pub(super) fn is_tool(name: &str) -> bool {
     matches!(name, "web_search" | "web_inspect" | "web_fetch" | "web_browser" | "web_api")
@@ -246,6 +319,7 @@ async fn public_search(query: &str) -> WebResult {
         .send()
         .await
         .map_err(request_error)?;
+    log_response(&response);
     match response.status().as_u16() {
         401 => return Err(DENIED_401),
         403 => return Err(DENIED_403),
@@ -281,6 +355,7 @@ async fn encyclopedia_search(query: &str) -> WebResult {
         .send()
         .await
         .map_err(request_error)?;
+    log_response(&response);
     if response.status().as_u16() == 429 {
         return Err("Search rate limited the request.");
     }
@@ -319,14 +394,14 @@ fn search_response(query: &str, results: Vec<Value>, provider: &str) -> (Value, 
             .collect::<Vec<_>>()
             .join("\n\n")
     };
-    let outcome = if results.is_empty() {
-        "SEARCH_EMPTY"
+    let (outcome, next_action) = if results.is_empty() {
+        ("SEARCH_EMPTY", "Retry once with a shorter query or open a known relevant URL. If neither works, report that you could not verify the claim.")
     } else {
-        "OK"
+        ("OK", "For verification, choose one relevant results[].url. Call read_tool_guide with branch=web and tool=web_fetch if needed, then call web_fetch on that URL before searching again or answering.")
     };
     (
         json!({"status":"succeeded","stage":"search","code":outcome,"httpStatus":200,
-        "query":query,"provider":provider,"aiAnswer":null,"results":results}),
+        "query":query,"provider":provider,"aiAnswer":null,"results":results,"nextAction":next_action}),
         summary,
     )
 }
@@ -384,7 +459,7 @@ fn public_address(address: IpAddr) -> bool {
 }
 
 // Some servers send gzip even when no compression was requested.
-fn decode_body(body: Vec<u8>, encoding: &str) -> Result<Vec<u8>, &'static str> {
+fn decode_body(body: Vec<u8>, encoding: &str, allow_excerpt: bool) -> Result<(Vec<u8>, bool), &'static str> {
     use std::io::Read;
     let encoding = encoding.trim();
     if encoding.eq_ignore_ascii_case("gzip") || body.starts_with(&[0x1f, 0x8b]) {
@@ -393,19 +468,26 @@ fn decode_body(body: Vec<u8>, encoding: &str) -> Result<Vec<u8>, &'static str> {
             .take(MAX_BODY_BYTES as u64 + 1)
             .read_to_end(&mut decoded)
             .map_err(|_| "The page does not contain readable text.")?;
-        if decoded.len() > MAX_BODY_BYTES {
+        let truncated = decoded.len() > MAX_BODY_BYTES;
+        if truncated && !allow_excerpt {
             return Err("The web response exceeds the size limit.");
         }
-        return Ok(decoded);
+        decoded.truncate(MAX_BODY_BYTES);
+        return Ok((decoded, truncated));
     }
     if !encoding.is_empty() && !encoding.eq_ignore_ascii_case("identity") {
         return Err("The page does not contain readable text.");
     }
-    Ok(body)
+    Ok((body, false))
 }
 
-async fn read_body(mut response: Response) -> Result<Vec<u8>, &'static str> {
-    if response
+async fn read_body(response: Response) -> Result<Vec<u8>, &'static str> {
+    read_limited(response, false).await.map(|(bytes, _)| bytes)
+}
+
+// Only a general web_fetch can use a prefix. JSON, indexes, sections and browser inputs must be complete.
+async fn read_limited(mut response: Response, allow_excerpt: bool) -> Result<(Vec<u8>, bool), &'static str> {
+    if !allow_excerpt && response
         .content_length()
         .is_some_and(|size| size > MAX_BODY_BYTES as u64)
     {
@@ -413,6 +495,7 @@ async fn read_body(mut response: Response) -> Result<Vec<u8>, &'static str> {
     }
     tokio::time::timeout(BODY_TIMEOUT, async {
         let mut body = Vec::new();
+        let mut truncated = false;
         while let Some(chunk) = response.chunk().await.map_err(|error| {
             if error.is_timeout() {
                 BODY_TIMEOUT_ERROR
@@ -420,8 +503,14 @@ async fn read_body(mut response: Response) -> Result<Vec<u8>, &'static str> {
                 "Could not read the web response."
             }
         })? {
-            if body.len() + chunk.len() > MAX_BODY_BYTES {
-                return Err("The web response exceeds the size limit.");
+            let remaining = MAX_BODY_BYTES - body.len();
+            if chunk.len() > remaining {
+                if !allow_excerpt {
+                    return Err("The web response exceeds the size limit.");
+                }
+                body.extend_from_slice(&chunk[..remaining]);
+                truncated = true;
+                break;
             }
             body.extend_from_slice(&chunk);
         }
@@ -430,10 +519,15 @@ async fn read_body(mut response: Response) -> Result<Vec<u8>, &'static str> {
             .get(header::CONTENT_ENCODING)
             .map(|value| value.to_str().unwrap_or("unknown"))
             .unwrap_or_default();
-        decode_body(body, encoding)
+        let (bytes, decoded_truncated) = decode_body(body, encoding, allow_excerpt)?;
+        Ok((bytes, truncated || decoded_truncated))
     })
     .await
     .map_err(|_| BODY_TIMEOUT_ERROR)?
+    .map(|(bytes, truncated)| {
+        log_body(response.url(), &bytes, truncated);
+        (bytes, truncated)
+    })
 }
 
 fn compact_text(text: impl Iterator<Item = impl AsRef<str>>, limit: usize) -> (String, bool) {
@@ -544,6 +638,7 @@ async fn search(query: &str, key: &str) -> WebResult {
         .send()
         .await
         .map_err(request_error)?;
+    log_response(&response);
     match response.status().as_u16() {
         401 | 403 => return Err("Brave Search rejected the configured API key."),
         429 => return Err("Brave Search reached its rate or quota limit."),
@@ -731,7 +826,7 @@ async fn fetch_page(
     ) {
         return Err("Only HTML, plain text, and Markdown pages are supported.");
     }
-    let body = read_body(response).await?;
+    let (body, body_truncated) = read_limited(response, !inspect && section.is_none()).await?;
     let raw = String::from_utf8_lossy(&body);
     let (title, text, truncated) = if mime.contains("html") {
         if requires_browser_verification(&raw) {
@@ -794,7 +889,7 @@ async fn fetch_page(
         json!({
             "status":"succeeded","stage":"read","code":"OK","httpStatus":200,
             "title":title,"url":url.as_str(),"text":excerpt,"sectionId":section,"articles":articles,
-            "truncated":truncated || excerpt_truncated,"focusMatched":focus_matched,
+            "truncated":body_truncated || truncated || excerpt_truncated,"focusMatched":focus_matched,
         }),
         summary,
     ))
@@ -830,6 +925,9 @@ async fn get_checked(mut url:Url,same_origin:bool)->Result<(Url,Response), &'sta
             .send()
             .await
             .map_err(request_error)?;
+        if !same_origin {
+            log_response(&response);
+        }
         if response.status().is_redirection() {
             let target = response
                 .headers()
@@ -1085,15 +1183,20 @@ fn compressed_pages_are_decoded_and_bounded_before_parsing() {
     };
     let html = "<title>Tin kinh tế</title><main><p>Văn bản tiếng Việt</p></main>";
     for encoding in ["gzip", "GZip", ""] {
-        let raw = decode_body(gzip(html.as_bytes()), encoding).unwrap();
+        let (raw, partial) = decode_body(gzip(html.as_bytes()), encoding, false).unwrap();
+        assert!(!partial);
         let (title, text, _) = extract_page(std::str::from_utf8(&raw).unwrap());
         assert_eq!(title, "Tin kinh tế");
         assert_eq!(text, "Văn bản tiếng Việt");
     }
-    assert!(decode_body(vec![1, 2, 3], "gzip").is_err());
-    assert!(decode_body(vec![1, 2, 3], "br").is_err());
+    assert!(decode_body(vec![1, 2, 3], "gzip", false).is_err());
+    assert!(decode_body(vec![1, 2, 3], "br", true).is_err());
+    let oversized = gzip(&vec![0; MAX_BODY_BYTES + 1]);
+    let (partial, truncated) = decode_body(oversized.clone(), "gzip", true).unwrap();
+    assert!(truncated);
+    assert_eq!(partial.len(), MAX_BODY_BYTES);
     assert_eq!(
-        decode_body(gzip(&vec![0; MAX_BODY_BYTES + 1]), "gzip").unwrap_err(),
+        decode_body(oversized, "gzip", false).unwrap_err(),
         "The web response exceeds the size limit."
     );
 }
@@ -1133,6 +1236,17 @@ async fn vnexpress_category_leads_to_readable_article() {
     );
     assert!(page["articles"].as_array().unwrap().is_empty());
     assert!(page["text"].as_str().unwrap().chars().count() > 200);
+}
+
+#[cfg(test)]
+#[test]
+fn search_result_guidance_depends_on_available_sources() {
+    let (found, _) = search_response("Example", vec![json!({"url":"https://example.org/"})], "test");
+    assert_eq!(found["code"], "OK");
+    assert!(found["nextAction"].as_str().unwrap().contains("web_fetch"));
+    let (empty, _) = search_response("Example", vec![], "test");
+    assert_eq!(empty["code"], "SEARCH_EMPTY");
+    assert!(empty["nextAction"].as_str().unwrap().contains("Retry once"));
 }
 
 #[cfg(test)]
@@ -1201,4 +1315,78 @@ async fn live_web_readers() {
     assert_eq!(page["title"],"Example Domain");
     assert!(page["text"].as_str().unwrap().contains("documentation examples"));
     println!("Rendered: {}",page["title"]);
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn only_page_excerpts_accept_oversized_bodies() {
+    let page = |size| {
+        let mut bytes = b"<title>Guide</title><main>Usable text</main>".to_vec();
+        bytes.resize(size, b' ');
+        Response::from(tauri::http::Response::new(bytes))
+    };
+    let (prefix, partial) = read_limited(page(MAX_BODY_BYTES + 5), true).await.unwrap();
+    assert!(partial);
+    assert_eq!(prefix.len(), MAX_BODY_BYTES);
+    let (_, text, _) = extract_page(std::str::from_utf8(&prefix).unwrap());
+    assert_eq!(text, "Usable text");
+    assert!(!read_limited(page(MAX_BODY_BYTES), true).await.unwrap().1);
+    assert_eq!(
+        read_body(page(MAX_BODY_BYTES + 5)).await.unwrap_err(),
+        "The web response exceeds the size limit."
+    );
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn logs_complete_html_and_rss_with_network_truncation_only() {
+    HTTP_LOG.scope(RefCell::new(Vec::new()), async {
+        let rss = format!("<rss><channel><!--{}--><item><title>Tiêu đề</title></item></channel></rss>",
+            "ữ".repeat(WEB_LOG_BODY_BYTES));
+        let html = format!("<html><!--{}--><main>Exact ending</main></html>", "x".repeat(WEB_LOG_BODY_BYTES));
+        assert!(is_markup_response(Some("text/plain"), rss.as_bytes()));
+        let response = Response::from(tauri::http::Response::builder()
+            .header("content-type", "application/rss+xml")
+            .header("set-cookie", "fixture-secret")
+            .body(rss.as_bytes().to_vec()).unwrap());
+        log_response(&response);
+        let bytes = read_body(response).await.unwrap();
+        let url = Url::parse("https://example.org/feed").unwrap();
+        let (format, parsed) = structured::parse(&url, std::str::from_utf8(&bytes).unwrap()).unwrap();
+        assert_eq!(format, "rss");
+        assert_eq!(parsed[0]["title"], "Tiêu đề");
+
+        let response = Response::from(tauri::http::Response::new("ữ".repeat(WEB_LOG_BODY_BYTES).into_bytes()));
+        log_response(&response);
+        assert!(read_body(response).await.unwrap().len() > WEB_LOG_BODY_BYTES);
+        let html_response = |text: &str| Response::from(tauri::http::Response::builder()
+            .header("content-type", "text/html; charset=utf-8")
+            .body(text.as_bytes().to_vec()).unwrap());
+        let response = html_response(&html);
+        log_response(&response);
+        read_body(response).await.unwrap();
+
+        let oversized = html + &" ".repeat(MAX_BODY_BYTES);
+        let response = html_response(&oversized);
+        log_response(&response);
+        let (read, cut) = read_limited(response, true).await.unwrap();
+        assert!(cut);
+        assert_eq!(read.len(), MAX_BODY_BYTES);
+        let recorded = HTTP_LOG.with(|log| log.take());
+        assert_eq!(recorded[0].content_type.as_deref(), Some("application/rss+xml"));
+        let first = recorded[0].body.as_ref().unwrap();
+        assert_eq!(first.text, rss);
+        assert!(!first.truncated);
+        assert!(!serde_json::to_string(&recorded).unwrap().contains("fixture-secret"));
+        let long = recorded[1].body.as_ref().unwrap();
+        assert!(long.truncated);
+        assert!(long.text.len() <= WEB_LOG_BODY_BYTES);
+        assert!(long.text.chars().all(|c| c == 'ữ'));
+        let saved_html = recorded[2].body.as_ref().unwrap();
+        assert!(!saved_html.truncated);
+        assert!(saved_html.text.ends_with("<main>Exact ending</main></html>"));
+        let prefix = recorded[3].body.as_ref().unwrap();
+        assert_eq!(prefix.text.as_bytes(), read);
+        assert!(prefix.truncated);
+    }).await;
 }

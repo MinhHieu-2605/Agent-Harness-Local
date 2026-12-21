@@ -22,6 +22,7 @@ pub fn seed(state: &NativeState) -> Result<(), String> {
         json!({"id":"smoke-project","title":"Native Smoke Project","rootPath":root}),
     )?;
     if let Some(base_url) = prompt_url {
+        let web = std::env::var_os("AGENT_HARNESS_SMOKE_WEB").is_some();
         let project = std::env::var_os("AGENT_HARNESS_PROMPT_SMOKE_PROJECT").is_some();
         state.store.save_session(json!({
             "id":"smoke-session","title":"Prompt smoke","titleMode":"custom",
@@ -31,9 +32,12 @@ pub fn seed(state: &NativeState) -> Result<(), String> {
         }))?;
         return state.store.save_state(json!({
             "activeSessionId":"smoke-session","activeProjectId":project.then_some("smoke-project"),
-            "settings":{"smokePromptProject":project,"modelCatalog":{
+            "settings":{"smokePromptProject":project,
+                "smokeWebRetry":std::env::var("AGENT_HARNESS_SMOKE_RETRY").ok().filter(|v| web && matches!(v.as_str(), "1" | "limit")),
+                "smokeWebThinking":web && std::env::var("AGENT_HARNESS_SMOKE_THINK").as_deref()==Ok("1"),
+                "modelCatalog":{
                 "connections":[{"id":"smoke","name":"Smoke","location":"self-hosted","protocol":"ollama","baseUrl":base_url,"auth":"none","apiKey":""}],
-                "models":[{"id":"smoke-model","connectionId":"smoke","modelId":"fixture","name":"Fixture model","thinking":false}],
+                "models":[{"id":"smoke-model","connectionId":"smoke","modelId":if web {"qwen3:8b"} else {"fixture"},"name":if web {"Qwen3 8B"} else {"Fixture model"},"thinking":web}],
                 "defaultModelId":"smoke-model"
             }}
         }));

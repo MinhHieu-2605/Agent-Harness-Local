@@ -2846,7 +2846,8 @@ async fn routing_contract_returns_only_requested_documents() {
     let wire = requests.join().unwrap();
     assert_eq!(reply.prompt_documents.len(), 2);
     let root = wire[0]["messages"][0]["content"].as_str().unwrap();
-    assert!(root.contains(r#""name":"check_environment""#) && !root.contains("get_environment"));
+    assert!(root.contains("check_environment with {} only if") && !root.contains("get_environment"));
+    assert!(offered(&wire[0], "check_environment"));
     assert!(!root.contains("<routing_contract>") && !root.contains("web_api"));
     for (i,name) in ["read_prompt_document","check_environment","read_tool_catalog","read_tool_guide"].iter().enumerate() {
         assert!(offered(&wire[i], name));
@@ -2991,4 +2992,239 @@ async fn runtime_environment_is_raw_and_mode_is_requested_by_colab() {
     assert!(offered(&wire[3], "read_tool_guide"));
     assert!(offered(&wire[4], "list_files"));
     assert!(result(&wire[5])["output"].as_str().unwrap().contains("a.txt"));
+}
+
+#[tokio::test]
+async fn web_continue_resumes_the_current_question_and_blocks_a_different_url() {
+    use crate::services::models::chat_compaction;
+    let fixture = Fixture::new();
+    let url = "https://example.org/actual?part=3";
+    let stopped = json!({
+        "id":"pause", "role":"assistant", "requestId":"req", "interrupted":true, "content":"",
+        "activities":[{"id":"activity","sessionId":"s","requestId":"req","status":"succeeded",
+            "preview":{"name":"web_search","query":"guide","webSource":{"title":"Guide","url":url}},
+            "output":format!("Guide\n{url}")}]
+    });
+    let mut session = fixture.store.load_session("s").unwrap();
+    session["messages"].as_array_mut().unwrap().push(stopped);
+    session["expectedRevision"] = json!(1);
+    session["revision"] = json!(2);
+    fixture.store.save_session(session.clone()).unwrap();
+    let (endpoint, requests) = server(vec![
+        tool("web_fetch",json!({"url":"https://other.example/"})),
+        finished(),
+    ]);
+    let prepared = chat_compaction::prepare(&fixture.store, "s", &endpoint, None).await.unwrap();
+    let saved = prepared.web_resume.unwrap();
+    assert_eq!(saved.message_id,"pause");
+    assert_eq!(saved.query.as_deref(), Some("guide"));
+    assert_eq!(saved.goal,session["messages"][0]["content"]);
+    let (publish, mut events) = port();
+    let result = super::run_with_resume(
+        &fixture.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "continue", &endpoint, &prepared.turns, false, publish, Some(saved),
+    ).await.unwrap_err();
+    assert_eq!(result.code, "web_resume");
+    while let Ok(activities) = events.try_recv() {
+        assert!(activities.is_empty());
+    }
+    let wire = requests.join().unwrap();
+    for request in &wire {
+        assert!(offered(request, "web_fetch"));
+        assert!(!offered(request, "web_search"));
+        assert!(request["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains(url));
+    }
+    let regenerate = chat_compaction::prepare(&fixture.store,"s",&endpoint,Some("pause")).await.unwrap();
+    assert!(regenerate.web_resume.is_none());
+    session["messages"].as_array_mut().unwrap().push(json!({"id":"new","role":"user","content":"New question"}));
+    session["expectedRevision"] = json!(2);
+    session["revision"] = json!(3);
+    fixture.store.save_session(session).unwrap();
+    let new = chat_compaction::prepare(&fixture.store,"s",&endpoint,None).await.unwrap();
+    assert_eq!(new.parent, "new");
+    assert!(new.web_resume.is_none());
+}
+
+#[tokio::test]
+async fn web_continue_after_read_uses_volatile_evidence_without_a_network_replay() {
+    use super::web_progress::WebResume;
+    use crate::services::agent_types::WebSource;
+    let f = Fixture::new();
+    let runtime = AgentRuntime::default();
+    let source = WebSource {url:"https://example.org/read".into(), title:"Guide".into()};
+    let saved = || WebResume {message_id:"pause".into(), goal:"Original goal".into(), query:Some("report".into()), source:source.clone(), read_id:Some("read".into())};
+    runtime.web.remember("s","read",&source.url,&json!({"text":"evidence marker","truncated":true}));
+    let (mut endpoint, requests) = server(vec![
+        json!({"message":{"role":"assistant","content":"[Wrong](https://example.org/other)"},"done":true}),
+        json!({"message":{"role":"assistant","content":"[Report](https://example.org/read)"},"done":true})
+    ]);
+    endpoint.supports_thinking = true;
+    let reply = super::run_with_resume(
+        &f.store, &PermissionGate::default(), &runtime, "main", "s", "again", &endpoint,
+        &messages(), true, Arc::new(|update| {
+            if let AgentUpdate::Text(delta) = update {
+                assert!(!delta.content.contains("Wrong"));
+            }
+        }), Some(saved()),
+    ).await.unwrap();
+    let wire = requests.join().unwrap();
+    assert_eq!(wire.len(), 2);
+    assert_eq!(wire[0]["think"],true);
+    assert!(wire[1]["messages"][0]["content"].as_str().unwrap().contains("failed the source check"));
+    assert!(wire[0]["messages"][1]["content"].as_str().unwrap().contains("Original goal"));
+    assert_eq!(reply.content,"[Report](https://example.org/read)");
+    assert!(!offered(&wire[0],"web_fetch"));
+    assert!(wire[0]["messages"][1]["content"].as_str().unwrap().contains("evidence marker"));
+    assert!(!wire[0]["messages"][0]["content"].as_str().unwrap().contains("evidence marker"));
+    assert!(reply.activities.is_empty());
+    assert!(runtime.web.lookup("s",&saved()).is_none());
+}
+
+#[tokio::test]
+async fn web_resume_rejects_two_uncited_drafts_and_keeps_evidence_for_manual_retry() {
+    use super::web_progress::WebResume;
+    use crate::services::agent_types::WebSource;
+    let f = Fixture::new();
+    let runtime = AgentRuntime::default();
+    let source = WebSource { url: "https://example.org/report".into(), title: "Report".into() };
+    let saved = || WebResume {
+        message_id: "pause".into(), goal: "Find the report".into(), query: None,
+        source: source.clone(), read_id: Some("read".into()),
+    };
+    runtime.web.remember("s", "read", &source.url, &json!({"text":"evidence only","truncated":false}));
+    let (endpoint, requests) = server(vec![finished(), finished()]);
+    let error = super::run_with_resume(
+        &f.store, &PermissionGate::default(), &runtime, "main", "s", "retry", &endpoint,
+        &messages(), false, Arc::new(|update| {
+            if let AgentUpdate::Text(delta) = update {
+                assert!(delta.content.is_empty(), "unverified draft reached the UI");
+            }
+        }), Some(saved()),
+    ).await.unwrap_err();
+    assert_eq!(error.code, "web_citation");
+    let wire = requests.join().unwrap();
+    assert_eq!(wire.len(), 2);
+    assert!(wire.iter().all(|r| !offered(r,"web_fetch") && !offered(r,"web_search")));
+    assert!(runtime.web.lookup("s", &saved()).is_some());
+}
+
+#[tokio::test]
+async fn analysis_only_draft_is_held_for_one_routing_review() {
+    let f = Fixture::new();
+    let (endpoint, requests) = server(vec![
+        tool("read_prompt_document", json!({"item":"analysis"})),
+        json!({"message":{"role":"assistant","content":"Premature draft"},"done":true}),
+        tool("read_tool_catalog", json!({"branch":"web"})),
+        finished(),
+    ]);
+    let reply = run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "plan-review", &endpoint, &messages(), false, Arc::new(|update| {
+            if let AgentUpdate::Text(delta) = update {
+                assert!(!delta.content.contains("Premature"));
+            }
+        }),
+    ).await.unwrap();
+    let wire = requests.join().unwrap();
+    assert!(result(&wire[1])["nextAction"].as_str().unwrap().contains("read_tool_catalog"));
+    assert!(wire[2]["messages"][0]["content"].as_str().unwrap().contains("Only the analysis guide"));
+    assert_eq!(reply.activities.len(),2);
+    assert_eq!(reply.activities[1].preview.name,"read_tool_catalog");
+    assert!(!reply.content.contains("Premature"));
+}
+
+#[tokio::test]
+async fn analysis_review_does_not_force_a_tool_for_self_contained_answers() {
+    let f = Fixture::new();
+    let (endpoint, requests) = server(vec![
+        tool("read_prompt_document", json!({"item":"analysis"})), finished(), finished(),
+    ]);
+    let reply = run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "plan-direct", &endpoint, &messages(), false, Arc::new(|_| {}),
+    ).await.unwrap();
+    assert_eq!(requests.join().unwrap().len(),3);
+    assert_eq!(reply.activities.len(),1);
+    assert_eq!(reply.content,"Finished using the actual tool result.");
+}
+
+#[tokio::test]
+async fn web_retry_preserves_the_url_and_stops_without_running_wrong_calls() {
+    let f = Fixture::new();
+    let url = "https://example.org/report";
+    let saved = super::web_progress::WebResume {
+        message_id: "pause".into(), goal: "Find report".into(), query: Some("report".into()),
+        source: crate::services::agent_types::WebSource {url: url.into(), title: "Report".into()},
+        read_id: None,
+    };
+    let empty = json!({"message":{"content":""},"done":true,"done_reason":"stop"});
+    let (endpoint, requests) = server(vec![
+        empty.clone(),
+        tool("web_search", json!({"query":"unwanted repeat"})),
+        tool("web_fetch", json!({"url":"https://example.org/other"})),
+        empty,
+    ]);
+    let (publish, mut updates) = port();
+    let result = super::run_with_resume(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s", "retry-web",
+        &endpoint, &messages(), false, publish, Some(saved),
+    ).await;
+    assert_eq!(result.err().unwrap().code, "invalid_response");
+    let wire = requests.join().unwrap();
+    let mut logs = Vec::new();
+    while let Ok(items) = updates.try_recv() { logs = items; }
+    assert_eq!(logs.len(), 4);
+    for (index, log) in logs.iter().enumerate() {
+        assert_eq!(log.preview.name, "model_diagnostic");
+        let meta: Value = serde_json::from_str(log.preview.query.as_deref().unwrap()).unwrap();
+        assert_eq!(meta["retry_count"], index);
+        assert_eq!(meta["retry_step"], "web_fetch");
+        assert_eq!(meta["retrying"], index < 3);
+        if index == 3 {
+            assert_eq!(meta["stop_reason"], "retry_limit");
+            assert!(meta["retry_feedback"].is_null());
+            break;
+        }
+        let req = &wire[index + 1];
+        assert!(offered(req, "web_fetch"));
+        assert_eq!(req["tools"].as_array().unwrap().len(), 1);
+        let last = req["messages"].as_array().unwrap().last().unwrap();
+        assert_eq!(last["role"], "user");
+        assert_eq!(last["content"], meta["retry_feedback"]);
+        let text = last["content"].as_str().unwrap();
+        assert!(text.contains(&format!("Retry {}/3", index + 1)));
+        assert!(text.contains(url) && text.contains("web_fetch"));
+        assert!(!text.contains("unwanted repeat") && !text.contains("/other"));
+    }
+}
+
+#[tokio::test]
+async fn web_retry_after_read_keeps_the_cached_excerpt_without_offering_search() {
+    let f = Fixture::new();
+    let runtime = AgentRuntime::default();
+    let url = "https://example.org/report";
+    let saved = super::web_progress::WebResume {
+        message_id: "pause".into(), goal: "Find report".into(), query: Some("report".into()),
+        source: crate::services::agent_types::WebSource {url: url.into(), title: "Report".into()},
+        read_id: Some("read".into()),
+    };
+    runtime.web.remember("s","read",url,&json!({"text":"saved evidence","truncated":false}));
+    let answer = format!("[Report]({url})");
+    let (endpoint, requests) = server(vec![
+        json!({"message":{"content":""},"done":true}),
+        json!({"message":{"role":"assistant","content":answer},"done":true}),
+    ]);
+    let reply = super::run_with_resume(
+        &f.store, &PermissionGate::default(), &runtime, "main", "s", "retry-cite",
+        &endpoint, &messages(), false, port().0, Some(saved),
+    ).await.unwrap();
+    let wire = requests.join().unwrap();
+    let retry = &wire[1];
+    assert!(retry["tools"].as_array().is_none_or(Vec::is_empty));
+    assert!(retry["messages"][1]["content"].as_str().unwrap().contains("saved evidence"));
+    let feedback = retry["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap();
+    assert!(feedback.contains("readUrls") && feedback.contains("Retry 1/3"));
+    assert_eq!(reply.content, answer);
+    assert_eq!(reply.activities.len(), 2);
+    assert_eq!(reply.activities[1].status, "succeeded");
 }

@@ -1,8 +1,8 @@
 # Liên kết tài liệu system prompt
 
-BE gửi `system-root.md` cùng `runtime_environment` khi mở lượt. Theo `first_step`, model cần gọi `read_prompt_document(item=analysis)` và chờ `document.content` trước khi phân tích yêu cầu. Sau đó model quyết định trả lời, hỏi rõ hoặc tra công cụ. Backend vẫn có thể nhận câu trả lời trực tiếp nếu model bỏ qua bước này.
+BE gửi `system-root.md` cùng `runtime_environment` khi mở lượt. Với yêu cầu cần tra cứu web hoặc đọc dự án, model gọi `read_prompt_document(item=analysis)` để mở `query-analysis.md` và xác định các việc cần làm. Khi đọc thành công, `nextAction` nhắc model chọn nhánh phù hợp. Nếu model muốn chốt ngay sau khi chỉ đọc tài liệu phân tích, Apex giữ bản nháp và cho model đối chiếu lại yêu cầu một lần. Model vẫn có thể trả lời trực tiếp với câu hỏi đã đủ dữ kiện. Lời nhắc này không tự mở web và không bảo đảm model luôn gọi công cụ.
 
-Model dùng ngôn ngữ người dùng yêu cầu hoặc ngôn ngữ chính trong lời nhắn hiện tại. Khi xác định ngôn ngữ, bỏ qua mã, log, trích dẫn, tệp đính kèm và kết quả công cụ. Nếu chưa rõ, dùng ngôn ngữ trao đổi gần nhất của người dùng. [Bản tiếng Việt để đối chiếu](../AgentHarnessLocal-library/system-prompts-vie/system-root.md).
+Model dùng ngôn ngữ người dùng yêu cầu hoặc ngôn ngữ chính trong lời nhắn hiện tại. Khi xác định ngôn ngữ, bỏ qua mã, log, trích dẫn, tệp đính kèm và kết quả công cụ. Nếu chưa rõ, dùng ngôn ngữ trao đổi gần nhất của người dùng. [Bản tiếng Việt để đối chiếu](../system-prompts-vie/system-root.md).
 
 | Tệp | Bước trước | Bước sau | Lệnh đã khai báo |
 | --- | --- | --- | --- |
@@ -36,6 +36,62 @@ Model dùng ngôn ngữ người dùng yêu cầu hoặc ngôn ngữ chính tron
 | [tools/web/web-browser.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/web/web-browser.md) | `tools/web-tool-index.md` qua `tool=web_browser` | Schema và kết quả thực thi công cụ | `web_browser` với tham số trong guide |
 
 FE ghi root và môi trường dưới **Apex tự nạp**. Tài liệu do model yêu cầu xuất hiện dưới **Model gọi**, kèm lệnh, tham số và kết quả.
+
+## Thẻ tiến độ và bộ nhớ tạm của Web Skill
+
+Thẻ **Tra cứu web** hiện yêu cầu gốc, truy vấn, nguồn và bước tiếp theo khi tạm dừng. Thẻ chỉ đánh dấu thao tác có kết quả. Sau khi dừng nhiều lần, cùng một câu hỏi vẫn dùng một thẻ.
+
+| Mốc | Dữ liệu Apex có | Bước tiếp theo |
+| --- | --- | --- |
+| Mở danh mục web | Yêu cầu gốc | Chọn công cụ và đọc hướng dẫn |
+| `web_search` thành công, có kết quả | Truy vấn và URL dự kiến | Đọc trang. Tiêu đề và đoạn giới thiệu chỉ giúp chọn nguồn |
+| `web_fetch` trả văn bản | URL sau chuyển hướng, đoạn trích và thông tin cắt ngắn | Đối chiếu dữ kiện với đoạn trích |
+| Có câu trả lời | Đích liên kết Markdown | So khớp với URL đã đọc |
+
+[WebTask](../AgentHarnessLocal-fe/src-tauri/src/services/agent/web_task.rs) tạo `webProgress` trong ngữ cảnh gửi model. Các trường gồm `goal` (tối đa 280 ký tự đầu yêu cầu), `query`, `candidateUrl`, `readUrls`, `missing` và `next`. Model dùng yêu cầu gốc để giữ đúng phạm vi. Dữ liệu này đi cùng kết quả danh mục web, tìm kiếm, đọc trang và yêu cầu tiếp tục có nguồn đã lưu. Không có lệnh để model tự đánh dấu đã đọc.
+
+[WebMemory](../AgentHarnessLocal-fe/src-tauri/src/services/agent/web_progress.rs) giữ một trích đoạn gần nhất cho mỗi phiên trong RAM, tối đa 32 phiên. Khóa đối chiếu gồm phiên, mã thao tác và URL. Dữ liệu kèm theo gồm `truncated`, `focusMatched` và `sectionId`. Với trang lớn, `web_fetch` đọc tối đa 1 MiB đầu trang và trả tối đa 7.000 byte văn bản. Tìm kiếm, API và yêu cầu đọc theo đề mục vẫn cần phản hồi đầy đủ.
+
+Khi hoàn tất, bắt đầu yêu cầu mới hoặc xóa phiên, Apex xóa trích đoạn tạm. Sau khi mở lại ứng dụng, Apex có thể phải đọc lại URL từ nhật ký. Lịch sử vẫn lưu câu hỏi, kết quả tóm tắt, trạng thái công cụ và phần **Suy nghĩ** nếu model trả về. Với lượt đọc mới, **Nội dung đã trích xuất** hiển thị dưới liên kết nguồn trong log `web_fetch`. Nhật ký vẫn giữ bản trích xuất sau khi bộ nhớ tạm của lượt được giải phóng. Bộ nhớ web không sao chép phần Suy nghĩ. Nút **Tiếp tục** của lượt web dùng lựa chọn Suy nghĩ hiện tại nếu model hỗ trợ. Nếu phản hồi lỗi, cơ chế khôi phục giao thức có thể thử lại với Suy nghĩ tắt.
+
+Với lượt chỉ tìm và đọc trang có văn bản, Apex giữ bản nháp đến khi các liên kết Markdown khớp trang đã đọc. Nếu thiếu hoặc sai URL, Apex yêu cầu sửa một lần. Nếu vẫn sai, Apex báo lỗi và giữ trích đoạn để thử lại. Phép so URL không xác minh từng phát biểu. Luồng dùng thêm API, trình duyệt hoặc công cụ dự án không áp dụng bộ kiểm tra riêng của `web_fetch`.
+
+Thẻ **Tra cứu web** hiển thị tiến độ ở dạng JSON. Trong **Hoạt động công cụ**, từng lệnh web lưu tham số, URL và mã trạng thái HTTP của phản hồi chính, nội dung đã đọc và kết quả công cụ chuẩn bị gửi cho model. Nhật ký giữ phần thân HTML, RSS và Atom mà công cụ đã tải trong giới hạn mạng hiện có 1 MiB. Văn bản các định dạng khác trong nhật ký tối đa 12 KiB, kết quả công cụ hiển thị tối đa 24 KiB. Apex lưu cờ rút gọn trong dữ liệu nhật ký, hiển thị HTML và XML dưới dạng văn bản và không ghi cookie hoặc header xác thực. Log trang không bao gồm tài nguyên phụ từ trình duyệt. Các lượt cũ chỉ hiện phần đã được lưu ở thời điểm chạy.
+
+### Thử lại khi model trả rỗng hoặc sai định dạng
+
+Apex thử lại tối đa ba lần cho **mỗi bước**. Lần gọi đầu tiên không tính vào ba lần này. Trong lúc chờ, màn hình chat hiện số lần thử và bước đang sửa. Nhật ký phản hồi ghi `retry_step`, `retry_count`, `retry_limit` và `retry_feedback` nếu còn được thử. Khi model gửi lặp cùng lệnh sai tham số, Apex có thể dừng sớm. Lỗi xác thực, yêu cầu bị từ chối và thao tác **Dừng** không kích hoạt vòng thử lại này.
+
+| Kết quả đã xác nhận | Chỉ dẫn khi phục hồi |
+| --- | --- |
+| Đã tìm thấy nguồn, còn thiếu hướng dẫn đọc | Gọi `read_tool_guide` với `branch=web`, `tool=web_fetch`. |
+| Đã có hướng dẫn và URL | Gọi `web_fetch` một lần với đúng URL đã lưu. Lệnh tìm kiếm lặp hoặc đổi URL bị chặn trước khi chạy. |
+| Đã có văn bản | Dùng trích đoạn hiện có, ghi rõ phần chưa kiểm chứng và dẫn URL trong `readUrls`. |
+
+Trong lượt chỉ tra cứu web, khi cần mở hướng dẫn hoặc đọc URL đã tìm, backend gửi bản rút gọn của bước đó gồm system, dữ liệu `webProgress` và chỉ dẫn sửa. Lịch sử gốc vẫn được giữ để trả lời. Mỗi lần thử chỉ dùng các công cụ đã được cấp cho lượt đó. Kiểm tra liên kết sau khi trả lời và xử lý lệnh sai ở nút **Tiếp tục** là hai kiểm tra riêng.
+
+### Kiểm thử Dừng và Tiếp tục
+
+1. Gửi yêu cầu cần kiểm chứng nguồn. Bấm **Dừng** sau khi thẻ báo đã tìm thấy nguồn.
+2. Bấm **Tiếp tục tác vụ**. Kiểm tra `web_fetch` dùng đúng URL kết quả đầu. Nếu model gọi sai, Apex cho thử lại một lần.
+3. Bấm **Dừng** khi thẻ báo đã đọc. Tiếp tục lần nữa. Khi trích đoạn còn trong RAM, model nhận lại dữ liệu mà không cần tải trang.
+4. Kiểm tra thẻ **Đã dẫn nguồn**, mở liên kết và đối chiếu nội dung. Thử câu hỏi mới để kiểm tra không dùng lại nguồn cũ.
+
+Chạy từ `AgentHarnessLocal-fe` trên Linux có Xvfb, mạng và Ollama với `qwen3:8b`. Mặc định dùng cổng 11434 trên máy. Có thể đặt `AGENT_HARNESS_PROMPT_SMOKE_URL` cho máy chủ thử nghiệm không yêu cầu xác thực. Bài thử dùng dữ liệu riêng và tra bài Rust trên Wikipedia.
+
+```bash
+npm run build
+node scripts/check-web-resume.mjs
+AGENT_HARNESS_SMOKE_THINK=1 node scripts/check-web-resume.mjs
+```
+
+### Kiểm thử tự động phục hồi
+
+Cùng môi trường với bài thử trên. Chạy từ `AgentHarnessLocal-fe` sau khi build giao diện. Các bài sau dùng phiên WebKit riêng, gửi truy vấn Rust thật đến Wikipedia và chủ động tạo phản hồi HTTP 200 rỗng sau bước tìm kiếm.
+
+- `node scripts/check-web-retry.mjs` dùng Qwen3 8B từ đầu và chèn hai phản hồi rỗng. Kiểm tra giao diện hiện bộ đếm, chỉ tìm một lần, đọc một lần và dẫn đúng URL đã đọc.
+- `node scripts/check-web-retry.mjs --after-search` dùng kịch bản cho các lệnh đến hết bước tìm nguồn. Từ lúc phục hồi, Qwen3 8B tự gọi công cụ và trả lời.
+- `node scripts/check-web-retry.mjs --limit` mô phỏng model trả rỗng bốn lần. Kiểm tra đủ ba lần thử, thông báo hết lượt, không phát lệnh đọc và vẫn hiện nút tiếp tục.
 
 ## Kiểm tra model có đọc repo trên Colab
 

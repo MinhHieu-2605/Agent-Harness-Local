@@ -506,6 +506,50 @@ test('web_api and web_browser expose their source and escaped response in the ac
  }
 });
 
+test('web_fetch shows saved page text as plain text and identifies older logs',async()=>{
+ const {AgentActivityResult}=await server.ssrLoadModule('/src/components/shared/AgentActivityResult.tsx');
+ const {UiLanguageContext}=await server.ssrLoadModule('/src/effects/useTranslation.effect.ts');
+ const render=(preview, status='succeeded')=>renderToStaticMarkup(createElement(UiLanguageContext.Provider,{value:'vi'},
+  createElement(AgentActivityResult,{activity:activity({status,preview:{name:'web_fetch',...preview},
+   output:'Report\nhttps://example.org/report\n\nRelated article\nhttps://example.org/related'})})));
+ const html=render({webExcerpt:{text:'19.20 EUR\n<img src=x onerror=alert(1)>',truncated:true}});
+ assert.match(html,/href="https:\/\/example.org\/report"/);
+ assert.match(html,/href="https:\/\/example.org\/related"/);
+ assert.match(html,/<section class="agent-web-log-block" aria-label="Nội dung đã trích xuất">.*icon--file /s);
+ assert.doesNotMatch(html,/<details|<summary/);
+ assert.doesNotMatch(html,/Nội dung trích xuất chỉ gồm một phần của trang/);
+ assert.match(html,/19\.20 EUR\n&lt;img src=x onerror=alert\(1\)&gt;/);
+ assert.doesNotMatch(html,/<img/);
+ const older=render({});
+ assert.match(older,/Nhật ký này chưa lưu nội dung trang/);
+ assert.doesNotMatch(older,/aria-label="Nội dung đã trích xuất"/);
+ assert.doesNotMatch(render({webExcerpt:{text:'unexpected data',truncated:false}},'error'),/unexpected data|chưa lưu nội dung/);
+});
+
+test('web activity shows recorded input, HTTP body and model result as safe raw text',async()=>{
+ const {AgentActivityResult}=await server.ssrLoadModule('/src/components/shared/AgentActivityResult.tsx');
+ const html=renderToStaticMarkup(createElement(AgentActivityResult,{activity:activity({
+  status:'error',preview:{name:'web_api',webTrace:{
+   input:{text:'{"url":"https://example.org/feed"}',truncated:false},
+   responses:[{url:'https://example.org/feed',status:200,contentType:'application/rss+xml',
+    body:{text:'<rss><title>Source</title></rss>',truncated:true}}],
+   result:{text:'{"status":"error","code":"INVALID_API_DATA"}',truncated:false},
+  }},error:'422 INVALID_API_DATA · Unrecognized feed',
+ })}));
+ assert.match(html,/Tool input.*https:\/\/example.org\/feed/s);
+ assert.match(html,/HTTP response.*application\/rss\+xml/s);
+ assert.doesNotMatch(html,/Log text was truncated/);
+ for (const [label, icon] of [['Tool input','terminal'],['HTTP response 1','web-layout'],['Response body','file-code'],['Tool result for model','chip']]) {
+  const block=html.split('aria-label="'+label+'"')[1]?.split('</section>')[0];
+  assert.ok(block?.includes('icon--'+icon+' '),label);
+ }
+ assert.match(html,/&lt;rss&gt;&lt;title&gt;Source&lt;\/title&gt;/);
+ assert.match(html,/Tool result for model.*INVALID_API_DATA/s);
+ assert.match(html,/<section class="agent-web-log-block" aria-label="Response body">.*<\/section><\/div><section class="agent-web-log-block" aria-label="Tool result for model">/s);
+ assert.equal((html.match(/class="agent-web-log-block"/g) ?? []).length,4);
+ assert.doesNotMatch(html,/<rss|<details/);
+});
+
 test('routing operations show their actual name and raw response in chat',async()=>{
  const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
  for(const name of ['get_environment','read_mode','read_tool_catalog','read_tool_guide']){
@@ -552,4 +596,136 @@ test('prompt snapshots use the fallback activity ID and keep lookup results visi
  };
  const html = renderToStaticMarkup(createElement(ChatMessageItem,{message}));
  assert.match(html,/system-root\.md.*UNKNOWN_DOCUMENT.*check_environment.*Fallback applied.*runtime_environment.*standard-mode\.md.*read_tool_catalog.*already_read/s);
+});
+
+test('Web progress follows one interrupted question and checks exact Markdown destinations', async () => {
+ const {ChatWindow} = await server.ssrLoadModule('/src/components/shared/ChatWindow.tsx');
+ const {UiLanguageContext} = await server.ssrLoadModule('/src/effects/useTranslation.effect.ts');
+ const url='https://example.org/guide?id=7';
+ const webSource={url,title:'Example <script>'};
+ const found=activity({status:'succeeded',preview:{name:'web_search',query:'Guide',webSource}});
+ const read=activity({id:'read',requestId:'next',status:'succeeded',preview:{name:'web_fetch',query:url,webSource}});
+ const user={role:'user',id:'user',content:'Look it up'};
+ const paused={role:'assistant',id:'paused',content:'',interrupted:true,activities:[found]};
+ const finished={role:'assistant',id:'done',content:'[Guide]('+url+')',activities:[read]};
+ const render=(messages,partial)=>renderToStaticMarkup(createElement(UiLanguageContext.Provider,{value:'vi'},
+  createElement(ChatWindow,{session:{...session(),draft:'',messages},models:[],partial,sending:!!partial,onContinue:()=>{}})));
+ const raw=(html)=>JSON.parse(html.match(/<pre class="agent-activity-source web-progress-json"[^>]*><code>([\s\S]*?)<\/code><\/pre>/)[1]
+  .replaceAll('&quot;','"').replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&amp;','&'));
+ const saved=render([user,paused]);
+ assert.match(saved,/data-web-stage="found"/);
+ assert.match(saved,/chat-continue-button/);
+ assert.equal(raw(saved).status,'paused');
+ assert.equal(raw(saved).nextStep,'read');
+ assert.equal(raw(render([user,{...paused,interrupted:false}])).nextStep,undefined);
+ assert.doesNotMatch(saved,/<script>/);
+ const waitingToRead=render([user],{sessionId:'s',requestId:'r',sequence:1,activities:[found],content:''});
+ assert.equal(raw(waitingToRead).nextStep,'read');
+ const preparingAnswer=render([user,paused],{sessionId:'s',requestId:'next',sequence:2,activities:[read],content:''});
+ assert.equal(raw(preparingAnswer).nextStep,'cite');
+ const live=render([user,paused],{sessionId:'s',requestId:'next',sequence:1,activities:[{...read,status:'running'}],content:''});
+ assert.match(live,/data-web-stage="reading"/);
+ assert.equal(raw(live).steps.read,'running');
+ const html=render([user,paused,finished]);
+ assert.equal(html.match(/class="web-progress"/g).length,1);
+ assert.match(html,/data-web-stage="cited"/);
+ assert.deepEqual(raw(html),{status:'cited',goal:'Look it up',query:'Guide',steps:{search:'succeeded',read:'succeeded',cite:'succeeded'},source:webSource});
+ assert.doesNotMatch(html,/<ol class="web-progress-steps"|<footer class="web-progress-source"/);
+ for(const content of ['[Guide]('+url+'0)','`'+url+'`','[Guide]('+url+'/other)','[Guide]('+url+'#other)']){
+  const mismatch=render([user,paused,{...finished,content}]);
+  assert.match(mismatch,/data-web-stage="read"/);
+  assert.doesNotMatch(mismatch,/data-web-stage="cited"/);
+ }
+ const otherRead={...read,id:'other-read',preview:{...read.preview,webSource:{url:'https://example.org/second',title:'Second'}}};
+ assert.match(render([user,paused,{...finished,activities:[read,otherRead]}]),/data-web-stage="cited"/);
+ assert.doesNotMatch(render([user,paused,{...finished,content:finished.content+' [other](https://example.org/other)'}]),/data-web-stage="cited"/);
+ const next=render([user,paused,{...user,id:'user2'},{...finished,activities:[]}]);
+ assert.doesNotMatch(next,/data-web-stage="cited"/);
+ const failed=render([user,paused,{...finished,activities:[{...read,status:'error'}]}]);
+ assert.match(failed,/data-web-stage="failed"/);
+ assert.doesNotMatch(failed,/data-web-stage="cited"/);
+});
+
+test('only Continue sends the last interrupted message ID to the web checkpoint lookup', async()=>{
+ const {ChatCoordinator}=await server.ssrLoadModule('/src/core/services/chatCoordinator.service.ts');
+ const calls=[];
+ const start={...session(),draft:'',messages:[{role:'user',id:'q',content:'Research'}, {role:'assistant',id:'stopped',content:'',interrupted:true,activities:[activity()]}]};
+ for(const action of ['resume','retry','send']){
+  let current={...start,draft:action==='send'?'A new question':''};
+  const controller=new ChatCoordinator({begin:async()=>{},generate:async(...args)=>{calls.push(args);return {content:'answer',modelId:'m',modelName:'Qwen'};},release:async()=>{}},
+   {get:()=>current,model:()=>({id:'m'}),flush:async()=>{},commit:async value=>{current=value;}});
+  assert.equal(await (action==='resume'?controller.resume('s'):controller.send('s',action==='retry')),true);
+ }
+ assert.deepEqual(calls.map(call=>call[3]),['stopped',undefined,undefined]);
+});
+
+test('Web task cards use the user request and observed steps, including before search and after reading',async()=>{
+ const {ChatWindow}=await server.ssrLoadModule('/src/components/shared/ChatWindow.tsx');
+ const {webProgressByMessage}=await server.ssrLoadModule('/src/core/utils/webProgress.util.ts');
+ const user={role:'user',id:'user',content:'Check the guide'};
+ const catalog=activity({status:'succeeded',preview:{name:'read_tool_catalog',path:'tools/web-tool-index.md'}});
+ const plan={id:'plan',role:'assistant',content:'',thinking:'fixture-marker',interrupted:true,activities:[catalog]};
+ const url='https://example.org/report';
+ const read=activity({id:'read',status:'succeeded',preview:{name:'web_fetch',query:url,webSource:{url,title:'Report'}}});
+ const paused={id:'read-message',role:'assistant',content:'',interrupted:true,activities:[read]};
+ const render=messages=>renderToStaticMarkup(createElement(ChatWindow,{session:{...session(),messages},models:[],onContinue:()=>{}}));
+ const planned=render([user,plan]);
+ assert.match(planned,/data-web-stage="planning"/);
+ assert.match(planned,/&quot;nextStep&quot;: &quot;search&quot;/);
+ assert.doesNotMatch(planned,/Source found/);
+ const html=render([user,plan,paused]);
+ assert.match(html,/&quot;nextStep&quot;: &quot;cite&quot;/);
+ assert.match(html,/&quot;goal&quot;: &quot;Check the guide&quot;/);
+ assert.equal(html.match(/class="web-progress"/g).length,1);
+ const cards=webProgressByMessage([user,plan,paused]);
+ assert.doesNotMatch(JSON.stringify([...cards.values()]),/fixture-marker/);
+ const next=webProgressByMessage([user,plan,paused,{...user,id:'other',content:'New task'},{...plan,id:'new-plan'}]);
+ assert.equal(next.get('new-plan').goal,'New task');
+ assert.equal(next.get('new-plan').steps.length,1);
+});
+
+test('Web Continue respects the session switch and model capability on each separate attempt',async()=>{
+ const {ChatCoordinator}=await server.ssrLoadModule('/src/core/services/chatCoordinator.service.ts');
+ const found=activity({status:'succeeded',preview:{name:'web_search',query:'Rust'}});
+ const read=activity({status:'succeeded',preview:{name:'web_fetch',query:'https://example.org/' }});
+ const user={role:'user',id:'u',content:'Research'};
+ const paused={role:'assistant',id:'p',interrupted:true,content:'',activities:[found]};
+ const flags=[];
+ for(const [thinking,supported,tail] of [[true,true,[]],[true,true,[{...paused,id:'p2',activities:[read]}]],[false,true,[]],[true,false,[]],[true,true,[{...user,id:'u2'}]]]){
+  let current={...session(),thinking,messages:[user,paused,...tail]};
+  const controller=new ChatCoordinator({
+   begin:async r=>{flags.push(r.thinking);},generate:async()=>({content:'Done',modelId:'m',modelName:'Qwen'}),release:async()=>{},
+  },{get:()=>current,model:()=>({id:'m',thinking:supported}),flush:async()=>{},commit:async v=>{current=v;}});
+  assert.equal(await controller.resume('s'),true);
+ }
+ assert.deepEqual(flags,[true,true,false,false,false]);
+});
+
+test('chat shows the current retry step and count, then clears it on success or cancellation', async () => {
+ const {ChatWindow} = await server.ssrLoadModule('/src/components/shared/ChatWindow.tsx');
+ const {UiLanguageContext} = await server.ssrLoadModule('/src/effects/useTranslation.effect.ts');
+ const diagnostic = (fields, status='error') => activity({status, preview: {
+  name:'model_diagnostic', query: JSON.stringify({error:'invalid_response',retry_count:0,retry_limit:3,retrying:true,retry_step:'web_fetch_guide',...fields})
+ }});
+ const render = (events, pending=true, errorCode) => {
+  const messages = [{id:'u',role:'user',content:'Find a report'}];
+  const partial = {sessionId:'s',requestId:'r',sequence:1,content:'',thinking:'',activities:events};
+  if (!pending) messages.push({...partial,id:'a',role:'assistant',interrupted:true});
+  return renderToStaticMarkup(createElement(UiLanguageContext.Provider,{value:'vi'}, createElement(ChatWindow,{
+   session:{...session(),draft:'',messages},models:[],sending:pending,partial:pending ? partial : undefined,
+   requestErrorCode:errorCode,requestError:errorCode && 'Original error',
+  })));
+ };
+ const start = diagnostic({});
+ assert.match(render([start]), /data-retry-count="1">Đang thử lại 1\/3 · Mở hướng dẫn đọc trang/);
+ assert.match(render([diagnostic({retry_count:1,retry_step:'web_fetch'})]), /Đang thử lại 2\/3 · Đọc trang đã lưu/);
+ assert.match(render([diagnostic({retry_count:2,retry_step:'web_cite'})]), /Đang thử lại 3\/3 · Đối chiếu nội dung và dẫn nguồn/);
+ const exhausted = diagnostic({retrying:false,retry_count:3,stop_reason:'retry_limit'});
+ assert.match(render([exhausted],false,'invalid_response'), /Đã thử lại 3\/3 lần<\/span> · Original error/);
+ assert.doesNotMatch(render([exhausted],false,'cancelled'), /data-retry-count/);
+ assert.doesNotMatch(render([start,diagnostic({retrying:false,retry_count:1,stop_reason:'accepted'},'succeeded')]), /data-retry-count/);
+ assert.doesNotMatch(render([activity({status:'error',preview:{name:'model_diagnostic',query:'broken'}})]), /data-retry-count/);
+ assert.doesNotMatch(render([diagnostic({retry_count:-1})]), /data-retry-count/);
+ const repeated = diagnostic({retrying:false,retry_count:1,stop_reason:'repeated_call'});
+ assert.match(render([repeated],false,'invalid_response'), /data-retry-count="1">[^<]*1\/3/);
 });

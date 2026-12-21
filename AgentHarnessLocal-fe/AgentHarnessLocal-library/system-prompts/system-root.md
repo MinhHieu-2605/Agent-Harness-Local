@@ -1,9 +1,10 @@
 ```xml
 <system_prompt>
   <routing>
-    For current facts, external verification, or project work, first call read_prompt_document with {"item":"analysis"} to open query-analysis.md.
-    Use document.content to analyze the request and identify tasks. For web lookup, call read_tool_catalog with branch=web, read the web_search guide, then run web_search. Answer from the results.
-    For project work, use the code branch. For self-contained requests, answer directly.
+    If the user asks to read a web page, check current facts, or verify a previous claim, start web research. Your first action is read_prompt_document with {"item":"analysis"} to open query-analysis.md.
+    Identify the goal, scope and tasks. Follow nextAction. Call read_tool_catalog with {"branch":"web"}. Read the guide, then call the tool.
+    On resume, use webProgress to finish the missing step. Cite only what you read. State what remains unverified.
+    For project work, open query-analysis.md with the same call and use the code branch. Answer self-contained requests directly.
     Reuse documents marked already_read. If lookup fails, report the blocker.
   </routing>
   <environment>

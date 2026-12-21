@@ -16,6 +16,7 @@ pub(crate) struct Capture {
     streaming: bool,
     invalid_call: Option<[u8; 32]>,
     repeated: bool,
+    step: Option<(&'static str, String)>,
 }
 
 pub(crate) async fn capture<T>(future: impl Future<Output = T>) -> (T, Capture) {
@@ -156,6 +157,11 @@ fn raw_body(bytes: Vec<u8>) -> (String, &'static str) {
 }
 
 impl Capture {
+    pub(crate) fn at_step(mut self, name: &'static str, instruction: String) -> Self {
+        self.step = Some((name, instruction));
+        self
+    }
+
     pub(crate) fn prepare_retry(
         mut self,
         seen: &mut std::collections::HashSet<[u8; 32]>,
@@ -277,6 +283,29 @@ impl Capture {
             fields["tool_calls_count"] = report["batch_size"].clone();
             fields["parser_error"] = report["code"].clone();
             fields["tool_error"] = report;
+        }
+        if let Some((name, instruction)) = self.step {
+            fields["retry_step"] = json!(name);
+            if retry {
+                let correction = match problem.code {
+                    "invalid_response" | "thinking_only" if matches!(name, "web_fetch" | "web_fetch_guide") => "Return exactly one tool call, without answer text.",
+                    "invalid_response" | "thinking_only" if name == "web_cite" => "Return a non-empty answer with a citation.",
+                    "invalid_response" | "thinking_only" => "Provide non-empty answer text or a valid tool call.",
+                    "invalid_tool_arguments" | "incomplete_tool_batch" => "Fix the reported arguments and use only declared fields.",
+                    "stream_incomplete" | "stream_error" => "Return one complete response.",
+                    _ => "Resume from the last confirmed result.",
+                };
+                let format = match attempt {
+                    0 => "Follow the current step.",
+                    1 if name == "web_cite" => "Write a short answer and a link.",
+                    1 => "The previous correction failed. Send one action without commentary.",
+                    _ => "Final attempt. Use the smallest valid response. No examples or code fences.",
+                };
+                feedback.push_str(&format!(
+                    "\nRetry {}/{}. {correction} {format}\n{instruction}",
+                    attempt + 1, MODEL_RECOVERY_LIMIT
+                ));
+            }
         }
         if retry {
             fields["retry_feedback"] = json!(feedback);

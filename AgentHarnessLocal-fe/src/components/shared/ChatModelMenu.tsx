@@ -1,47 +1,101 @@
-// === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Bộ chọn model dùng popover và bàn phím chung ===
-import {useEffect,useId,useRef,useState} from 'react';
-import type {CSSProperties} from 'react';
-import type {ChatModel} from '../../config/chat.config';
-import {useColabModels} from '../../core/services/colabModels.service';
-import {isColabModel} from '../../config/colab.config';
-import {useActionMenuKeyboard} from '../../effects/useActionMenuKeyboard.effect';
-import {useTranslation} from '../../effects/useTranslation.effect';
-import {Icon} from '../ui/Icon';
-// === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Chỉ nhận tên và ID model; không nhận API key ===
-interface Props {models:readonly ChatModel[];value:string|null;onChange:(id:string)=>void;onManageModels?:()=>void;hideManageModels?:boolean;disabled?:boolean;}
-export function ChatModelMenu({models,value,onChange,onManageModels,hideManageModels=false,disabled=false}:Props){
- // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Mỗi composer có menu riêng ===
- const id=useId(),menu=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null),[open,setOpen]=useState(false),t=useTranslation();
- const anchor=`--model-${id.replace(/[^a-zA-Z0-9-]/g,'')}`,selected=models.find(m=>m.id===value);
- const [loaded, setLoaded] = useState<string[] | null>(null);
- const colabModels = useColabModels();
- const hasColab = models.some(model => isColabModel(model.id));
- const options = models.map(model => {
-   const colab = colabModels.find(item => item.id === model.id);
-   if (!colab || !loaded || loaded.includes(colab.repo) || model.unavailableReason) return model;
-   return {...model, unavailableReason:'Not ready'};
- });
- // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Focus, Escape, mũi tên và cleanup dùng chung ===
- useActionMenuKeyboard(menu,trigger,open);
- useEffect(() => {
-   if (!open || !hasColab || !window.desktop?.colabStatus) return;
-   let disposed = false;
-   void refreshLoadedModels();
-   return () => { disposed = true; };
+import { useEffect, useId, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
+import type { ChatModel } from '../../config/chat.config';
+import { COLAB_STATUS_INTERVAL_MS, isColabModel } from '../../config/colab.config';
+import type { ColabMcpStatus } from '../../config/colab.config';
+import { useColabModels } from '../../core/services/colabModels.service';
+import { useActionMenuKeyboard } from '../../effects/useActionMenuKeyboard.effect';
+import { useTranslation } from '../../effects/useTranslation.effect';
+import { ConnectionNoticeDialog } from '../ui/ConnectionNoticeDialog';
+import { Icon } from '../ui/Icon';
 
-   // Đọc kết quả kiểm tra gần nhất khi mở danh sách mô hình.
-   async function refreshLoadedModels() {
-     const status = await window.desktop?.colabStatus?.().catch(() => undefined);
-     if (!disposed) setLoaded(status?.loadedModels ?? null);
-   }
- }, [open, hasColab]);
- // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Chọn model không gọi API và không làm đổi chiều rộng toolbar ===
- function choose(modelId:string){menu.current?.hidePopover();onChange(modelId);trigger.current?.focus();}
- function manage(){menu.current?.hidePopover();onManageModels?.();}
- // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Tên model kèm tên server để phân biệt các endpoint ===
- return <><button type="button" ref={trigger} className="chat-model-menu-trigger" disabled={disabled} aria-label={t('Model')} aria-haspopup="menu" aria-expanded={open} aria-controls={id} popoverTarget={id} data-tooltip={selected?.name??t('No model configured')} style={{anchorName:anchor} as CSSProperties}><Icon name={isColabModel(selected?.id)?'colab':'chip'} /><span>{selected?.name??t('Select model')}</span></button>
-  <div ref={menu} id={id} popover="auto" role="menu" aria-label={t('Model')} className="ui-action-menu chat-model-menu" onToggle={e=>setOpen(e.currentTarget.matches(':popover-open'))} style={{positionAnchor:anchor} as CSSProperties}>
-   {options.map(m=><button type="button" role="menuitemradio" aria-checked={m.id===value} key={m.id} className="ui-menu-item" disabled={Boolean(m.unavailableReason)} onClick={()=>choose(m.id)}><Icon name={isColabModel(m.id)?'colab':'chip'} /><span>{m.name}{(m.unavailableReason||m.provider)&&<small className="chat-model-provider">{m.unavailableReason?t(m.unavailableReason):m.provider}</small>}</span>{m.id===value&&<Icon name="check" />}</button>)}
-   {!hideManageModels&&<button type="button" role="menuitem" className="ui-menu-item model-menu-settings" onClick={manage}><Icon name="plus" /><span>{t('Add model')}</span></button>}
-  </div></>;
+interface Props {
+  models: readonly ChatModel[];
+  value: string | null;
+  onChange: (id: string) => void;
+  onManageModels?: () => void;
+  onReconnectColab?: () => void;
+  hideManageModels?: boolean;
+  disabled?: boolean;
+}
+
+export function ChatModelMenu({models, value, onChange, onManageModels, onReconnectColab, hideManageModels = false, disabled = false}: Props) {
+  const id = useId();
+  const menu = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [status, setStatus] = useState<ColabMcpStatus>();
+  const [showConnection, setShowConnection] = useState(false);
+  const t = useTranslation();
+  const anchor = `--model-${id.replace(/[^a-zA-Z0-9-]/g, '')}`;
+  const selected = models.find(model => model.id === value);
+  const colabModels = useColabModels();
+  const hasColab = models.some(model => isColabModel(model.id));
+
+  useActionMenuKeyboard(menu, trigger, open);
+  useEffect(() => {
+    if (!open || !hasColab || !window.desktop?.colabStatus) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+
+    async function refreshStatus() {
+      const next = await window.desktop?.colabStatus?.().catch(() => undefined);
+      if (!disposed) {
+        setStatus(next);
+        timer = setTimeout(refreshStatus, COLAB_STATUS_INTERVAL_MS);
+      }
+    }
+    void refreshStatus();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [open, hasColab]);
+
+  function choose(modelId: string, requiresConnection: boolean) {
+    menu.current?.hidePopover();
+    trigger.current?.focus();
+    if (requiresConnection) setShowConnection(true);
+    else onChange(modelId);
+  }
+
+  return <>
+    <button type="button" ref={trigger} className="chat-model-menu-trigger" disabled={disabled}
+      aria-label={t('Model')} aria-haspopup="menu" aria-expanded={open} aria-controls={id} popoverTarget={id}
+      data-tooltip={selected?.name ?? t('No model configured')} style={{anchorName: anchor} as CSSProperties}>
+      <Icon name={isColabModel(selected?.id) ? 'colab' : 'chip'}/>
+      <span>{selected?.name ?? t('Select model')}</span>
+    </button>
+    <div ref={menu} id={id} popover="auto" role="menu" aria-label={t('Model')} className="ui-action-menu chat-model-menu"
+      onToggle={event => setOpen(event.currentTarget.matches(':popover-open'))} style={{positionAnchor: anchor} as CSSProperties}>
+      {models.map(model => {
+        const isColab = isColabModel(model.id);
+        let reason = model.unavailableReason;
+        if (isColab && !reason) {
+          const colab = colabModels.find(item => item.id === model.id);
+          if (status && status.phase !== 'connected') reason = 'Not connected';
+          else if (status ? !colab || !status.loadedModels?.includes(colab.repo) : onReconnectColab) reason = 'Not ready';
+        }
+        const requiresConnection = Boolean(reason && isColab && onReconnectColab);
+        return <button type="button" role="menuitemradio" aria-checked={model.id === value} key={model.id}
+          className="ui-menu-item" data-reconnect={requiresConnection || undefined}
+          aria-haspopup={requiresConnection ? 'dialog' : undefined}
+          disabled={Boolean(reason && !requiresConnection)} onClick={() => choose(model.id, requiresConnection)}>
+          <Icon name={isColab ? 'colab' : 'chip'}/>
+          <span>{model.name}{(reason || model.provider) &&
+            <small className="chat-model-provider">{reason ? t(reason) : model.provider}</small>}
+          </span>
+          {model.id === value && <Icon name="check"/>}
+        </button>;
+      })}
+      {!hideManageModels && <button type="button" role="menuitem" className="ui-menu-item model-menu-settings"
+        onClick={() => { menu.current?.hidePopover(); onManageModels?.(); }}>
+        <Icon name="plus"/><span>{t('Add model')}</span>
+      </button>}
+    </div>
+    {showConnection && onReconnectColab && <ConnectionNoticeDialog title="Google Colab"
+      message="Connect a Colab notebook in Settings → Models."
+      onLater={() => setShowConnection(false)}
+      onReconnect={() => { setShowConnection(false); onReconnectColab(); }}/>}
+  </>;
 }

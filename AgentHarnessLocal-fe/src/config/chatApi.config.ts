@@ -12,7 +12,13 @@ export interface CodeModeStep {
   endLine?: number;
   count?: number;
 }
-export interface AgentActivity {id:string;toolCallId:string;sessionId:string;requestId:string;status:string;preview:{name:string;path?:string;sourcePath?:string;diff?:string;command?:string;requestSource?:string;requestSourceTruncated?:boolean;shell?:string;workingDirectory?:string;query?:string;steps?:CodeModeStep[];};output:string;error?:string;exitCode?:number;}
+export interface WebLogText { text: string; truncated: boolean }
+export interface WebTrace {
+  input: WebLogText;
+  responses: { url: string; status: number; contentType?: string | null; body?: WebLogText | null }[];
+  result?: WebLogText | null;
+}
+export interface AgentActivity {id:string;toolCallId:string;sessionId:string;requestId:string;status:string;preview:{name:string;path?:string;sourcePath?:string;diff?:string;command?:string;requestSource?:string;requestSourceTruncated?:boolean;shell?:string;workingDirectory?:string;query?:string;webSource?:{url:string;title:string};webExcerpt?:{text:string;truncated:boolean;sectionId?:string|null;focusMatched?:boolean|null};webTrace?:WebTrace;steps?:CodeModeStep[];};output:string;error?:string;exitCode?:number;}
 export interface PromptDocument {
   path: string;
   output: string;
@@ -23,7 +29,7 @@ export interface PromptDocument {
 }
 export interface ChatReply {promptDocuments?:PromptDocument[];activities?:AgentActivity[];projectAnalysis?:ProjectAnalysis;content:string;thinking?:string;thinkingMs?:number;modelId:string;modelName:string;}
 export interface ChatPartial extends ChatReply {sessionId:string;requestId:string;sequence:number;thinking:string;thinkingActive?:boolean;parentMessageId?:string;}
-export interface ChatApiBridge {recoverableDeletions?:(sessionId:string)=>Promise<string[]>;undoDeletion?:(sessionId:string,activityId:string)=>Promise<void>;respondApproval?:(sessionId:string,requestId:string,activityId:string,allow:boolean)=>Promise<void>;begin:(request:ChatBegin)=>Promise<void>;generate:(sessionId:string,requestId:string,regenerateMessageId?:string)=>Promise<ChatReply>;cancel:(sessionId:string,requestId:string)=>Promise<ChatPartial|null|undefined>;release:(sessionId:string,requestId:string)=>Promise<void>;onDelta:(callback:(partial:ChatPartial)=>void)=>()=>void;state:()=>Promise<ChatJob[]>;onChanged:(callback:(jobs:ChatJob[])=>void)=>()=>void;}
+export interface ChatApiBridge {recoverableDeletions?:(sessionId:string)=>Promise<string[]>;undoDeletion?:(sessionId:string,activityId:string)=>Promise<void>;respondApproval?:(sessionId:string,requestId:string,activityId:string,allow:boolean)=>Promise<void>;begin:(request:ChatBegin)=>Promise<void>;generate:(sessionId:string,requestId:string,regenerateMessageId?:string,resumeMessageId?:string)=>Promise<ChatReply>;cancel:(sessionId:string,requestId:string)=>Promise<ChatPartial|null|undefined>;release:(sessionId:string,requestId:string)=>Promise<void>;onDelta:(callback:(partial:ChatPartial)=>void)=>()=>void;state:()=>Promise<ChatJob[]>;onChanged:(callback:(jobs:ChatJob[])=>void)=>()=>void;}
 export const CHAT_ATTACHMENT_BYTES=512*1024;
 export const CHAT_API_ERRORS:Readonly<Record<string,string>>={
  stream_error:'The response stream failed. The received text has been kept.',stream_incomplete:'The response stream ended unexpectedly. The received text has been kept.',
@@ -51,6 +57,8 @@ export const CHAT_API_ERRORS:Readonly<Record<string,string>>={
  permission:'This window cannot send model requests.',storage:'Could not save the chat. Your message has been kept.',
  thinking:'This model does not support the selected Thinking setting. Change Thinking mode and retry.',
  agent:'The agent could not complete this operation. Review the tool status and retry.',permission_changed:'Agent permissions changed. This response was stopped; review the approval mode and retry.',
+ web_citation:'The answer did not cite the page read. Continue to retry.',
+ web_resume:'The model did not open the saved source. Continue to retry.',
  code_mode_stalled:'The model kept repeating a Code Mode script with no output. Apex stopped the repeated run.',
  write_loop_stalled:'The model kept trying to rewrite the same file. Apex stopped the repeated operation.',
  approval_unavailable:'Approval is unavailable in this app. Open the native desktop app.',stale_approval:'This approval is no longer active. Wait for the current tool status.',

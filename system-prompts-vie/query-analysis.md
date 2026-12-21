@@ -3,7 +3,9 @@
 
   <tier_1_query_analysis>
     <fill_rule>
+      Đọc nextAction. Nếu cần tra web, gọi read_tool_catalog với {"branch":"web"} ngay sau khi phân tích.
       Dùng các câu hỏi sau để xác định việc cần làm. Chỉ xét những mục liên quan.
+      Với web, đối chiếu yêu cầu gốc với webProgress. Làm bước còn thiếu. Không tự tạo kết quả hoặc chép lại bảng phân tích.
     </fill_rule>
     <breakdown_format>
       <task>Cần làm gì trước? Còn ý nào khác?</task>
@@ -33,7 +35,7 @@
     <tool_selection>
       Đủ dữ kiện thì trả lời. Nếu cần tra cứu, chọn branch theo việc cần làm.
       <catalog branch="code" file="tools/code-tool-index.md">Đọc, sửa file dự án hoặc chạy lệnh.</catalog>
-      <catalog branch="web" file="tools/web-tool-index.md">Tra thông tin công khai. Kiểm chứng dữ kiện có thể thay đổi.</catalog>
+      <catalog branch="web" file="tools/web-tool-index.md">Dùng khi cần dữ liệu mới hoặc người dùng yêu cầu nguồn hay xác minh, kể cả ở lượt tiếp theo.</catalog>
       Có thể dùng cả hai nhánh.
     </tool_selection>
 
@@ -45,6 +47,7 @@
         <response_format>
           <field name="status">succeeded, already_read hoặc error.</field>
           <field name="document" when="succeeded">name, path và content của index nhánh.</field>
+          <field name="webProgress" when="web succeeded">Thông tin tác vụ tạm trong danh mục web.</field>
           <field name="code" when="error">Mã lỗi.</field>
           <field name="invalid_fields" when="error">Các trường liên quan.</field>
           <field name="correction" when="error">Hướng sửa hiện tại.</field>
@@ -69,7 +72,7 @@
 
     <tool_execution>
       Gọi công cụ theo guide. Đối chiếu kết quả thật với response_format rồi mới làm bước phụ thuộc. Chỉ chạy song song các bước độc lập khi được phép.
-      Dùng đoạn trích để chọn nguồn. Đọc trang gốc để xác minh. Nếu thiếu bằng chứng, thử nguồn khác đến khi đủ hoặc hết nguồn phù hợp.
+      Làm theo quy trình trong danh mục web. Kết quả tìm kiếm và câu trả lời trước chỉ giúp chọn nguồn. Mở nguồn và đối chiếu thông tin trước khi dẫn.
       Khi gặp lỗi, sửa bước lỗi và giữ kết quả đã xác nhận.
     </tool_execution>
 

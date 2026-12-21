@@ -49,6 +49,8 @@
 .chat-model-menu .ui-menu-item>span {flex:1;overflow-wrap:anywhere;}
 .chat-model-menu .ui-menu-item:disabled {opacity:.65;cursor:default;background:transparent;}
 .chat-model-menu .ui-menu-item[aria-checked="true"] {background:var(--color-active-bg);}
+.chat-model-menu .ui-menu-item[data-reconnect="true"] {color:var(--color-secondary);cursor:pointer;}
+.chat-model-menu .ui-menu-item[data-reconnect="true"] > .icon--colab {filter:grayscale(1);opacity:.7;}
 .chat-model-menu:has([role="menuitemradio"]) .model-menu-settings {border-top:var(--size-border) solid var(--color-border);margin-top:var(--space-2);border-radius:0;}
 @media(max-width:600px){.models-table :is(td,th) {padding:var(--space-2);}}
 

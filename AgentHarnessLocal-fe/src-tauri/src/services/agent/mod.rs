@@ -1,7 +1,13 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Agent dùng công cụ theo chính sách của phiên ===
 mod runner;
+mod retry_step;
+mod web_task;
+pub(crate) mod web_progress;
 pub mod runtime;
-pub use runner::{run, AgentModel, AgentUpdate, Publisher};
+pub use runner::{AgentModel, AgentUpdate, Publisher};
+pub(crate) use runner::run_with_resume;
+#[cfg(test)]
+pub use runner::run;
 #[cfg(test)]
 mod tests;
 

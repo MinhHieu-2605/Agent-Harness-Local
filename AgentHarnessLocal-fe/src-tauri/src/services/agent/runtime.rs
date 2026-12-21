@@ -3,7 +3,7 @@ use crate::{
     config::{AGENT_ACTIVITY_BYTES, AGENT_DELETE_UNDO_LIMIT, AGENT_TOOL_OUTPUT_BYTES},
     services::{
         agent_tools::DeletedFile,
-        agent_types::{AgentActivity, CodeModeStep},
+        agent_types::{AgentActivity, CodeModeStep, WebExcerpt, WebHttpLog, WebLogText, WebSource},
         permissions::{AgentPolicyKey, PermissionGate},
     },
     storage::Store,
@@ -33,6 +33,7 @@ pub struct AgentJob {
 }
 #[derive(Default)]
 pub struct AgentRuntime {
+    pub(super) web: super::web_progress::WebMemory,
     jobs: Mutex<HashMap<String, Arc<AgentJob>>>,
     deleted: Arc<Mutex<VecDeque<UndoDeletion>>>,
 }
@@ -132,6 +133,7 @@ impl AgentRuntime {
         Ok((policy.project_id.unwrap(), item.relative_parent))
     }
     pub(crate) fn forget_deletions(&self, session: &str) {
+        self.web.clear(session);
         if let Ok(mut entries) = self.deleted.lock() {
             entries.retain(|item| item.session != session);
         }
@@ -261,6 +263,14 @@ impl AgentRuntime {
         jobs
     }
 }
+// Raw HTTP logs are bounded by the web reader and used only by the UI.
+fn activity_budget_size(activity: &mut AgentActivity) -> Result<usize, String> {
+    let trace = activity.preview.web_trace.take();
+    let result = serde_json::to_vec(activity).map(|bytes| bytes.len()).map_err(|e| e.to_string());
+    activity.preview.web_trace = trace;
+    result
+}
+
 impl AgentJob {
     pub fn activities(&self) -> Vec<AgentActivity> {
         self.activities
@@ -278,17 +288,18 @@ impl AgentJob {
             items.push(activity);
             return Ok(());
         }
-        let tools: Vec<_> = items.iter().filter(|a| a.preview.name != "model_diagnostic").collect();
-        let used = serde_json::to_vec(&tools).map_err(|e| e.to_string())?.len();
-        let fits = |activity: &AgentActivity| -> Result<bool, String> {
-            let size = serde_json::to_vec(activity).map_err(|e| e.to_string())?.len();
+        let used = items.iter_mut().filter(|a| a.preview.name != "model_diagnostic")
+            .try_fold(2usize, |total, item| activity_budget_size(item)
+                .map(|size| total.saturating_add(size).saturating_add(1)))?;
+        let fits = |activity: &mut AgentActivity| -> Result<bool, String> {
+            let size = activity_budget_size(activity)?;
             Ok(used.saturating_add(size).saturating_add(AGENT_TOOL_OUTPUT_BYTES) <= AGENT_ACTIVITY_BYTES)
         };
-        if !fits(&activity)? {
+        if !fits(&mut activity)? {
             if activity.preview.request_source.take().is_some() {
                 activity.preview.request_source_truncated = true;
             }
-            if !fits(&activity)? {
+            if !fits(&mut activity)? {
                 return Err("Agent activity history is too large for this turn".into());
             }
         }
@@ -322,6 +333,36 @@ impl AgentJob {
                 }
                 item.error = error;
                 item.exit_code = exit;
+            }
+        }
+    }
+    pub(super) fn web_responses(&self, id: &str, responses: Vec<WebHttpLog>) {
+        if let Ok(mut items) = self.activities.lock() {
+            if let Some(trace) = items.iter_mut().find(|item| item.id == id)
+                .and_then(|item| item.preview.web_trace.as_mut())
+            {
+                trace.responses = responses;
+            }
+        }
+    }
+    pub(super) fn web_result(&self, call_id: &str, result: &str) {
+        if let Ok(mut items) = self.activities.lock() {
+            if let Some(trace) = items.iter_mut().find(|item| item.tool_call_id == call_id)
+                .and_then(|item| item.preview.web_trace.as_mut())
+            {
+                trace.result = Some(WebLogText::bounded(result, 24 * 1024, false));
+            }
+        }
+    }
+    pub(super) fn web_succeeded(
+        &self, id: &str, summary: &str, source: Option<WebSource>, excerpt: Option<WebExcerpt>,
+    ) {
+        if let Ok(mut items) = self.activities.lock() {
+            if let Some(item) = items.iter_mut().find(|item| item.id == id && item.status == "running") {
+                item.status = "succeeded".into();
+                item.preview.web_source = source;
+                item.preview.web_excerpt = excerpt;
+                item.output = summary[..summary.floor_char_boundary(summary.len().min(AGENT_TOOL_OUTPUT_BYTES))].into();
             }
         }
     }

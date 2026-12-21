@@ -1,7 +1,14 @@
 <tool_index level="2" branch="web">
   <core_directive>
-    Chọn công cụ theo việc cần làm. Đọc hướng dẫn trước lần dùng đầu tiên trong lượt.
-    Chỉ gửi dữ liệu công khai. Biết URL thì đọc trực tiếp. Dùng đoạn trích để chọn nguồn, đọc trang gốc để xác minh.
+    Gọi read_tool_guide để đọc hướng dẫn trước lần sử dụng đầu tiên của mỗi công cụ. Chỉ gửi dữ liệu công khai.
+    Khi cần dữ liệu mới hoặc nguồn cho thông tin đã nêu, làm theo ba bước.
+    1. Nếu đã biết URL nguồn, chuyển thẳng sang bước 2. Nếu cần tìm nguồn, gọi web_search.
+    2. Đọc nguồn bằng web_fetch. Dùng web_api cho nguồn cấp dữ liệu công khai hoặc web_browser khi trang cần JavaScript. Chỉ dùng web_inspect để tìm mục cần đọc.
+    3. Đối chiếu thông tin với nội dung nguồn. Với giá, kiểm tra ngày, sản phẩm, đơn vị và chiều mua hoặc bán. Gắn liên kết trang cụ thể cạnh thông tin.
+    Nếu nguồn không truy cập được hoặc thiếu dữ kiện, thử nguồn khác. Nêu rõ phần chưa xác minh.
+    webProgress do Apex cập nhật theo lượt. goal là yêu cầu rút gọn. query là truy vấn. candidateUrl là nguồn dự kiến. readUrls là các trang đã đọc. missing và next cho biết việc còn thiếu và bước tiếp theo.
+    Khi tiếp tục, nếu có đoạn trích đã đọc, dùng đoạn đó. Nếu chỉ có URL đã lưu, gọi web_fetch với đúng URL đó. Không tìm lại.
+    Dẫn nguồn bằng [tiêu đề](URL) với URL trả về. Không suy ra dữ kiện từ tiêu đề hoặc đoạn trích kết quả tìm kiếm.
   </core_directive>
   <web_discovery>
     <tool name="web_search" file="./web/web-search.md" native_modes="standard code">Tìm nguồn công khai liên quan.</tool>

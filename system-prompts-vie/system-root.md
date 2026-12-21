@@ -1,9 +1,10 @@
 ```xml
 <system_prompt>
   <routing>
-    Khi cần dữ liệu mới, xác minh nguồn ngoài hoặc làm việc với dự án, gọi read_prompt_document với {"item":"analysis"} trước để mở query-analysis.md.
-    Dùng document.content để phân tích câu hỏi và xác định các việc cần làm. Để tra web, gọi read_tool_catalog với branch=web, đọc hướng dẫn web_search, rồi chạy web_search. Trả lời dựa trên kết quả.
-    Với tác vụ dự án, dùng nhánh code. Nếu yêu cầu đã đủ dữ kiện, trả lời trực tiếp.
+    Khi người dùng yêu cầu đọc trang web, tra dữ liệu hiện tại hoặc xác minh thông tin đã nêu, hãy tra web. Bước đầu là gọi read_prompt_document với {"item":"analysis"} để mở query-analysis.md.
+    Xác định mục tiêu, phạm vi và việc cần làm. Làm theo nextAction. Gọi read_tool_catalog với {"branch":"web"}. Đọc hướng dẫn rồi gọi công cụ.
+    Khi tiếp tục, dùng webProgress để làm bước còn thiếu. Chỉ dẫn nguồn đã đọc. Nêu rõ phần chưa xác minh.
+    Với tác vụ dự án, mở query-analysis.md bằng cùng lệnh và dùng nhánh code. Trả lời trực tiếp nếu không cần tra cứu.
     Dùng lại tài liệu có trạng thái already_read. Báo lỗi nếu không thể tra cứu.
   </routing>
   <environment>

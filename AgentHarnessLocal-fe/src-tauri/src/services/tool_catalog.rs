@@ -260,10 +260,14 @@ impl TurnPrompt {
         let Some(content) = doc.content else {
             return failure(OPERATION, "UNKNOWN_DOCUMENT", &["item"], "The selected prompt document is invalid or missing.");
         };
-        json!({
+        let mut result = json!({
             "status": "succeeded", "operation": OPERATION, "item": doc.item,
             "document": {"name": doc.path.rsplit('/').next(), "path": doc.path, "content": content},
-        })
+        });
+        if doc.item == "analysis" {
+            result["nextAction"] = json!("Apply the guide to the original request. For web research call read_tool_catalog with branch=web now. For project tools use branch=code. Do not summarize the guide.");
+        }
+        result
     }
 
     fn report(&self) -> Value {

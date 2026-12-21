@@ -16,6 +16,7 @@
   <response_format>
     Page, source, and data fields describe successful responses. On failure, use the fields actually returned.
     <fields>
+      <field name="webProgress" type="object">Current task progress. Use next when relevant to the request.</field>
       <field name="status" type="string">succeeded on completion or error on failure.</field>
       <field name="error" type="string, when present">Failure details.</field>
       <field name="repeatSkipped" type="boolean, when present">A repeated call was skipped.</field>
@@ -24,10 +25,11 @@
       <field name="query" type="string">Submitted query.</field>
       <field name="provider" type="string">Search provider.</field>
       <field name="results" type="array">Items containing title, url, and snippet.</field>
+      <field name="nextAction" type="string">Next step for opening a result or recovering from an empty search.</field>
     </fields>
   </response_format>
   <constraints>Send only public information. Use titles and snippets to select sources, then open the source to verify claims.</constraints>
   <error_handling>Read code and error. If blocked or rate-limited, choose another suitable source and respect access restrictions.</error_handling>
-  <next_action>Read the page or original data before making claims.</next_action>
+  <next_action>Follow nextAction. For verification, open a suitable result before searching again.</next_action>
 </tool_guide>
 ```

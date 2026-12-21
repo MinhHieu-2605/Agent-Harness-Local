@@ -1,8 +1,15 @@
 ```xml
 <tool_index level="2" branch="web">
   <core_directive>
-    Choose by task. Read the guide before the first use this turn.
-    Send only public data. Open known URLs directly. Use snippets to choose sources and read the page to verify claims.
+    Read each tool guide with read_tool_guide before the first call. Send only public data.
+    For current facts or sources for a previous claim, follow these steps.
+    1. If the source URL is known, go straight to step 2. Otherwise find a source with web_search.
+    2. Open the source with web_fetch. Use web_api for a public feed or web_browser if the data requires JavaScript. Use web_inspect only to find a section.
+    3. Check the claim against the source text or data. For prices, check date, product, unit, and buy or sell side. Cite the exact page beside the claim.
+    If the source is unavailable or does not support the claim, try another source. Report what remains unverified.
+    Apex updates webProgress for this turn. goal is a short request excerpt. query is the search. candidateUrl is a lead. readUrls lists pages read. missing and next identify the remaining step.
+    On resume, use the saved page text if present. If only a URL is saved, call web_fetch on that exact URL. Do not repeat the search.
+    Use [title](URL) with the returned URL. Never infer facts from titles or search snippets.
   </core_directive>
   <web_discovery>
     <tool name="web_search" file="./web/web-search.md" native_modes="standard code">Find relevant public sources.</tool>

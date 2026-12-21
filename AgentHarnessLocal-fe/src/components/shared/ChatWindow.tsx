@@ -8,6 +8,7 @@ import type { ChatAttachment, ChatMessage, ChatPageContext } from '../../config/
 import type { ChatChangeSelection } from '../../config/agentActivity.config';
 import type { OpenCodeFile } from '../../config/folder.config';
 import { useFloatingComposer } from '../../effects/useFloatingComposer.effect';
+import { webProgressByMessage } from '../../core/utils/webProgress.util';
 import { ChatMessageItem } from './ChatMessageItem';
 import { ChatEmptyState } from './ChatEmptyState';
 import {ChatRequestStatus} from './ChatRequestStatus';
@@ -65,6 +66,7 @@ export function ChatWindow({ session, undo, loading, sending=false,partial,repla
     (!lastMessage.content.trim() && !lastMessage.activities?.length && !lastMessage.projectAnalysis)
   );
   const messages = replacing || resuming ? history.slice(0, -1) : history;
+  const webCards = useMemo(() => webProgressByMessage(messages, visiblePartial || undefined), [messages, visiblePartial]);
   const draft = session?.draft ?? '';
   const attachments = session?.attachments ?? EMPTY_ATTACHMENTS;
   const approvalMode = session ? session.approvalMode ?? DEFAULT_APPROVAL_MODE : defaultApprovalMode;
@@ -85,14 +87,14 @@ export function ChatWindow({ session, undo, loading, sending=false,partial,repla
       <div ref={scrollRef} className="chat-messages-scroll">
         {loading && <p className="code-view-message" role="status">{t("Loading chat…")}</p>}
         <ol className="chat-messages" aria-label={t("Conversation messages")} aria-live="polite">
-          {messages.map((message) => <ChatMessageItem key={message.id} message={message} undo={undo} onRunCode={onRunCode} onCopy={onCopyMessage} onCopyCode={onCopyCode} onOpenProjectSource={onOpenProjectSource} onReviewChanges={reviewChanges} disabled={sending} onRegenerate={message.role==='assistant'&&!message.interrupted&&message.id===lastMessage?.id?onRetry:undefined} />)}
-          {visiblePartial&&<ChatMessageItem key={`stream-${visiblePartial.requestId}`} streaming undo={undo} approvalSessionId={visiblePartial.sessionId} onRespondApproval={onStop?onRespondApproval:undefined} thinkingActive={thinkingActive} onCopyCode={onCopyCode} onOpenProjectSource={onOpenProjectSource} message={{id:visiblePartial.requestId,role:'assistant',content:visiblePartial.content,thinking:visiblePartial.thinking,thinkingMs:visiblePartial.thinkingMs,promptDocuments:visiblePartial.promptDocuments,activities:visiblePartial.activities,modelName:visiblePartial.modelName,projectAnalysis:visiblePartial.projectAnalysis}} />}
-          {(sending||requestError||messages.at(-1)?.role==='user'||savedMessages.at(-1)?.interrupted)&&<ChatRequestStatus pending={sending} awaitingApproval={awaitingApproval} runningTool={runningTool} runningToolLabel={runningToolLabel} streaming={!!visiblePartial?.content && !waitingForOutput} error={requestError} errorCode={requestErrorCode} onDismissError={onDismissRequestError} onReconnect={onReconnectModel} canRetry={!onContinue&&lastMessage?.role==='user'} onRetry={onRetry} />}
+          {messages.map((message) => <ChatMessageItem webSteps={webCards.get(message.id)} key={message.id} message={message} undo={undo} onRunCode={onRunCode} onCopy={onCopyMessage} onCopyCode={onCopyCode} onOpenProjectSource={onOpenProjectSource} onReviewChanges={reviewChanges} disabled={sending} onRegenerate={message.role==='assistant'&&!message.interrupted&&message.id===lastMessage?.id?onRetry:undefined} />)}
+          {visiblePartial&&<ChatMessageItem webSteps={webCards.get(visiblePartial.requestId)} key={`stream-${visiblePartial.requestId}`} streaming undo={undo} approvalSessionId={visiblePartial.sessionId} onRespondApproval={onStop?onRespondApproval:undefined} thinkingActive={thinkingActive} onCopyCode={onCopyCode} onOpenProjectSource={onOpenProjectSource} message={{id:visiblePartial.requestId,role:'assistant',content:visiblePartial.content,thinking:visiblePartial.thinking,thinkingMs:visiblePartial.thinkingMs,promptDocuments:visiblePartial.promptDocuments,activities:visiblePartial.activities,modelName:visiblePartial.modelName,projectAnalysis:visiblePartial.projectAnalysis}} />}
+          {(sending||requestError||messages.at(-1)?.role==='user'||savedMessages.at(-1)?.interrupted)&&<ChatRequestStatus lastActivity={sending ? visiblePartial?.activities?.at(-1) : lastMessage?.interrupted ? lastMessage.activities?.at(-1) : undefined} pending={sending} awaitingApproval={awaitingApproval} runningTool={runningTool} runningToolLabel={runningToolLabel} streaming={!!visiblePartial?.content && !waitingForOutput} error={requestError} errorCode={requestErrorCode} onDismissError={onDismissRequestError} onReconnect={onReconnectModel} canRetry={!onContinue&&lastMessage?.role==='user'} onRetry={onRetry} />}
         </ol>
       </div>
       {!loading && <ChatMessageNavigation messages={messages} showJump={showJump} thinkingActive={thinkingActive} onJump={jumpToMessage} onBottom={jumpToBottom} />}
       <div ref={composerRef} className="chat-composer-slot" inert={loading || undefined}>
-        <ChatComposer sending={sending} onStop={onStop} onContinue={canContinue?onContinue:undefined} attachments={attachments} onAddAttachments={onAddAttachments} onRemoveAttachment={onRemoveAttachment} onManageModels={onManageModels} thinking={session?.thinking===true} onThinkingChange={onThinkingChange} draft={draft} codeMode={session?.codeMode === true} onCodeModeChange={onCodeModeChange} approvalMode={approvalMode} modelId={modelId} models={models} onDraftChange={onDraftChange} onApprovalChange={onApprovalChange} onModelChange={onModelChange} onSend={onSend} />
+        <ChatComposer sending={sending} onStop={onStop} onContinue={canContinue?onContinue:undefined} attachments={attachments} onAddAttachments={onAddAttachments} onRemoveAttachment={onRemoveAttachment} onManageModels={onManageModels} onReconnectColab={onReconnectModel} thinking={session?.thinking===true} onThinkingChange={onThinkingChange} draft={draft} codeMode={session?.codeMode === true} onCodeModeChange={onCodeModeChange} approvalMode={approvalMode} modelId={modelId} models={models} onDraftChange={onDraftChange} onApprovalChange={onApprovalChange} onModelChange={onModelChange} onSend={onSend} />
       </div>
       {localSelection && <div className="chat-changes-standalone"><Suspense fallback={null}>
         <ChatChangesPanel messages={savedMessages} selection={localSelection} restored={undo?.restored} onSelect={reviewChanges} onClose={() => setLocalChanges(null)} />

@@ -1,12 +1,13 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Vòng lặp công cụ dùng quyền đã lưu của phiên ===
 use super::{
     runtime::{AgentJob, AgentRuntime, UndoDeletion},
+    web_progress::{self, WebResume, WebMemory},
 };
 use crate::{
     config::*,
     services::{
         agent_tools, task_intent, tool_catalog, web_research,
-        agent_types::{AgentActivity, ModelToolReply, ModelTurn, ToolCall, ToolPreview},
+        agent_types::{AgentActivity, ModelToolReply, ModelTurn, ToolCall, ToolPreview, WebLogText, WebTrace},
         colab_mcp::{self, ColabMcp},
         models::{
             agent_colab, agent_network, model_timeout, response_diagnostic,
@@ -152,27 +153,44 @@ impl Recovery<'_> {
         &self,
         model: AgentModel<'_>,
         turns: &[ModelTurn],
+        web: &mut super::web_task::WebTask,
         thinking: bool,
         code_mode: bool,
         mut emit: impl FnMut(StreamChunk) -> usize + Send,
     ) -> Result<ModelToolReply, ProbeError> {
-        let mut retry_turns = None;
+        let step = super::retry_step::RetryStep::current(turns, web);
+        // A recovered guide is a real completed step. Its follow-up must use the
+        // saved URL, while retaining the original request and permission policy.
+        let follow_up = web.recovering_read && step.reading();
+        let mut retry_turns = follow_up.then(|| step.request(turns, web, step.instruction()));
         let mut attempt = 0;
         let mut rejected = HashSet::new();
         loop {
             require_active(self.job, self.gate, self.store, self.policy)?;
             model.require_current_session()?;
-            let retry = retry_turns.is_some();
+            let retry = attempt > 0;
+            let scoped = retry || follow_up;
             let mut shown = 0;
             let (result, capture) = response_diagnostic::capture(model.complete_turn(
                 retry_turns.as_deref().unwrap_or(turns),
                 thinking && !retry,
                 code_mode,
-                |chunk| shown += emit(chunk),
+                |mut chunk| {
+                    if scoped && step.reading() {
+                        chunk.content.clear();
+                    }
+                    shown += emit(chunk);
+                },
             ))
             .await;
             let problem = match result {
+                Ok(reply) if scoped && !step.accepts(&reply.calls) =>
+                    ProbeError::new("invalid_response", "The response did not match the pending web step."),
                 Ok(mut reply) => {
+                    if scoped && step.reading() {
+                        web.recovering_read = true;
+                        reply.content.clear();
+                    }
                     if retry {
                         require_active(self.job, self.gate, self.store, self.policy)?;
                         model.require_current_session()?;
@@ -186,10 +204,8 @@ impl Recovery<'_> {
             require_active(self.job, self.gate, self.store, self.policy)?;
             model.require_current_session()?;
             let log = capture
-                .prepare_retry(
-                    &mut rejected,
-                    &problem,
-                )
+                .at_step(step.label(), step.instruction())
+                .prepare_retry(&mut rejected, &problem)
                 .diagnose(&problem, &model.identity().0, attempt, true);
             let retrying = log.retry;
             let feedback = self.log(log, "error")?;
@@ -200,9 +216,7 @@ impl Recovery<'_> {
             if shown > 0 {
                 (self.publish)(AgentUpdate::RollbackResponse(shown));
             }
-            let mut next = turns.to_vec();
-            next.push(ModelTurn { role: "user".into(), content: feedback, ..Default::default() });
-            retry_turns = Some(next);
+            retry_turns = Some(step.request(turns, web, feedback));
             if problem.status.is_some()
                 || matches!(
                     problem.code,
@@ -288,6 +302,7 @@ async fn run_web_batch(
     publish: &Publisher,
     unavailable_pages: &mut HashMap<String, &'static str>,
     searches: &mut web_research::SearchState,
+    memory: &WebMemory,
 ) -> Result<Vec<ModelTurn>, ProbeError> {
     let mut tasks = tokio::task::JoinSet::new();
     let mut results = vec![ModelTurn::default(); calls.len()];
@@ -306,6 +321,11 @@ async fn run_web_batch(
             preview: ToolPreview {
                 name: call.name.clone(),
                 query: Some(preview),
+                web_trace: Some(WebTrace {
+                    input: WebLogText::bounded(&call.arguments.to_string(), 4 * 1024, false),
+                    responses: Vec::new(),
+                    result: None,
+                }),
                 ..Default::default()
             },
             output: String::new(),
@@ -319,9 +339,9 @@ async fn run_web_batch(
         };
         tasks.spawn(async move {
             let result = if let Some(problem) = previous_error {
-                Err(problem)
+                (Err(problem), Vec::new())
             } else {
-                web_research::execute(
+                web_research::execute_traced(
                 &call.name, call.arguments[field].as_str().unwrap_or_default(), call.arguments["focus"].as_str(), call.arguments["section_id"].as_str(), call.arguments["source"].as_str(),
                 ).await
             };
@@ -339,13 +359,17 @@ async fn run_web_batch(
                 }
             }
             Some(joined) = tasks.join_next() => {
-                let (index, id, call, result, skipped) = joined.map_err(error)?;
+                let (index, id, call, (result, responses), skipped) = joined.map_err(error)?;
+                job.web_responses(&id, responses);
                 let outcome = match result {
                     Ok((data, summary)) => {
                         if call.name == "web_search" {
                             searches.remember(&data);
                         }
-                        job.update(&id, "succeeded", Some(&summary), None, None);
+                        let source = web_progress::source(&call.name, &data);
+                        let excerpt = source.as_ref().filter(|_| call.name == "web_fetch")
+                            .and_then(|page| memory.remember(&job.session_id, &id, &page.url, &data));
+                        job.web_succeeded(&id, &summary, source, excerpt);
                         data
                     }
                     Err(problem) => {
@@ -493,6 +517,7 @@ fn code_mode_fallback(
     Ok(id)
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub async fn run<'a>(
     store: &Store,
@@ -505,6 +530,23 @@ pub async fn run<'a>(
     messages: &[ChatTurn],
     thinking: bool,
     publish: Publisher,
+) -> Result<ChatReply, ProbeError> {
+    run_with_resume(store, gate, runtime, owner, session, request, model, messages, thinking, publish, None).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_with_resume<'a>(
+    store: &Store,
+    gate: &PermissionGate,
+    runtime: &AgentRuntime,
+    owner: &str,
+    session: &str,
+    request: &str,
+    model: impl Into<AgentModel<'a>>,
+    messages: &[ChatTurn],
+    thinking: bool,
+    publish: Publisher,
+    resume: Option<WebResume>,
 ) -> Result<ChatReply, ProbeError> {
     let mut catalog = tool_catalog::CatalogSession::default();
     let model = model.into();
@@ -538,6 +580,20 @@ pub async fn run<'a>(
         content: turn.content.clone(),
         ..Default::default()
     }));
+    let goal = resume.as_ref().map(|saved| saved.goal.as_str())
+        .or_else(|| messages.last().map(|message| message.content.as_str())).unwrap_or_default();
+    let mut web_task = super::web_task::WebTask::new(goal);
+    let mut web_step = resume.map(|saved| {
+        let excerpt = runtime.web.lookup(session, &saved);
+        web_task.resume(&saved, excerpt.is_some());
+        turns.last_mut().unwrap().content.push_str(&format!(
+            "\n[Web task data]\n{}", serde_json::json!({"webProgress": web_task.progress()})
+        ));
+        web_progress::ResumeStep::start(&mut turns, saved, excerpt)
+    });
+    if web_step.is_none() {
+        runtime.web.clear(session);
+    }
     let colab_model = matches!(model, AgentModel::Colab(..));
     let colab_project = policy_key.project_id.is_some() && colab_model;
     let mut content = String::new();
@@ -548,6 +604,10 @@ pub async fn run<'a>(
     let mut denied = HashSet::new();
     let mut call_ids = HashSet::new();
     let mut recorded_intent = false;
+    // A guide is preparation. Give a premature answer one chance to route the
+    // original request. Never choose a branch or execute a tool for the model.
+    let mut planning_only = false;
+    let mut route_reviewed = web_step.is_some();
     let mut unavailable_web_pages = HashMap::new();
     let mut searches = web_research::SearchState::default();
     let mut file_reads: HashMap<PathBuf, (String, usize)> = HashMap::new();
@@ -581,8 +641,12 @@ pub async fn run<'a>(
         }
         let text_environment;
         let mut calls = {
-            // Chuyển nguyên văn các phần trả lời, kể cả văn bản đi kèm lệnh công cụ.
-            let reply = recovery.request(model, &turns, round_thinking, code_mode, |delta| {
+            // Do not stream a speculative answer while waiting for the saved source to be read.
+            let awaiting_read = web_step.as_ref().is_some_and(|step| step.awaiting_read());
+            // Hold the draft until the link check passes, including on cancellation.
+            let checking = web_task.checking();
+            let reply = recovery.request(model, &turns, &mut web_task, round_thinking, code_mode, |mut delta| {
+                if awaiting_read || checking || planning_only { delta.content.clear(); }
                 reasoning.push_str(&delta.thinking);
                 let shown = delta.content.len();
                 if shown > 0 || !delta.thinking.is_empty() {
@@ -591,12 +655,39 @@ pub async fn run<'a>(
                 shown
             }).await?;
             round_thinking &= !reply.retried_without_thinking;
-            content.push_str(&reply.content);
+            if let Some(step) = web_step.as_mut() {
+                if !step.accepts(&reply.calls) {
+                    if step.retry(&mut turns) {
+                        continue;
+                    }
+                    return Err(ProbeError::new("web_resume", "The model did not open the saved source. Continue to retry."));
+                }
+            }
+            if planning_only && reply.calls.is_empty() {
+                planning_only = false;
+                route_reviewed = true;
+                turns[0].content.push_str("\nOnly the analysis guide was opened. Recheck the original request. If it needs web or project work, call read_tool_catalog now. Otherwise answer directly. Never claim a tool ran without its result.");
+                continue;
+            }
+            let answer_only = web_step.is_some() || web_task.correcting();
+            if checking && (if reply.calls.is_empty() { !web_task.cited(&reply.content) } else { answer_only }) {
+                if web_task.correct_once(&mut turns) {
+                    continue;
+                }
+                return Err(ProbeError::new("web_citation", "The answer did not cite the page read. Continue to retry."));
+            }
+            if checking && reply.calls.is_empty() {
+                // Earlier text may be an unverified preamble from a tool-calling round.
+                content.clone_from(&reply.content);
+            } else if !awaiting_read && !checking && !planning_only {
+                content.push_str(&reply.content);
+            }
             if reply.calls.is_empty() {
+                runtime.web.clear(session);
                 return Ok(complete(prompt_documents, job, model, content, reasoning));
             }
             // Giữ Thinking cho bước lập kế hoạch; các lượt sau đọc kết quả công cụ trực tiếp.
-            if code_mode && local_model {
+            if code_mode && local_model && web_step.is_none() {
                 round_thinking = false;
             }
             // Replay textual bootstrap as text, without fabricating provider tool IDs/signatures.
@@ -637,16 +728,23 @@ pub async fn run<'a>(
         let mut calls = VecDeque::from(calls);
         let mut attempted_parents = HashSet::new();
         while let Some(requested) = calls.pop_front() {
+            if !matches!(requested.name.as_str(), "read_prompt_document" | "check_environment") {
+                planning_only = false;
+                route_reviewed = true;
+            }
             if tool_catalog::is_lookup(&requested.name) {
                 require_active(job, gate, store, &policy_key)?;
                 model.require_current_session()?;
                 if !call_ids.insert(requested.id.clone()) {
                     return Err(error("Duplicate tool call ID"));
                 }
-                let result = catalog.request(&requested.name, &requested.arguments, &prompt);
+                let mut result = catalog.request(&requested.name, &requested.arguments, &prompt);
                 if result["status"] == "succeeded" {
                     let next = match requested.name.as_str() {
-                        "read_prompt_document" if result["item"] == "analysis" => Some("read_tool_catalog"),
+                        "read_prompt_document" if result["item"] == "analysis" => {
+                            planning_only = !route_reviewed;
+                            Some("read_tool_catalog")
+                        }
                         "read_tool_catalog" => Some("read_tool_guide"),
                         "read_tool_guide" => result["tool"].as_str(),
                         _ => None,
@@ -666,6 +764,10 @@ pub async fn run<'a>(
                     error: result["correction"].as_str().map(str::to_owned), exit_code: None,
                 }).map_err(error)?;
                 notify(&publish, job);
+                if requested.name == "read_tool_catalog" && requested.arguments["branch"] == "web"
+                    && result["status"] == "succeeded" {
+                    result["webProgress"] = web_task.progress();
+                }
                 turns.push(if text_environment {
                     ModelTurn { role: "user".into(), content: result.to_string(), ..Default::default() }
                 } else {
@@ -733,15 +835,26 @@ pub async fn run<'a>(
                 if batch.iter().any(|call| !call_ids.insert(call.id.clone())) {
                     return Err(error("Duplicate tool call ID"));
                 }
-                let results = run_web_batch(job, batch, &publish, &mut unavailable_web_pages, &mut searches).await?;
+                let mut results = run_web_batch(job, batch, &publish, &mut unavailable_web_pages, &mut searches, &runtime.web).await?;
                 require_active(job, gate, store, &policy_key)?;
                 model.require_current_session()?;
+                for result in &mut results {
+                    web_task.observe(result);
+                    if let Some(id) = &result.tool_call_id {
+                        job.web_result(id, &result.content);
+                    }
+                }
+                notify(&publish, job);
                 turns.extend(results);
+                if let Some(step) = web_step.as_mut().filter(|step| step.awaiting_read()) {
+                    step.after_read(&mut turns);
+                }
                 continue;
             }
 
             require_active(job, gate, store, &policy_key)?;
             model.require_current_session()?;
+            web_task.mark_mixed();
             let parent = if colab_project && requested.name == "create_directory" {
                 gate.first_missing_directory_parent(store, session, requested.arguments["path"].as_str().unwrap_or_default())
                     .map_err(error)?

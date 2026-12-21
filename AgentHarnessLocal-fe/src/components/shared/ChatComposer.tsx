@@ -23,6 +23,7 @@ interface ChatComposerProps {
   onStop?:()=>void;
   onContinue?:()=>void;
   onManageModels?:()=>void;
+  onReconnectColab?:()=>void;
   onThinkingChange:(value:boolean)=>void;
   models: readonly ChatModel[];
   onDraftChange: (value: string) => void;
@@ -33,7 +34,7 @@ interface ChatComposerProps {
 
 const EMPTY_ATTACHMENTS: readonly ChatAttachment[] = [];
 
-export function ChatComposer({ draft, codeMode, onCodeModeChange, attachments = EMPTY_ATTACHMENTS, onAddAttachments, onRemoveAttachment, approvalMode, modelId, models, thinking, sending=false, onStop, onContinue, onThinkingChange, onManageModels, onDraftChange, onApprovalChange, onModelChange, onSend }: ChatComposerProps) {
+export function ChatComposer({ draft, codeMode, onCodeModeChange, attachments = EMPTY_ATTACHMENTS, onAddAttachments, onRemoveAttachment, approvalMode, modelId, models, thinking, sending=false, onStop, onContinue, onThinkingChange, onManageModels, onReconnectColab, onDraftChange, onApprovalChange, onModelChange, onSend }: ChatComposerProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
   const t = useTranslation();
 
@@ -77,7 +78,7 @@ export function ChatComposer({ draft, codeMode, onCodeModeChange, attachments = 
         </div>
         <div className="chat-composer-controls">
           <button type="button" className="chat-composer-toggle chat-thinking-toggle" role="switch" aria-checked={thinking} disabled={sending||!selectedModel?.thinking} aria-label={t('Thinking')} data-tooltip={t(selectedModel?.thinking?'Toggle Thinking':'This model does not support Thinking.')} onClick={()=>onThinkingChange(!thinking)}><Icon name="sparkles" /><span>{t('Thinking')}</span></button>
-          <ChatModelMenu disabled={sending} models={models} value={selectedModel?.id??null} onChange={onModelChange} onManageModels={onManageModels} />
+          <ChatModelMenu disabled={sending} models={models} value={selectedModel?.id??null} onChange={onModelChange} onManageModels={onManageModels} onReconnectColab={onReconnectColab} />
           {showContinue ? (
             <button className="chat-send-button chat-continue-button" type="button" aria-label={continueTitle} data-tooltip={continueTitle} disabled={!selectedModel} onClick={onContinue}><Icon name="play" /></button>
           ) : sending ? (

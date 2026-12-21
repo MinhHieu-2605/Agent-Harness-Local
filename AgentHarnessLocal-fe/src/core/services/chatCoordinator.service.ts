@@ -1,4 +1,5 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Một lượt chat có stream; không render UI hoặc thực thi công cụ ===
+import {continuingWebTask} from '../utils/webProgress.util';
 import {CHAT_ATTACHMENT_BYTES} from '../../config/chatApi.config';
 import type {ChatApiBridge,ChatPartial,ChatReply} from '../../config/chatApi.config';
 import type {ChatSession,ChatModel,ChatMessage} from '../../config/chat.config';
@@ -45,10 +46,12 @@ export class ChatCoordinator {
   let leased=false,resumable=true;
   try{
    if(!retry)await validateAttachments(session);await this.port.flush(session);if(job.cancelled)throw {code:'cancelled'};
-   await this.api.begin({sessionId:id,requestId:job.requestId,modelId:model.id,thinking:mode!=='resume'&&!!(model.thinking&&session.thinking)});leased=true;if(job.cancelled)throw {code:'cancelled'};
+   const thinking = !!(model.thinking && session.thinking) &&
+    (mode !== 'resume' || continuingWebTask(session.messages));
+   await this.api.begin({sessionId:id,requestId:job.requestId,modelId:model.id,thinking});leased=true;if(job.cancelled)throw {code:'cancelled'};
    if(!retry){const latest=this.port.get(id);if(!latest)throw {code:'session'};const message={id:crypto.randomUUID(),role:'user' as const,createdAt:Date.now(),content:session.draft.trim(),codeMode:Boolean(session.codeMode),attachments:session.attachments};session={...latest,modelId:model.id,thinking:!!(model.thinking&&session.thinking),draft:'',attachments:[],messages:[...latest.messages,message]};await this.port.commit(session);}
    if(retry&&(session.modelId!==model.id||session.thinking!==!!(model.thinking&&session.thinking))){const latest=this.port.get(id);if(!latest)throw {code:'session'};await this.port.commit({...latest,modelId:model.id,thinking:!!(model.thinking&&session.thinking)});}
-   if(job.cancelled)throw {code:'cancelled'};const reply=await this.api.generate(id,job.requestId,job.previousId);if(job.cancelled)throw {code:'cancelled'};job.finished=true;
+   if(job.cancelled)throw {code:'cancelled'};const reply=await this.api.generate(id,job.requestId,job.previousId,mode==='resume'&&last?.interrupted?last.id:undefined);if(job.cancelled)throw {code:'cancelled'};job.finished=true;
    this.publish(id,{pending:true,error:''});await this.commitReply(id,job,reply,false);this.publish(id,IDLE);return true;
   }catch(error){
    if(leased&&!job.finished){await this.capturePartial(id,job);if(job.partial&&(job.partial.content||job.partial.thinking||job.partial.promptDocuments?.length||job.partial.activities?.length||job.partial.projectAnalysis)&&this.port.get(id)){this.publish(id,{pending:true,error:''});try{await this.commitReply(id,job,job.partial,true);}catch{resumable=false;error={code:'storage'};}}}

@@ -53,6 +53,15 @@ test('Colab GPU uses the Colab icon in chat and exposes connection controls in M
  assert.equal(COLAB_GPU_MODEL.thinking,true);
  const menu=renderToStaticMarkup(createElement(ChatModelMenu,{models:[COLAB_GPU_MODEL],value:COLAB_GPU_MODEL.id,onChange:()=>{}}));
  assert.match(menu,/icon--colab[\s\S]*Qwen3 1\.7B · Colab GPU/);
+ const disconnected = renderToStaticMarkup(createElement(ChatModelMenu,{
+  models:[COLAB_GPU_MODEL,{id:'external',name:'Unavailable external model',unavailableReason:'Not ready'}],
+  value:null,onChange:()=>{},onReconnectColab:()=>{},
+ }));
+ const option = disconnected.match(/<button[^>]+data-reconnect="true"[^>]*>/)?.[0];
+ assert.ok(option?.includes('aria-haspopup="dialog"'));
+ assert.doesNotMatch(option,/ disabled/);
+ assert.match(disconnected,/<button[^>]* disabled=""[^>]*>[\s\S]*Unavailable external model/);
+
  const {UiLanguageContext}=await server.ssrLoadModule('/src/effects/useTranslation.effect.ts');
  const onAction=async()=>{};
  const render=(status,operation=null,language='en')=>renderToStaticMarkup(

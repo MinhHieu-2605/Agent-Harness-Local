@@ -58,6 +58,13 @@ pub fn messages(session: &Value) -> Result<Vec<ChatTurn>, ProbeError> {
                     Some(Cow::Owned(serde_json::json!({
                         "preview":activity["preview"], "status":activity["status"], "error":activity["error"]
                     })))
+                } else if activity["preview"].get("webSource").is_some()
+                    || activity["preview"].get("webTrace").is_some() {
+                    // The UI checkpoint is not another model instruction or source.
+                    Some(Cow::Owned(serde_json::json!({
+                        "preview":{"name":activity["preview"]["name"], "query":activity["preview"]["query"]},
+                        "status":activity["status"], "output":activity["output"], "error":activity["error"]
+                    })))
                 } else if activity["preview"]["name"] == "code_mode" {
                     if row["interrupted"] == true && activity["status"] == "succeeded"
                         && activity["output"].as_str().is_some_and(|output| output.trim().is_empty())

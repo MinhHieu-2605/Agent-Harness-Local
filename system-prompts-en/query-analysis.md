@@ -3,7 +3,9 @@
 
   <tier_1_query_analysis>
     <fill_rule>
+      Follow nextAction. For web research, call read_tool_catalog with {"branch":"web"} immediately after analysis.
       Use the questions below to plan the task. Focus on relevant fields.
+      For web tasks, compare the original request with webProgress. Do the next missing step. Never invent results or repeat this checklist.
     </fill_rule>
     <breakdown_format>
       <task>What is the main task? What else was requested?</task>
@@ -33,7 +35,7 @@
     <tool_selection>
       Answer when ready. Otherwise choose a branch for the task.
       <catalog branch="code" file="tools/code-tool-index.md">Read or change project files, or run commands.</catalog>
-      <catalog branch="web" file="tools/web-tool-index.md">Research public information. Verify changing facts.</catalog>
+      <catalog branch="web" file="tools/web-tool-index.md">Use for current facts and requests to cite or verify a claim, including follow-ups.</catalog>
       Use both when needed.
     </tool_selection>
 
@@ -45,6 +47,7 @@
         <response_format>
           <field name="status">succeeded, already_read, or error.</field>
           <field name="document" when="succeeded">name, path, and content of the branch index.</field>
+          <field name="webProgress" when="web succeeded">Temporary task data for the web catalog.</field>
           <field name="code" when="error">Error code.</field>
           <field name="invalid_fields" when="error">Affected fields.</field>
           <field name="correction" when="error">How to correct the current error.</field>
@@ -69,7 +72,7 @@
 
     <tool_execution>
       Call the tool as documented. Check the result against response_format before dependent steps. Run independent steps together only when allowed.
-      Use snippets to choose sources. Read the original to verify claims. Try other sources until verified or none remain.
+      Use the web catalog workflow. Search results and prior replies are leads. Verify claims in a source you open.
       Fix only the failed step. Keep confirmed results.
     </tool_execution>
 

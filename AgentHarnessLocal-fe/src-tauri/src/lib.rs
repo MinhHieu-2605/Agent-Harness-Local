@@ -132,6 +132,7 @@ pub fn run() {
             } else if webview.label()=="main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
                 if std::env::var_os("AGENT_HARNESS_SMOKE_BACKGROUND").is_some(){let _=webview.eval(include_str!("../../tests/background-native-smoke.js"));}
                 else if std::env::var_os("AGENT_HARNESS_SMOKE_FOLDER").is_some(){let _=webview.eval(include_str!("../../tests/folder-native-smoke.js"));}
+                else if std::env::var_os("AGENT_HARNESS_SMOKE_WEB").is_some(){let _=webview.eval(include_str!("../../tests/web-resume-native-smoke.js"));}
                 else if std::env::var_os("AGENT_HARNESS_SMOKE_RECONNECT").is_some(){let _=webview.eval(include_str!("../../tests/chat-reconnect-native-smoke.js"));}
                 else if std::env::var_os("AGENT_HARNESS_SMOKE_MODELS").is_some(){let _=webview.eval(include_str!("../../tests/models-smoke.js"));}
                 else if std::env::var_os("AGENT_HARNESS_SMOKE_MOTION").is_some(){let _=webview.eval(include_str!("../../tests/motion-smoke.js"));}

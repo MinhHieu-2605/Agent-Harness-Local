@@ -653,7 +653,7 @@ fn gemini_receives_source_verification_rules_before_optional_lookups() {
     for code in [false,true] {
         let wire = body_for_mode(Protocol::OpenAi, &target, &turns, false, code).unwrap();
         let root = wire["messages"][0]["content"].as_str().unwrap();
-        for rule in ["follow the instructions relevant to this turn", "Keep private data", "read_prompt_document"] {
+        for rule in ["Cite only what you read.", "Keep private data", "read_prompt_document", "query-analysis.md"] {
             assert!(root.contains(rule), "missing root rule: {rule}");
         }
         assert!(!root.contains("web_api") && !root.contains("<tool_guide"));

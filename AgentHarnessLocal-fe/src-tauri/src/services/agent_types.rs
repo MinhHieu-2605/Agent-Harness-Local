@@ -34,7 +34,57 @@ pub struct ModelToolReply {
 }
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct WebSource {
+    pub url: String,
+    pub title: String,
+}
+// Text extracted by web_fetch, with the same limits as the tool result.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WebExcerpt {
+    pub text: String,
+    pub truncated: bool,
+    pub focus_matched: Option<bool>,
+    pub section_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WebLogText {
+    pub text: String,
+    pub truncated: bool,
+}
+impl WebLogText {
+    pub fn bounded(text: &str, limit: usize, already_truncated: bool) -> Self {
+        let end = text.floor_char_boundary(text.len().min(limit));
+        Self { text: text[..end].into(), truncated: already_truncated || end < text.len() }
+    }
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WebHttpLog {
+    pub url: String,
+    pub status: u16,
+    pub content_type: Option<String>,
+    pub body: Option<WebLogText>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WebTrace {
+    pub input: WebLogText,
+    pub responses: Vec<WebHttpLog>,
+    pub result: Option<WebLogText>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct ToolPreview {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_source: Option<WebSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_excerpt: Option<WebExcerpt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_trace: Option<WebTrace>,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,

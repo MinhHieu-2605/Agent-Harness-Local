@@ -13,6 +13,8 @@ import {ModelDiagnostic} from './ModelDiagnostic';
 import {PromptDocumentRow} from './PromptDocumentRow';
 import {AgentActivityCard} from './AgentActivityCard';
 import {AgentActivityGroup} from './AgentActivityGroup';
+import type {WebCardState} from '../../core/utils/webProgress.util';
+import {WebProgressCard} from './WebProgressCard';
 import {ChatThinking} from './ChatThinking';
 import {ChatMarkdown} from './ChatMarkdown';
 import {ChatAttachmentList} from './ChatAttachmentList';
@@ -21,7 +23,7 @@ import {ChatChangesSummary} from './ChatChangesSummary';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Props và lệnh tra cứu trong lịch sử ===
 const LOOKUP_OPERATIONS = new Set(['check_environment','read_prompt_document','read_tool_catalog','read_tool_guide','tool_catalog','get_environment','read_mode']);
-interface Props {undo?:ChatDeletionUndo;approvalSessionId?:string;onRespondApproval?:(activityId:string,allow:boolean)=>Promise<void>;onRunCode?:(code:string,language:string)=>Promise<CodeRunHandle>;message:ChatMessage;streaming?:boolean;thinkingActive?:boolean;disabled?:boolean;onCopyCode?:(text:string)=>Promise<void>;onCopy?:(id:string)=>Promise<void>;onRegenerate?:()=>void;onOpenProjectSource?:OpenProjectSource;onReviewChanges?:(selection:ChatChangeSelection)=>void;}
+interface Props {webSteps?:WebCardState;undo?:ChatDeletionUndo;approvalSessionId?:string;onRespondApproval?:(activityId:string,allow:boolean)=>Promise<void>;onRunCode?:(code:string,language:string)=>Promise<CodeRunHandle>;message:ChatMessage;streaming?:boolean;thinkingActive?:boolean;disabled?:boolean;onCopyCode?:(text:string)=>Promise<void>;onCopy?:(id:string)=>Promise<void>;onRegenerate?:()=>void;onOpenProjectSource?:OpenProjectSource;onReviewChanges?:(selection:ChatChangeSelection)=>void;}
 // === [TẦNG 9 - HÀM TIỆN ÍCH THUẦN TÚY]: Gắn tài liệu cập nhật vào đúng hoạt động ===
 function groupPromptDocuments(documents: PromptDocument[], activities: AgentActivity[]) {
  const linked = new Map<string, PromptDocument[]>();
@@ -43,7 +45,7 @@ function groupPromptDocuments(documents: PromptDocument[], activities: AgentActi
  return {initial, linked};
 }
 
-export function ChatMessageItem({message,undo,streaming=false,thinkingActive=false,disabled=false,onCopy,onCopyCode,onRunCode,onRegenerate,onRespondApproval,approvalSessionId,onOpenProjectSource,onReviewChanges}:Props){
+export function ChatMessageItem({message,webSteps,undo,streaming=false,thinkingActive=false,disabled=false,onCopy,onCopyCode,onRunCode,onRegenerate,onRespondApproval,approvalSessionId,onOpenProjectSource,onReviewChanges}:Props){
  // === [TẦNG 3 - BỐI CẢNH HỆ THỐNG & STORE]: Ngôn ngữ của phiên giao diện ===
  const t=useTranslation(),language=useContext(UiLanguageContext);
  // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Phản hồi clipboard thuộc đúng tin đang hiển thị ===
@@ -87,6 +89,7 @@ export function ChatMessageItem({message,undo,streaming=false,thinkingActive=fal
        </Fragment>)}
       </AgentActivityGroup>
     : activities.map(renderActivity)}
+  {webSteps ? <WebProgressCard {...webSteps} streaming={streaming} paused={!!message.interrupted} content={message.content}/> : null}
   {message.role==='assistant'&&message.projectAnalysis&&<ProjectAnalysisCard analysis={message.projectAnalysis} onOpen={onOpenProjectSource} />}
   {message.role==='assistant'&&message.projectAnalysis&&message.content&&<p className="project-analysis-model-note">{t('Model notes · Independently unverified')}</p>}
   {message.content&&(message.role==='assistant'?<ChatMarkdown content={message.content} onCopyCode={onCopyCode} onRunCode={onRunCode} runDisabledReason={streaming?'Code is still being generated.':undefined}/>:<div className="chat-message-content">{message.content}</div>)}
