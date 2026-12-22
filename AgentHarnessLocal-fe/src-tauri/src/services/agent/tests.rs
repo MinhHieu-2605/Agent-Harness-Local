@@ -3228,3 +3228,183 @@ async fn web_retry_after_read_keeps_the_cached_excerpt_without_offering_search()
     assert_eq!(reply.activities.len(), 2);
     assert_eq!(reply.activities[1].status, "succeeded");
 }
+
+fn verification_follow_up(f: &Fixture, question: &str) -> Vec<ChatTurn> {
+    let previous = "The report says 42. [Earlier report](https://example.org/report)";
+    f.store.save_session(json!({"id":"s","revision":2,"approvalMode":"ask","folderId":"p",
+        "messages":[{"id":"earlier","role":"user","content":"What value does the report give?"},
+            {"id":"answer","role":"assistant","content":previous},
+            {"id":"follow-up","role":"user","content":question}]})).unwrap();
+    vec![
+        ChatTurn { role: "user".into(), content: "What value does the report give?".into(), code_mode: false },
+        ChatTurn { role: "assistant".into(), content: previous.into(), code_mode: false },
+        ChatTurn { role: "user".into(), content: question.into(), code_mode: false },
+    ]
+}
+
+#[tokio::test]
+async fn verification_never_publishes_an_answer_repeated_from_history() {
+    let f = Fixture::new();
+    let messages = verification_follow_up(&f, "xác nhận lại");
+    let (endpoint, requests) = server(vec![finished(), finished()]);
+    let result = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "s", "verify-repeat", &endpoint, &messages, false, Arc::new(|event| {
+            if let AgentUpdate::Text(delta) = event { assert!(delta.content.is_empty()); }
+        })).await;
+    assert_eq!(result.err().unwrap().code, "web_verification");
+    let wire = requests.join().unwrap();
+    assert!(wire[0]["messages"][0]["content"].as_str().unwrap().contains("verify an earlier web claim"));
+    assert!(wire[1]["messages"][0]["content"].as_str().unwrap().contains("No suitable source has been read"));
+    assert!(wire.iter().all(|request| !offered(request, "web_fetch")));
+}
+
+#[tokio::test]
+async fn verification_does_not_accept_a_failed_read_or_an_old_citation() {
+    let f = Fixture::new();
+    let messages = verification_follow_up(&f, "Bạn xác minh lại.");
+    let draft = json!({"message":{"role":"assistant","content":"Still 42. [Earlier report](https://example.org/report)"},"done":true});
+    let (endpoint, requests) = server(vec![
+        tool("read_prompt_document",json!({"item":"analysis"})),
+        tool("read_tool_catalog",json!({"branch":"web"})),
+        tool("read_tool_guide",json!({"branch":"web","tool":"web_fetch"})),
+        tool("web_fetch",json!({"url":"http://example.invalid/report"})),
+        draft.clone(), draft,
+    ]);
+    let result = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "s", "verify-failure", &endpoint, &messages, false, Arc::new(|event| {
+            if let AgentUpdate::Text(delta) = event { assert!(delta.content.is_empty()); }
+        })).await;
+    assert_eq!(result.err().unwrap().code, "web_verification");
+    let wire = requests.join().unwrap();
+    assert_eq!(self::result(&wire[4])["status"], "error");
+}
+
+#[tokio::test]
+async fn explaining_a_previous_web_answer_does_not_trigger_verification() {
+    let f = Fixture::new();
+    let messages = verification_follow_up(&f, "Giải thích đoạn trên giúp tôi.");
+    let (endpoint, requests) = server(vec![finished()]);
+    let reply = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "s", "explain", &endpoint, &messages, false, port().0).await.unwrap();
+    assert!(reply.content.contains("Finished"));
+    let wire = requests.join().unwrap();
+    assert!(!wire[0]["messages"][0]["content"].as_str().unwrap().contains("verify an earlier web claim"));
+}
+
+// A separate scratch notebook keeps this test away from the user's running GPU session.
+#[tokio::test]
+#[ignore = "interactive Google Colab GPU and public HTTPS required"]
+async fn live_colab_economy_requires_fresh_web_evidence() {
+    use crate::services::colab_mcp::{load_selection, ColabMcp, MODELS};
+    let question = "Hãy phân tích cho tôi nền kinh tế hôm nay có những ý chính gi";
+    let fixture = Fixture::new();
+    fixture.store.save_session(json!({
+        "id":"s", "revision":2, "approvalMode":"ask",
+        "messages":[{"id":"u","role":"user","content":question}]
+    })).unwrap();
+    fixture.store.save_state(json!({"settings":{"toolCallLimit":8}})).unwrap();
+
+    let colab = ColabMcp::default();
+    let cache = PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cache").join(crate::config::COLAB_MCP_CACHE);
+    let selection = load_selection(&[MODELS[0].into()]).unwrap();
+    colab.start(cache, None, false, Some(selection.clone()), |url| async move {
+        let launched = tokio::process::Command::new("xdg-open").arg(url)
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().await;
+        if !launched.is_ok_and(|status| status.success()) { return Err("Open failed"); }
+        println!("COLAB_TEST opened scratch notebook");
+        Ok(())
+    }).unwrap();
+    let generation = tokio::time::timeout(Duration::from_secs(180), async {
+        loop {
+            let state = serde_json::to_value(colab.status()).unwrap();
+            if state["notebook"] == "ready" { break colab.connection_generation().unwrap(); }
+            assert!(!matches!(state["phase"].as_str(), Some("error" | "disconnected")), "Pairing failed: {state}");
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }).await.expect("scratch notebook did not pair");
+    println!("COLAB_TEST paired");
+    if let Err(problem) = colab.model_request(Some(generation), selection, Some(180)).await {
+        assert_eq!(problem.code, "colab_setup", "Cannot load model: {}", problem.code);
+        println!("COLAB_TEST waiting for scratch notebook GPU and setup cells");
+        tokio::time::timeout(Duration::from_secs(250), async {
+            loop {
+                let check = colab.model_request(Some(generation), Value::Null, Some(20)).await;
+                if let Ok(loaded) = check {
+                    if serde_json::from_str::<Vec<String>>(&loaded).is_ok_and(|models| models.iter().any(|repo| repo == MODELS[0].repo)) {
+                        break;
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(8)).await;
+            }
+        }).await.expect("Qwen3 1.7B was not loaded on the scratch GPU");
+    }
+    println!("COLAB_TEST running Qwen3 1.7B");
+    let (publish, mut updates) = port();
+    let message = ChatTurn {role:"user".into(), content:question.into(), code_mode:false};
+    let reply = tokio::time::timeout(Duration::from_secs(520), run(
+        &fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main","s","economy-live",super::AgentModel::Colab(&colab,generation,MODELS[0],Some(150)),
+        &[message], false, publish,
+    )).await.expect("the economy request did not finish");
+    let mut activities = Vec::new();
+    while let Ok(next) = updates.try_recv() { activities = next; }
+    let reads = activities.iter().filter(|item| item.status == "succeeded"
+        && matches!(item.preview.name.as_str(), "web_fetch" | "web_api" | "web_browser")).count();
+    for item in &activities { println!("COLAB_TEST tool {} {}",item.preview.name,item.status); }
+    match reply {
+        Ok(answer) => {
+            assert!(reads > 0, "Apex returned text before reading a source");
+            println!("COLAB_TEST answer accepted after {reads} successful reads");
+            println!("COLAB_TEST Vietnamese markers: {}", answer.content.contains("kinh tế"));
+        }
+        Err(problem) => {
+            assert_eq!(problem.code, "web_research_unverified", "{}", problem.code);
+            println!("COLAB_TEST unverified fallback");
+        }
+    }
+}
+
+#[tokio::test]
+async fn public_web_lookup_that_never_routes_reports_unverified() {
+    let fixture = Fixture::new();
+    let (endpoint, requests) = server(vec![finished(), finished()]);
+    let mut turns = messages();
+    turns[0].content = "Hãy tra cứu web về những ý chính của nền kinh tế hôm nay".into();
+    let answer = run(&fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "s", "no-read", &endpoint, &turns, false, Arc::new(|event| {
+            if let AgentUpdate::Text(text) = event { assert!(text.content.is_empty()); }
+        })).await;
+    assert_eq!(answer.err().unwrap().code, "web_research_unverified");
+    let wire = requests.join().unwrap();
+    assert!(wire[1]["messages"][0]["content"].as_str().unwrap().contains("No suitable source has been read"));
+}
+
+#[tokio::test]
+async fn colab_economy_draft_is_held_when_no_source_can_be_read() {
+    use crate::services::colab_mcp::{ColabMcp, MODELS};
+    let f = Fixture::new();
+    let (colab, wire) = ColabMcp::test_connection(vec![
+        r#"<tool_call>{"name":"read_prompt_document","arguments":{"item":"analysis"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_catalog","arguments":{"branch":"web"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_guide","arguments":{"branch":"web","tool":"web_fetch"}}</tool_call>"#,
+        r#"<tool_call>{"name":"web_fetch","arguments":{"url":"https://example.invalid/economy"}}</tool_call>"#,
+        "The economy is expanding modestly.",
+        "The economy is expanding modestly.",
+    ]);
+    let mut turns = messages();
+    turns[0].content = "Hãy phân tích cho tôi nền kinh tế hôm nay có những ý chính gi".into();
+    let (publish, mut updates) = port();
+    let result = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "s", "economy-blocked", super::AgentModel::Colab(&colab,0,MODELS[0],None),
+        &turns, false, Arc::new(move |update| {
+            if let AgentUpdate::Text(delta) = &update { assert!(delta.content.is_empty()); }
+            publish(update);
+        })).await;
+    assert_eq!(result.err().unwrap().code, "web_research_unverified");
+    let mut activities = Vec::new();
+    while let Ok(items) = updates.try_recv() { activities = items; }
+    assert!(activities.iter().any(|item| item.preview.name == "web_fetch" && item.status == "error"));
+    let wire = wire.await.unwrap();
+    assert!(wire[0]["messages"][0]["content"].as_str().unwrap().contains("main language of the user's message"));
+    assert!(wire[5]["messages"][0]["content"].as_str().unwrap().contains("No suitable source has been read"));
+}

@@ -58,6 +58,8 @@ export const CHAT_API_ERRORS:Readonly<Record<string,string>>={
  thinking:'This model does not support the selected Thinking setting. Change Thinking mode and retry.',
  agent:'The agent could not complete this operation. Review the tool status and retry.',permission_changed:'Agent permissions changed. This response was stopped; review the approval mode and retry.',
  web_citation:'The answer did not cite the page read. Continue to retry.',
+ web_verification:'Could not verify the earlier claim with a source read in this turn.',
+ web_research_unverified:'Could not verify the information because no suitable source was read in this turn.',
  web_resume:'The model did not open the saved source. Continue to retry.',
  code_mode_stalled:'The model kept repeating a Code Mode script with no output. Apex stopped the repeated run.',
  write_loop_stalled:'The model kept trying to rewrite the same file. Apex stopped the repeated operation.',

@@ -49,6 +49,26 @@
     await log('Thinking selected=' + enable);
     const searchLimit = enable ? 1800000 : 900000;
     const stepLimit = enable ? 840000 : 480000;
+    if (settings.smokeVerifyWeb) {
+      const question = 'xác nhận lại';
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, question);
+      input.dispatchEvent(new Event('input', {bubbles:true}));
+      (await wait('send verification follow-up', () => select('.chat-composer button[type="submit"]:not(:disabled)'))).click();
+      sessionId = 'smoke-session';
+      const freshRead = () => select('.chat-message:not([data-chat-message-id="earlier-answer"]) [data-web-stage="read"], .chat-message:not([data-chat-message-id="earlier-answer"]) [data-web-stage="cited"]');
+      await wait('read a source in the follow-up', freshRead, searchLimit);
+      await wait('answer after verification', () => !select('.chat-request-waiting') && select('.chat-composer button[type="submit"]'), stepLimit);
+      const messages = (await session()).messages;
+      const reply = messages.at(-1);
+      const reads = (reply.activities ?? []).filter(a => ['web_fetch','web_api','web_browser'].includes(a.preview.name) && a.status === 'succeeded');
+      const publishedDate = /2015/.test(reply.content) && !/^\s*Rust 1\.0.{0,45}2016/i.test(reply.content);
+      const url = reads[0]?.preview.webSource?.url;
+      const ok = messages.at(-2)?.content === question && reply.modelId === 'qwen3:8b' &&
+        !reply.interrupted && !!url && select('[data-web-stage="cited"]') &&
+        reply.content.includes(url) && publishedDate;
+      await invoke('smoke_finish',{result:{ok:!!ok,model:reply.modelId,followUp:question,read:reads.length,url,correctedDate:publishedDate}});
+      return;
+    }
     const question = 'Hãy tra cứu trên Wikipedia bằng web_search với source=wikipedia và query="Rust programming language". Đọc kết quả đầu tiên bằng web_fetch. Rust là gì? Trả lời bằng một câu tiếng Việt, dẫn đúng URL trang đã đọc bằng Markdown.';
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, question);
     input.dispatchEvent(new Event('input',{bubbles:true}));

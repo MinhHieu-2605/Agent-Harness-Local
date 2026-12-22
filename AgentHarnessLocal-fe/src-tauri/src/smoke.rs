@@ -24,15 +24,25 @@ pub fn seed(state: &NativeState) -> Result<(), String> {
     if let Some(base_url) = prompt_url {
         let web = std::env::var_os("AGENT_HARNESS_SMOKE_WEB").is_some();
         let project = std::env::var_os("AGENT_HARNESS_PROMPT_SMOKE_PROJECT").is_some();
+        let verify = web && std::env::var_os("AGENT_HARNESS_SMOKE_VERIFY_WEB").is_some();
+        let messages = if verify {
+            let url = "https://en.wikipedia.org/?curid=29414838";
+            json!([
+                {"id":"earlier-question","role":"user","content":"Rust 1.0 phát hành ngày nào?"},
+                {"id":"earlier-answer","role":"assistant","content":format!("Rust 1.0 phát hành ngày 15/05/2016. [Rust trên Wikipedia]({url})"),
+                 "activities":[{"id":"earlier-read","sessionId":"smoke-session","requestId":"earlier-request","toolCallId":"earlier-call",
+                    "status":"succeeded","preview":{"name":"web_fetch","query":url,"webSource":{"url":url,"title":"Rust"}},"output":format!("Rust\n{url}")}]}
+            ])
+        } else { json!([]) };
         state.store.save_session(json!({
             "id":"smoke-session","title":"Prompt smoke","titleMode":"custom",
             "folderId":project.then_some("smoke-project"),"draft":"Check this project's state",
-            "approvalMode":"ask","modelId":"smoke-model","messages":[],"attachments":[],
+            "approvalMode":"ask","modelId":"smoke-model","messages":messages,"attachments":[],
             "expectedRevision":0,"revision":1
         }))?;
         return state.store.save_state(json!({
             "activeSessionId":"smoke-session","activeProjectId":project.then_some("smoke-project"),
-            "settings":{"smokePromptProject":project,
+            "settings":{"smokePromptProject":project, "smokeVerifyWeb":verify,
                 "smokeWebRetry":std::env::var("AGENT_HARNESS_SMOKE_RETRY").ok().filter(|v| web && matches!(v.as_str(), "1" | "limit")),
                 "smokeWebThinking":web && std::env::var("AGENT_HARNESS_SMOKE_THINK").as_deref()==Ok("1"),
                 "modelCatalog":{

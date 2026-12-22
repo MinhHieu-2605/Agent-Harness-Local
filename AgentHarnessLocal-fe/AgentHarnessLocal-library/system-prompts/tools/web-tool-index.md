@@ -3,6 +3,7 @@
   <core_directive>
     Read each tool guide with read_tool_guide before the first call. Send only public data.
     For current facts or sources for a previous claim, follow these steps.
+    When asked to verify again, identify the earlier claim and read a source in this turn before confirming it.
     1. If the source URL is known, go straight to step 2. Otherwise find a source with web_search.
     2. Open the source with web_fetch. Use web_api for a public feed or web_browser if the data requires JavaScript. Use web_inspect only to find a section.
     3. Check the claim against the source text or data. For prices, check date, product, unit, and buy or sell side. Cite the exact page beside the claim.

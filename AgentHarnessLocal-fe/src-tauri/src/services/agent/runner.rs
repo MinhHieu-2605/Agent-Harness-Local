@@ -583,6 +583,15 @@ pub(crate) async fn run_with_resume<'a>(
     let goal = resume.as_ref().map(|saved| saved.goal.as_str())
         .or_else(|| messages.last().map(|message| message.content.as_str())).unwrap_or_default();
     let mut web_task = super::web_task::WebTask::new(goal);
+    if resume.is_none() && super::web_task::explicit_web_lookup(goal) {
+        web_task.require_source();
+    }
+    if let Some(intent) = super::web_task::VerifyIntent::from_question(goal) {
+        let saved_session = store.load_session(session).map_err(error)?;
+        web_task.verify_follow_up(intent, &saved_session, &mut turns[0].content);
+    }
+    let resume = resume.filter(|saved| reqwest::Url::parse(&saved.source.url)
+        .is_ok_and(|url| web_task.accepts_verification_site(&url)));
     let mut web_step = resume.map(|saved| {
         let excerpt = runtime.web.lookup(session, &saved);
         web_task.resume(&saved, excerpt.is_some());
@@ -645,8 +654,9 @@ pub(crate) async fn run_with_resume<'a>(
             let awaiting_read = web_step.as_ref().is_some_and(|step| step.awaiting_read());
             // Hold the draft until the link check passes, including on cancellation.
             let checking = web_task.checking();
+            let waiting_for_source = web_task.needs_source();
             let reply = recovery.request(model, &turns, &mut web_task, round_thinking, code_mode, |mut delta| {
-                if awaiting_read || checking || planning_only { delta.content.clear(); }
+                if awaiting_read || checking || planning_only || waiting_for_source { delta.content.clear(); }
                 reasoning.push_str(&delta.thinking);
                 let shown = delta.content.len();
                 if shown > 0 || !delta.thinking.is_empty() {
@@ -663,6 +673,14 @@ pub(crate) async fn run_with_resume<'a>(
                     return Err(ProbeError::new("web_resume", "The model did not open the saved source. Continue to retry."));
                 }
             }
+            if waiting_for_source && reply.calls.is_empty() {
+                if web_task.remind_read_once(&mut turns[0].content) {
+                    planning_only = false;
+                    route_reviewed = true;
+                    continue;
+                }
+                return Err(web_task.unverified_error());
+            }
             if planning_only && reply.calls.is_empty() {
                 planning_only = false;
                 route_reviewed = true;
@@ -674,12 +692,15 @@ pub(crate) async fn run_with_resume<'a>(
                 if web_task.correct_once(&mut turns) {
                     continue;
                 }
+                if web_task.verifying() {
+                    return Err(web_task.unverified_error());
+                }
                 return Err(ProbeError::new("web_citation", "The answer did not cite the page read. Continue to retry."));
             }
             if checking && reply.calls.is_empty() {
                 // Earlier text may be an unverified preamble from a tool-calling round.
                 content.clone_from(&reply.content);
-            } else if !awaiting_read && !checking && !planning_only {
+            } else if !awaiting_read && !checking && !planning_only && !waiting_for_source {
                 content.push_str(&reply.content);
             }
             if reply.calls.is_empty() {
@@ -707,6 +728,9 @@ pub(crate) async fn run_with_resume<'a>(
         if let Some(remaining) = remaining_calls.as_mut() {
             let has_actions = calls.iter().any(|call| !tool_catalog::is_lookup(&call.name) && call.name != task_intent::TOOL);
             if *remaining == 0 && has_actions {
+                if web_task.needs_source() {
+                    return Err(web_task.unverified_error());
+                }
                 return Err(ProbeError::new(
                     "tool_call_limit",
                     "The tool call limit for this turn was reached. Review the completed actions before continuing.",
@@ -832,6 +856,17 @@ pub(crate) async fn run_with_resume<'a>(
                 require_active(job, gate, store, &policy_key)?;
                 model.require_current_session()?;
                 let batch = web_batch(requested, &mut calls, code_mode);
+                if batch.iter().any(|call| {
+                    call.name == "web_search"
+                        || (matches!(call.name.as_str(), "web_fetch" | "web_api" | "web_browser")
+                            && call.arguments["url"].as_str().and_then(web_research::browser_page_url).is_some())
+                }) {
+                    web_task.require_source();
+                    if web_task.needs_source() && !content.is_empty() {
+                        (publish)(AgentUpdate::RollbackResponse(content.len()));
+                        content.clear();
+                    }
+                }
                 if batch.iter().any(|call| !call_ids.insert(call.id.clone())) {
                     return Err(error("Duplicate tool call ID"));
                 }

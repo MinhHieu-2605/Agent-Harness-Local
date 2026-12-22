@@ -1,5 +1,7 @@
 {
   "The answer did not cite the page read. Continue to retry.": "Câu trả lời chưa dẫn đúng trang đã đọc. Bấm Tiếp tục để thử lại.",
+  "Could not verify the earlier claim with a source read in this turn.": "Chưa xác minh được thông tin trước đó bằng nguồn đọc trong lượt này.",
+  "Could not verify the information because no suitable source was read in this turn.": "Chưa xác minh được thông tin vì lượt này chưa đọc được nguồn phù hợp.",
   "Research question": "Yêu cầu",
   "Choosing a source…": "Đang chọn nguồn…",
   "Next step": "Bước tiếp theo",
