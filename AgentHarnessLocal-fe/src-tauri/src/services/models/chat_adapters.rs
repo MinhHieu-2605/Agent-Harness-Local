@@ -144,7 +144,7 @@ pub fn reply(
         return Err(invalid());
     }
     Ok(ChatReply {
-            prompt_documents:vec![],activities:vec![],
+            model_steps:vec![],prompt_documents:vec![],activities:vec![],
         thinking_ms: None,
         content,
         thinking,

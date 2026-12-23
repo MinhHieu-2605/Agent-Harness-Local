@@ -159,7 +159,7 @@ pub fn reply(text: &str) -> Result<ModelToolReply, ProbeError> {
     }
     let (text, thinking) = if let Some(reasoning) = text.trim_start().strip_prefix("<think>") {
         if let Some((reasoning, answer)) = reasoning.split_once("</think>") {
-            (answer, Some(reasoning.trim().to_owned()))
+            (answer, Some(reasoning.to_owned()))
         } else {
             return Err(ProbeError::new("thinking_only", "The model stopped after thinking without answering or calling a tool."));
         }

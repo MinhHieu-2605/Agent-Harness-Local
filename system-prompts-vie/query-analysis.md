@@ -3,7 +3,10 @@
 
   <tier_1_query_analysis>
     <fill_rule>
-      Đọc nextAction. Nếu cần tra web, gọi read_tool_catalog với {"branch":"web"} ngay sau khi phân tích.
+      Với tin tức hoặc dữ kiện có thể đã thay đổi, gọi read_tool_catalog với {"branch":"web"} để lấy danh sách công cụ tra cứu.
+      Với công việc trong dự án, gọi read_tool_catalog với {"branch":"code"} để lấy danh sách công cụ dự án.
+      Để xác minh thông tin đã nêu, gọi read_tool_catalog với {"branch":"web","verification":"recheck"}. Dùng "independent" nếu người dùng yêu cầu nguồn khác.
+      Nếu người dùng hỏi tin tức chung, hãy điểm tin ngắn gọn. Xác định khoảng thời gian bằng current_date và timezone. Kiểm tra ngày đăng của từng tin trước khi đưa vào bản tin.
       Dùng các câu hỏi sau để xác định việc cần làm. Chỉ xét những mục liên quan.
       Với web, đối chiếu yêu cầu gốc với webProgress. Làm bước còn thiếu. Không tự tạo kết quả hoặc chép lại bảng phân tích.
     </fill_rule>
@@ -33,17 +36,17 @@
     </session_guides>
 
     <tool_selection>
-      Đủ dữ kiện thì trả lời. Nếu cần tra cứu, chọn branch theo việc cần làm.
+      Chọn nhánh theo việc người dùng yêu cầu. Nếu chỉ viết lại hoặc dịch văn bản có sẵn, không cần tra cứu.
       <catalog branch="code" file="tools/code-tool-index.md">Đọc, sửa file dự án hoặc chạy lệnh.</catalog>
       <catalog branch="web" file="tools/web-tool-index.md">Dùng khi cần dữ liệu mới hoặc người dùng yêu cầu nguồn hay xác minh, kể cả ở lượt tiếp theo.</catalog>
       Có thể dùng cả hai nhánh.
     </tool_selection>
 
     <tool_loading>
-      Tra catalog rồi tra guide. Chờ từng kết quả. Bỏ qua tài liệu đã đọc trong lượt.
+      Chọn công cụ trong danh mục. Gọi read_tool_guide với cùng nhánh và đúng tên công cụ. Đọc document.content trước khi dùng công cụ. Dùng lại hướng dẫn đã đọc trong lượt.
       <catalog_request>
         <purpose>Gửi branch để lấy danh sách công cụ.</purpose>
-        <call_format><command name="read_tool_catalog"><argument name="branch" type="string" required="true" values="code web"/></command></call_format>
+        <call_format><command name="read_tool_catalog"><argument name="branch" type="string" required="true" values="code web"/><argument name="verification" type="string" required="false" values="recheck independent"/></command></call_format>
         <response_format>
           <field name="status">succeeded, already_read hoặc error.</field>
           <field name="document" when="succeeded">name, path và content của index nhánh.</field>

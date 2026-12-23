@@ -64,6 +64,7 @@
     <purpose>Read the list of tools for a branch.</purpose>
     <parameters>
       <parameter name="branch" values="web code" required="true">Tool branch.</parameter>
+      <parameter name="verification" values="recheck independent" required="false">Web only. Recheck a prior claim or require a different site. Omit for ordinary research.</parameter>
     </parameters>
     <route branch="web" file="tools/web-tool-index.md"/>
     <route branch="code" file="tools/code-tool-index.md"/>

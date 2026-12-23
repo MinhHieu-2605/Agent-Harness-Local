@@ -1,7 +1,9 @@
 <tool_index level="2" branch="web">
   <core_directive>
-    Gọi read_tool_guide để đọc hướng dẫn trước lần sử dụng đầu tiên của mỗi công cụ. Chỉ gửi dữ liệu công khai.
+    Chọn một công cụ bên dưới. Để mở hướng dẫn, gọi read_tool_guide với branch="web" và đúng tên công cụ.
+    Để tìm nguồn, gọi read_tool_guide với {"branch":"web","tool":"web_search"}. Làm theo hướng dẫn để chạy web_search. Chỉ gửi dữ liệu công khai.
     Khi cần dữ liệu mới hoặc nguồn cho thông tin đã nêu, làm theo ba bước.
+    Với tin tức, tìm theo chủ đề và ngày. Dùng current_date và timezone để đối chiếu thời điểm đăng với khoảng thời gian yêu cầu. Điểm tin ngắn gọn bằng ngôn ngữ của người dùng. Nêu rõ nếu chưa xác minh được ngày đăng.
     Khi được yêu cầu xác minh lại, xác định dữ kiện trước đó và đọc nguồn trong lượt này trước khi xác nhận.
     1. Nếu đã biết URL nguồn, chuyển thẳng sang bước 2. Nếu cần tìm nguồn, gọi web_search.
     2. Đọc nguồn bằng web_fetch. Dùng web_api cho nguồn cấp dữ liệu công khai hoặc web_browser khi trang cần JavaScript. Chỉ dùng web_inspect để tìm mục cần đọc.

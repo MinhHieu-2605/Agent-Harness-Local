@@ -446,6 +446,14 @@ test('tool activity precedes the answer in streaming and saved messages',async()
  }
 });
 
+test('model diagnostics keep the attempt and status in separate header groups', async () => {
+ const {ModelDiagnostic}=await server.ssrLoadModule('/src/components/shared/ModelDiagnostic.tsx');
+ const query=JSON.stringify({http_status:200,error:'invalid_response',retry_count:0,retry_limit:3,retrying:true});
+ const html=renderToStaticMarkup(createElement(ModelDiagnostic,{activity:activity({preview:{name:'model_diagnostic',query}})}));
+ assert.match(html, /class="model-diagnostic-identity".*Model response.*Initial response.*class="model-diagnostic-status".*HTTP 200 · invalid_response.*Automatic retry/);
+ assert.doesNotMatch(html, /class="ui-field-error"/);
+});
+
 test('raw model response has a separate collapsible frame and preserves both ends of a long stream',async()=>{
  const {ModelDiagnostic}=await server.ssrLoadModule('/src/components/shared/ModelDiagnostic.tsx');
  const output='begin <think>fixture</think>\n'+'ế'.repeat(40000)+'\nend';
@@ -470,7 +478,7 @@ test('Colab shows tool error, failed fields, exact retry feedback and raw call s
  const {ModelDiagnostic}=await server.ssrLoadModule('/src/components/shared/ModelDiagnostic.tsx');
  const query=JSON.stringify({error:'invalid_tool_arguments',tool_error:{code:'INVALID_TOOL_ARGUMENTS',tool:'web_search',issues:[{field:'limit',expected:'unexpected field'}]},retry_feedback:'Read the guide before retrying.'});
  const html=renderToStaticMarkup(createElement(ModelDiagnostic,{activity:activity({preview:{name:'model_diagnostic',query},output:'<tool_call>fixture</tool_call>'})}));
- assert.match(html,/<summary>.*INVALID_TOOL_ARGUMENTS · web_search · limit<\/code>.*?<\/summary>/s);
+ assert.match(html,/<summary class="model-diagnostic-summary">.*INVALID_TOOL_ARGUMENTS · web_search · limit<\/code>.*?<\/summary>/s);
  assert.match(html,/Read the guide before retrying\..*Raw response.*&lt;tool_call&gt;fixture&lt;\/tool_call&gt;/s);
 });
 
@@ -728,4 +736,85 @@ test('chat shows the current retry step and count, then clears it on success or 
  assert.doesNotMatch(render([diagnostic({retry_count:-1})]), /data-retry-count/);
  const repeated = diagnostic({retrying:false,retry_count:1,stop_reason:'repeated_call'});
  assert.match(render([repeated],false,'invalid_response'), /data-retry-count="1">[^<]*1\/3/);
+});
+
+test('model steps keep their own thinking, tool batches, silent calls and last answer', async () => {
+ const {ChatWindow} = await server.ssrLoadModule('/src/components/shared/ChatWindow.tsx');
+ const {UiLanguageContext} = await server.ssrLoadModule('/src/effects/useTranslation.effect.ts');
+ const modelSteps = [
+  {activityStart:0,thinking:'marker-a',thinkingMs:1400},
+  {activityStart:2},
+  {activityStart:3,thinking:'marker-b',thinkingMs:3900},
+  {activityStart:3,thinking:'marker-c',thinkingMs:5000},
+ ];
+ const activities=['first.ts','second.ts','third.ts'].map((path,i)=>activity({
+  id:String(i),status:'succeeded',preview:{name:'read_file',path}
+ }));
+ const partial={sessionId:'s',requestId:'r',sequence:9,modelId:'m',modelName:'Model',
+  content:'',thinking:'obsolete-aggregate',thinkingActive:true,modelSteps,activities,
+  promptDocuments:[{id:'root',path:'system-root.md',output:'initial'}]};
+ for(const live of [true,false]){
+  const messages=live?[]:[{...partial,id:'m',role:'assistant',content:'final-marker'}];
+  const html=renderToStaticMarkup(createElement(UiLanguageContext.Provider,{value:'vi'},
+    createElement(ChatWindow,{session:{...session(),messages},models:[],sending:live,partial:live?partial:undefined})));
+  const parts=html.split(/data-model-step="\d+"/);
+  assert.equal(parts.length,5);
+  assert.match(parts[0],/system-root\.md/);
+  assert.match(parts[1],/Bước 1.*1 s.*marker-a.*first\.ts.*second\.ts/s);
+  assert.doesNotMatch(parts[1],/third\.ts/);
+  assert.match(parts[2],/third\.ts/);
+  assert.doesNotMatch(parts[2],/chat-thinking/);
+  assert.match(parts[3],/Bước 3.*3 s.*marker-b/s);
+  assert.match(parts[4],/Bước 4.*5 s.*marker-c/s);
+  assert.equal((html.match(/class="chat-thinking(?: is-thinking)?"/g)||[]).length,3);
+  assert.equal((html.match(/class="chat-thinking is-thinking"/g)||[]).length,live?1:0);
+  assert.doesNotMatch(html,/obsolete-aggregate/);
+  if(!live)assert.match(parts[4],/marker-c.*final-marker/s);
+ }
+});
+
+test('coordinator preserves step boundaries on completion and on interruption',async()=>{
+ const modelSteps=[{activityStart:0,thinking:'first'},{activityStart:1,thinking:'second'}];
+ for(const cancel of [false,true]){
+  const f=await fixture();
+  const reply={...f.partial(),modelSteps,sequence:5};
+  if(cancel){
+   f.api.cancel=async()=>reply;
+   await f.controller.cancel('s');
+  }
+  f.complete(reply);
+  await f.pending;
+  const message=f.get().messages.at(-1);
+  assert.deepEqual(message.modelSteps, modelSteps);
+  assert.equal(message.interrupted, cancel);
+ }
+});
+
+test('step frames start closed and preserve recorded text, markup, JSON tokens and errors',async()=>{
+ const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
+ const thinking='\n  **verbatim**\t[raw](https://example.org)\n<script>x</script>\n  ';
+ const input='{ "n" : 9007199254740993, "n": 1.00 }';
+ const result='\n{"exact":1e+04, "z":-0}\t';
+ const body='\n<rss>\tA & B</rss>  ';
+ const error='502 SEARCH_BLOCKED · No repeat request. Original text.';
+ const message={id:'r',role:'assistant',content:'**answer**',modelSteps:[{activityStart:0,thinking}],
+  activities:[activity({status:'error',preview:{name:'web_fetch',query:'  abc\tdef  ',webTrace:{
+   input:{text:input,truncated:false},responses:[{url:'https://example.org',status:502,body:{text:body,truncated:false}}],
+   result:{text:result,truncated:false}}},output:'  title\nhttps://example.org\n',error})]};
+ const html=renderToStaticMarkup(createElement(ChatMessageItem,{message}));
+ const plain=html.replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&amp;','&').replaceAll('&quot;','"');
+ for(const value of [thinking,input,result,body,error,'  abc\tdef  ',message.activities[0].output]){
+  assert.ok(plain.includes('<code>'+value+'</code>'),'Missing verbatim field: '+value);
+ }
+ assert.doesNotMatch(html,/<script>|<strong>verbatim|<details[^>]+ open/);
+ assert.match(html,/<strong>answer<\/strong>/);
+ assert.equal((html.match(/<details/g)??[]).length,2);
+});
+
+test('a pending tool still exposes approval after step logs are collapsed',async()=>{
+ const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
+ const message={id:'r',role:'assistant',content:'',modelSteps:[{activityStart:0}],activities:[activity()]};
+ const html=renderToStaticMarkup(createElement(ChatMessageItem,{message,streaming:true,approvalSessionId:'s',onRespondApproval:async()=>{}}));
+ assert.match(html,/<details[^>]* open.*write_file.*Approve once/s);
+ assert.ok(html.includes('--- before\n+++ after\n@@ -1,1 +1,1 @@\n-old\n+&lt;script&gt;'));
 });

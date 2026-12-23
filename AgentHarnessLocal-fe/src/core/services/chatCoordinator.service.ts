@@ -54,7 +54,7 @@ export class ChatCoordinator {
    if(job.cancelled)throw {code:'cancelled'};const reply=await this.api.generate(id,job.requestId,job.previousId,mode==='resume'&&last?.interrupted?last.id:undefined);if(job.cancelled)throw {code:'cancelled'};job.finished=true;
    this.publish(id,{pending:true,error:''});await this.commitReply(id,job,reply,false);this.publish(id,IDLE);return true;
   }catch(error){
-   if(leased&&!job.finished){await this.capturePartial(id,job);if(job.partial&&(job.partial.content||job.partial.thinking||job.partial.promptDocuments?.length||job.partial.activities?.length||job.partial.projectAnalysis)&&this.port.get(id)){this.publish(id,{pending:true,error:''});try{await this.commitReply(id,job,job.partial,true);}catch{resumable=false;error={code:'storage'};}}}
+   if(leased&&!job.finished){await this.capturePartial(id,job);if(job.partial&&(job.partial.content||job.partial.thinking||job.partial.modelSteps?.some(step=>step.thinking)||job.partial.promptDocuments?.length||job.partial.activities?.length||job.partial.projectAnalysis)&&this.port.get(id)){this.publish(id,{pending:true,error:''});try{await this.commitReply(id,job,job.partial,true);}catch{resumable=false;error={code:'storage'};}}}
    const failure=job.cancelled&&resumable?{code:'cancelled'}:error;
    this.publish(id,{pending:false,error:chatApiError(failure),errorCode:chatApiErrorCode(failure)});return false;
   }finally{
@@ -66,19 +66,20 @@ export class ChatCoordinator {
  private capturePartial(id:string,job:Job){if(!job.abort)job.abort=this.api.cancel(id,job.requestId).then(partial=>{if(partial&&partial.requestId===job.requestId&&partial.sessionId===id&&partial.sequence>=(job.partial?.sequence??0))job.partial=partial;}).catch(()=>{});return job.abort;}
  // Lưu tài liệu và hoạt động theo đúng lượt nhận, kể cả khi người dùng dừng.
  private async commitReply(id: string, job: Job, reply: ChatReply, interrupted: boolean) {
-  const hasLog = reply.activities?.length || reply.promptDocuments?.length || reply.projectAnalysis;
+  const hasLog = reply.activities?.length || reply.modelSteps?.some(step=>step.thinking) || reply.promptDocuments?.length || reply.projectAnalysis;
   if (job.previousId && interrupted && !hasLog) return;
   const latest = this.port.get(id);
   if (!latest) throw {code:'session'};
   const last = latest.messages.at(-1);
   if (job.previousId && last?.id !== job.previousId) throw {code:'session'};
-  const emptyAttempt = last?.interrupted && !last.content.trim() && !last.projectAnalysis && !last.promptDocuments?.length;
+  const emptyAttempt = last?.interrupted && !last.content.trim() && !last.modelSteps?.some(step=>step.thinking) && !last.projectAnalysis && !last.promptDocuments?.length;
   const replace = last && !last.activities?.length && ((job.previousId && !interrupted) || emptyAttempt);
   const messages = replace ? latest.messages.slice(0, -1) : latest.messages;
   const message: ChatMessage = {
    id: crypto.randomUUID(), role: 'assistant', createdAt: Date.now(), content: reply.content,
-   modelId: reply.modelId, modelName: reply.modelName, thinking: reply.thinking,
-   thinkingMs: reply.thinkingMs, promptDocuments: reply.promptDocuments, activities: reply.activities,
+   modelId: reply.modelId, modelName: reply.modelName, modelSteps: reply.modelSteps,
+   thinking: reply.modelSteps?.length ? undefined : reply.thinking,
+   thinkingMs: reply.modelSteps?.length ? undefined : reply.thinkingMs, promptDocuments: reply.promptDocuments, activities: reply.activities,
    projectAnalysis: reply.projectAnalysis, interrupted, requestId: job.requestId,
    streamSequence: job.partial?.sequence,
   };

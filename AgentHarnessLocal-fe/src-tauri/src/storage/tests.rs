@@ -338,7 +338,7 @@ fn local_storage_is_private_to_the_current_user() {
 fn interrupted_stream_is_saved_once_and_never_overwrites_a_complete_or_newer_turn() {
  use crate::services::models::chat_types::ChatPartial;
  let temp=Temp::new();let store=temp.store();store.save_session(json!({"id":"s","title":"Chat","revision":1,"messages":[{"id":"u","role":"user","content":"Hi"}]})).unwrap();
- let mut partial=ChatPartial{prompt_documents:vec![],activities:vec![],session_id:"s".into(),request_id:"r".into(),sequence:2,content:"Partial".into(),thinking:"Thought".into(),thinking_active:false,thinking_ms:None,model_id:"m".into(),model_name:"Model".into(),parent_message_id:Some("u".into())};
+ let mut partial=ChatPartial{model_steps:vec![],prompt_documents:vec![],activities:vec![],session_id:"s".into(),request_id:"r".into(),sequence:2,content:"Partial".into(),thinking:"Thought".into(),thinking_active:false,thinking_ms:None,model_id:"m".into(),model_name:"Model".into(),parent_message_id:Some("u".into())};
  assert!(store.save_interrupted_chat(&partial).unwrap());assert!(!store.save_interrupted_chat(&partial).unwrap());let mut saved=store.load_session("s").unwrap();assert_eq!(saved["messages"][1]["thinking"],"Thought");
  partial.sequence=3;partial.content="More partial".into();assert!(store.save_interrupted_chat(&partial).unwrap());saved=store.load_session("s").unwrap();assert_eq!(saved["messages"].as_array().unwrap().len(),2);
  saved["revision"]=json!(4);saved["messages"][1]["interrupted"]=json!(false);saved["messages"][1]["content"]=json!("Complete");store.save_session(saved).unwrap();assert!(!store.save_interrupted_chat(&partial).unwrap());

@@ -1,6 +1,14 @@
 # Liên kết tài liệu system prompt
 
-BE gửi `system-root.md` cùng `runtime_environment` khi mở lượt. Với yêu cầu cần tra cứu web hoặc đọc dự án, model gọi `read_prompt_document(item=analysis)` để mở `query-analysis.md` và xác định các việc cần làm. Khi đọc thành công, `nextAction` nhắc model chọn nhánh phù hợp. Nếu model muốn chốt ngay sau khi chỉ đọc tài liệu phân tích, Apex giữ bản nháp và cho model đối chiếu lại yêu cầu một lần. Model vẫn có thể trả lời trực tiếp với câu hỏi đã đủ dữ kiện. Lời nhắc này không tự mở web và không bảo đảm model luôn gọi công cụ.
+BE gửi `system-root.md` cùng `runtime_environment` khi mở lượt. Khi người dùng đặt câu hỏi, muốn tìm hiểu, tra cứu, xác minh hoặc làm việc với dự án, model gọi `read_prompt_document(item=analysis)` để mở `query-analysis.md`. Model xác định mục tiêu, phạm vi và việc cần làm trước khi chọn công cụ. Tên nhánh và điều kiện chọn nhánh nằm trong tài liệu phân tích. Khi đọc thành công, `nextAction` nhắc model chọn nhánh phù hợp. Nếu model muốn chốt ngay sau khi chỉ đọc tài liệu phân tích, Apex giữ bản nháp và cho model đối chiếu lại yêu cầu một lần. Model vẫn có thể trả lời trực tiếp với câu hỏi đã đủ dữ kiện. Lời nhắc này không tự mở web và không bảo đảm model luôn gọi công cụ.
+
+Với câu hỏi mới, model quyết định có cần dữ liệu bên ngoài hay không. Ví dụ, khi được hỏi tin tức buổi sáng, model cần tra nguồn và đối chiếu thời điểm đăng theo ngày và múi giờ của phiên. Khi người dùng chỉ muốn dịch chính câu hỏi đó, model có thể dịch trực tiếp.
+
+Sau khi model mở tài liệu phân tích và chọn thành công `read_tool_catalog(branch=web)`, Apex yêu cầu đọc nguồn ngay cả khi model chưa gọi `web_search`. Nếu model trả lời quá sớm, Apex giữ bản nháp và nhắc đọc nguồn một lần. Nếu vẫn chưa đọc được nội dung, Apex báo chưa xác minh. Chỉ đọc hướng dẫn hoặc xem tiêu đề kết quả tìm kiếm chưa đủ. Model tự phân tích cả câu hỏi mới và câu nối tiếp. BE không dò từ khóa trong lời nhắn để chọn công cụ.
+
+Khi cần kiểm chứng câu trả lời trước, model gọi `read_tool_catalog(branch=web, verification=recheck)`. Nếu người dùng yêu cầu nguồn khác, model chọn `verification=independent`. Khi xét nguồn độc lập, Apex bỏ qua các trang cùng tên máy chủ với nguồn đã đọc hoặc đã dẫn ở câu trả lời trước. Apex bỏ tiền tố `www.` khi so sánh. Tham số này chỉ dùng cho nhánh web và có thể bỏ qua khi tra cứu thông thường.
+
+Khi tiếp tục lượt bị ngắt, Apex khôi phục lựa chọn xác minh từ nhật ký gọi danh mục thành công của chính lượt đó. Câu hỏi mới cần bằng chứng mới nếu model chọn tra cứu. Nếu model trả lời trực tiếp mà chưa chọn công cụ, BE không suy ra ý định từ nội dung câu hỏi.
 
 Model dùng ngôn ngữ người dùng yêu cầu hoặc ngôn ngữ chính trong lời nhắn hiện tại. Khi xác định ngôn ngữ, bỏ qua mã, log, trích dẫn, tệp đính kèm và kết quả công cụ. Nếu chưa rõ, dùng ngôn ngữ trao đổi gần nhất của người dùng. [Bản tiếng Việt để đối chiếu](../system-prompts-vie/system-root.md).
 
@@ -8,7 +16,7 @@ Model dùng ngôn ngữ người dùng yêu cầu hoặc ngôn ngữ chính tron
 | --- | --- | --- | --- |
 | [system-root.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/system-root.md) | BE mở lượt cùng `runtime_environment` | Đọc `query-analysis.md` trước khi phân tích yêu cầu | `read_prompt_document(item=analysis)` trong root |
 | [routing-contract.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/routing-contract.md) | BE đối chiếu registry và trạng thái phiên | Quy tắc chọn tài liệu và hợp đồng trả kết quả | Đặc tả bốn lệnh tra cứu. File nội bộ |
-| [query-analysis.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/query-analysis.md) | `system-root.md` | Index code, index web, hướng dẫn phiên nếu cần, hoặc trả lời trực tiếp | `read_tool_catalog(branch)` hoặc `read_prompt_document(item)` |
+| [query-analysis.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/query-analysis.md) | `system-root.md` | Index code, index web, hướng dẫn phiên nếu cần, hoặc trả lời trực tiếp | `read_tool_catalog(branch, verification?)` hoặc `read_prompt_document(item)` |
 | [modes/standard-mode.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/modes/standard-mode.md) | `query-analysis.md` qua `item=mode` | `query-analysis.md` → index phù hợp | `check_environment({})` nếu chưa rõ mode |
 | [modes/code-mode.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/modes/code-mode.md) | `query-analysis.md` qua `item=mode` | `query-analysis.md` → index phù hợp | `check_environment({})` nếu chưa rõ môi trường |
 | [modes/project/project.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/modes/project/project.md) | `query-analysis.md` qua `item=project` | Quay lại luồng dự án với `project_root` đã xác nhận | `check_environment({})` nếu trạng thái chưa rõ hoặc mâu thuẫn |
@@ -50,7 +58,13 @@ Thẻ **Tra cứu web** hiện yêu cầu gốc, truy vấn, nguồn và bước
 
 [WebTask](../AgentHarnessLocal-fe/src-tauri/src/services/agent/web_task.rs) tạo `webProgress` trong ngữ cảnh gửi model. Các trường gồm `goal` (tối đa 280 ký tự đầu yêu cầu), `query`, `candidateUrl`, `readUrls`, `missing` và `next`. Model dùng yêu cầu gốc để giữ đúng phạm vi. Dữ liệu này đi cùng kết quả danh mục web, tìm kiếm, đọc trang và yêu cầu tiếp tục có nguồn đã lưu. Không có lệnh để model tự đánh dấu đã đọc.
 
+Khi dùng Ollama, Apex gửi đủ nội dung hướng dẫn ở lần đọc đầu tiên. Sau khi model chọn Web, các yêu cầu tiếp theo chỉ giữ tên, đường dẫn và trạng thái của tài liệu phân tích. Khi model đã dùng công cụ web, Apex cũng bỏ phần hướng dẫn dài của công cụ đó khỏi những lần gửi tiếp theo. Thao tác này giữ nguyên câu hỏi, dữ liệu nguồn và bản hướng dẫn đầy đủ trong nhật ký.
+
 [WebMemory](../AgentHarnessLocal-fe/src-tauri/src/services/agent/web_progress.rs) giữ một trích đoạn gần nhất cho mỗi phiên trong RAM, tối đa 32 phiên. Khóa đối chiếu gồm phiên, mã thao tác và URL. Dữ liệu kèm theo gồm `truncated`, `focusMatched` và `sectionId`. Với trang lớn, `web_fetch` đọc tối đa 1 MiB đầu trang và trả tối đa 7.000 byte văn bản. Tìm kiếm, API và yêu cầu đọc theo đề mục vẫn cần phản hồi đầy đủ.
+
+Mỗi lần gọi model, kể cả lần thử lại, tạo một bước trong `modelSteps`. Mốc `activityStart` là vị trí đầu bước trong nhật ký hoạt động trước khi lọc. Mỗi bước gồm các công cụ từ mốc đó đến ngay trước mốc kế tiếp. Tài liệu Apex tự nạp xuất hiện trước bước đầu tiên.
+
+Mỗi bước có dữ liệu **Suy nghĩ** dùng đồng hồ và nút mở riêng. Các khung nhật ký mặc định thu gọn, ngoại trừ lệnh chờ duyệt. Giao diện hiển thị nguyên văn các trường văn bản đã lưu, kể cả Markdown, JSON và khoảng trắng. Bước chỉ gọi công cụ hiển thị hoạt động thực tế. Chế độ mã với Ollama giữ lựa chọn Suy nghĩ qua các vòng gọi công cụ. Khi khôi phục lỗi giao thức, Apex tạm tắt Suy nghĩ trong lần thử lại. Lịch sử lưu các bước khi hoàn tất hoặc dừng giữa chừng. Khi dựng ngữ cảnh từ lịch sử chat, Apex bỏ qua phần Suy nghĩ của các bước đã lưu. Tin nhắn cũ thiếu mốc phân bước giữ nguyên cách hiển thị.
 
 Khi hoàn tất, bắt đầu yêu cầu mới hoặc xóa phiên, Apex xóa trích đoạn tạm. Sau khi mở lại ứng dụng, Apex có thể phải đọc lại URL từ nhật ký. Lịch sử vẫn lưu câu hỏi, kết quả tóm tắt, trạng thái công cụ và phần **Suy nghĩ** nếu model trả về. Với lượt đọc mới, **Nội dung đã trích xuất** hiển thị dưới liên kết nguồn trong log `web_fetch`. Nhật ký vẫn giữ bản trích xuất sau khi bộ nhớ tạm của lượt được giải phóng. Bộ nhớ web không sao chép phần Suy nghĩ. Nút **Tiếp tục** của lượt web dùng lựa chọn Suy nghĩ hiện tại nếu model hỗ trợ. Nếu phản hồi lỗi, cơ chế khôi phục giao thức có thể thử lại với Suy nghĩ tắt.
 
@@ -92,6 +106,10 @@ Cùng môi trường với bài thử trên. Chạy từ `AgentHarnessLocal-fe` 
 - `node scripts/check-web-retry.mjs` dùng Qwen3 8B từ đầu và chèn hai phản hồi rỗng. Kiểm tra giao diện hiện bộ đếm, chỉ tìm một lần, đọc một lần và dẫn đúng URL đã đọc.
 - `node scripts/check-web-retry.mjs --after-search` dùng kịch bản cho các lệnh đến hết bước tìm nguồn. Từ lúc phục hồi, Qwen3 8B tự gọi công cụ và trả lời.
 - `node scripts/check-web-retry.mjs --limit` mô phỏng model trả rỗng bốn lần. Kiểm tra đủ ba lần thử, thông báo hết lượt, không phát lệnh đọc và vẫn hiện nút tiếp tục.
+
+## Kiểm tra định tuyến tin tức bằng Qwen3 8B
+
+Dùng endpoint Ollama thử nghiệm trong biến `APEX_QWEN_TEST_BASE_URL` và chạy `cargo test --manifest-path src-tauri/Cargo.toml --lib live_qwen_news_route -- --ignored --nocapture` từ thư mục `AgentHarnessLocal-fe` với môi trường native của dự án. Lệnh gửi hai câu hỏi tiếng Việt trong hai phiên tách biệt và có truy cập web thật. Kiểm tra thứ tự mở hướng dẫn phân tích, chọn Web, đọc nguồn và trích dẫn. Đối chiếu riêng ngày đăng và nội dung bài viết vì khớp URL không đảm bảo tin đúng ngày.
 
 ## Kiểm tra model có đọc repo trên Colab
 

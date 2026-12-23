@@ -7,6 +7,7 @@ impl Store {
     pub fn save_interrupted_chat(&self, partial: &ChatPartial) -> Result<bool, String> {
         if partial.content.is_empty()
             && partial.thinking.is_empty()
+            && partial.model_steps.iter().all(|step| step.thinking.is_empty())
             && partial.prompt_documents.is_empty()
             && partial.activities.is_empty()
         {
@@ -37,7 +38,7 @@ impl Store {
                         == Some(partial.request_id.as_str());
                     let interrupted =
                         last.get("interrupted").and_then(Value::as_bool) == Some(true);
-                    let has_log = ["activities", "promptDocuments"].iter().any(|key| {
+                    let has_log = ["activities", "promptDocuments", "modelSteps"].iter().any(|key| {
                         last.get(*key).and_then(Value::as_array).is_some_and(|items| !items.is_empty())
                     });
                     if !interrupted && (same_request || partial.activities.is_empty()) {
@@ -70,6 +71,9 @@ impl Store {
                 }
                 message["activities"] =
                     serde_json::to_value(&activities).map_err(|e| e.to_string())?;
+            }
+            if !partial.model_steps.is_empty() {
+                message["modelSteps"] = json!(partial.model_steps);
             }
             if let Some(ms) = partial.thinking_ms {
                 message["thinkingMs"] = json!(ms);

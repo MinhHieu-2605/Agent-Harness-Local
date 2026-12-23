@@ -208,7 +208,7 @@ async fn live_code_mode_benchmark() {
                 .iter()
                 .all(|activity| activity.preview.name == "code_mode")
     };
-    let nonthinking = reply.thinking.is_none();
+    let nonthinking = reply.model_steps.iter().all(|step| step.thinking.is_empty());
     println!(
         "APEX_BENCHMARK {}",
         json!({

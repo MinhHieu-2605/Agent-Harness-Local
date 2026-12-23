@@ -19,7 +19,7 @@ export function PromptDocumentRow({document, catalogQuery, operation, failed}: P
   const error = failed || document.status === 'error';
 
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Hiển thị XML và JSON nguyên văn ===
-  return <details className="agent-prompt-document" open={!document.path || error}>
+  return <details className="agent-prompt-document">
     <summary>
       <Icon name="chevron" />
       <Icon name={document.path === 'runtime_environment' || !document.path ? 'settings' : fromModel ? 'file' : 'notebook'} />

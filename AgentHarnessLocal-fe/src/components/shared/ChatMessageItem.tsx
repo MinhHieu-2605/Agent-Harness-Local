@@ -16,6 +16,7 @@ import {AgentActivityGroup} from './AgentActivityGroup';
 import type {WebCardState} from '../../core/utils/webProgress.util';
 import {WebProgressCard} from './WebProgressCard';
 import {ChatThinking} from './ChatThinking';
+import {ChatModelSteps} from './ChatModelSteps';
 import {ChatMarkdown} from './ChatMarkdown';
 import {ChatAttachmentList} from './ChatAttachmentList';
 import {ProjectAnalysisCard} from './ProjectAnalysisCard';
@@ -56,7 +57,7 @@ export function ChatMessageItem({message,webSteps,undo,streaming=false,thinkingA
  const canReview=message.role==='assistant'&&!streaming&&Boolean(onReviewChanges);
  const changes=useMemo(()=>canReview?collectChatChanges(message.activities):[],[message.activities,canReview]);
  const reviewed=new Set(changes.flatMap(file=>file.operations.map(({activity})=>activity.id)));
- const diagnostics=message.activities?.filter(item=>item.preview.name==='model_diagnostic');
+ const modelSteps=message.modelSteps;
  const activities=message.activities?.filter(item=>item.preview.name!=='model_diagnostic')??[];
  const documents=message.promptDocuments??[];
  const logCount=activities.length+documents.length;
@@ -69,17 +70,20 @@ export function ChatMessageItem({message,webSteps,undo,streaming=false,thinkingA
  function openLatestChanges(){onReviewChanges?.({messageId:message.id});}
  // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Icon và tooltip dùng chuẩn chung, giờ nằm ở chân tin nhắn bên trái ===
  function renderActivity(activity:AgentActivity) {
-  if(LOOKUP_OPERATIONS.has(activity.preview.name) && activity.preview.query!==undefined){
+  if(!modelSteps?.length && LOOKUP_OPERATIONS.has(activity.preview.name) && activity.preview.query!==undefined){
    return <PromptDocumentRow key={activity.id}
     document={{path:activity.preview.path,output:activity.output||activity.error||'',status:activity.status}}
     operation={activity.preview.name} catalogQuery={activity.preview.query} failed={activity.status==='error'}/>;
   }
-  return <AgentActivityCard key={activity.id} activity={activity} reviewed={reviewed.has(activity.id)} restored={undo?.restored.has(activity.id)} undoDisabled={disabled||streaming} onUndo={undo?.available.has(activity.id)?undo.restore:undefined} onRespondApproval={streaming&&activity.sessionId===approvalSessionId&&activity.requestId===message.id?onRespondApproval:undefined}/>;
+  return <AgentActivityCard key={activity.id} activity={activity} raw={!!modelSteps?.length} reviewed={reviewed.has(activity.id)} restored={undo?.restored.has(activity.id)} undoDisabled={disabled||streaming} onUndo={undo?.available.has(activity.id)?undo.restore:undefined} onRespondApproval={streaming&&activity.sessionId===approvalSessionId&&activity.requestId===message.id?onRespondApproval:undefined}/>;
  }
  return <li data-chat-message-id={message.id} className={`chat-message chat-message--${message.role}`}>
   {message.role==='assistant'&&<div className="chat-message-heading"><span className="chat-message-author">{author}</span></div>}
-  {message.thinking&&<ChatThinking content={message.thinking} durationMs={message.thinkingMs} active={thinkingActive} onCopyCode={onCopyCode}/> }
-  {diagnostics?.map(item=><ModelDiagnostic key={item.id} activity={item}/>)}
+  {modelSteps?.length ? <ChatModelSteps steps={modelSteps} activities={message.activities??[]}
+    initial={promptLog.initial} linked={promptLog.linked} renderActivity={renderActivity}
+    thinkingActive={thinkingActive} streaming={streaming}/> : <>
+  {message.thinking&&<ChatThinking content={message.thinking} durationMs={message.thinkingMs} active={thinkingActive}/> }
+  {message.activities?.filter(item=>item.preview.name==='model_diagnostic').map(item=><ModelDiagnostic key={item.id} activity={item}/>)}
   {logCount>1||documents.length>0
     ? <AgentActivityGroup count={logCount} active={streaming} pendingId={pendingId}>
        {promptLog.initial.map(doc => <PromptDocumentRow key={doc.id ?? doc.path} document={doc} />)}
@@ -89,6 +93,7 @@ export function ChatMessageItem({message,webSteps,undo,streaming=false,thinkingA
        </Fragment>)}
       </AgentActivityGroup>
     : activities.map(renderActivity)}
+  </>}
   {webSteps ? <WebProgressCard {...webSteps} streaming={streaming} paused={!!message.interrupted} content={message.content}/> : null}
   {message.role==='assistant'&&message.projectAnalysis&&<ProjectAnalysisCard analysis={message.projectAnalysis} onOpen={onOpenProjectSource} />}
   {message.role==='assistant'&&message.projectAnalysis&&message.content&&<p className="project-analysis-model-note">{t('Model notes · Independently unverified')}</p>}

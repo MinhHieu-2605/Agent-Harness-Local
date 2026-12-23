@@ -30,31 +30,27 @@ function responseBodyIcon(contentType?: string | null): IconName {
   return 'file-log';
 }
 
-function WebLogBlock({ label, icon, data, json = false }: { label: string; icon: IconName; data: WebLogText; json?: boolean }) {
-  let text = data.text;
-  if (json && !data.truncated) {
-    try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* Retain the recorded text. */ }
-  }
+function WebLogBlock({ label, icon, data }: { label: string; icon: IconName; data: WebLogText }) {
   return <section className="agent-web-log-block" aria-label={label}>
     <div className="agent-web-log-heading">
       <Icon name={icon}/>
       <strong>{label}</strong>
     </div>
-    <pre className="agent-activity-source agent-web-excerpt" tabIndex={0}><code>{text}</code></pre>
+    <pre className="agent-activity-source agent-web-excerpt" tabIndex={0}><code>{data.text}</code></pre>
   </section>;
 }
 
-export function AgentActivityResult({ activity }: { activity: AgentActivity }) {
+export function AgentActivityResult({ activity, raw = false }: { activity: AgentActivity; raw?: boolean }) {
   const t = useTranslation();
   const { output, error, exitCode, status } = activity;
   const isWeb = activity.preview.name.startsWith('web_');
-  const trace = isWeb ? activity.preview.webTrace : undefined;
+  const trace = (raw || isWeb) ? activity.preview.webTrace : undefined;
   const readSucceeded = activity.preview.name === 'web_fetch' && status === 'succeeded';
-  const excerpt = readSucceeded ? activity.preview.webExcerpt : undefined;
-  const hasData = ['web_api', 'web_browser'].includes(activity.preview.name) && status === 'succeeded';
+  const excerpt = (raw || readSucceeded) ? activity.preview.webExcerpt : undefined;
+  const hasData = !raw && ['web_api', 'web_browser'].includes(activity.preview.name) && status === 'succeeded';
   const [links, ...payload] = hasData ? output.split('\n\n') : [output];
-  const sources = isWeb ? webSources(links) : [];
-  const webErrorCode = isWeb ? error?.match(/^\d{3} ([A-Z_]+)/)?.[1] : undefined;
+  const sources = isWeb && !raw ? webSources(links) : [];
+  const webErrorCode = isWeb && !raw ? error?.match(/^\d{3} ([A-Z_]+)/)?.[1] : undefined;
   const webErrorParts = webErrorCode ? error?.match(/^(\d{3} [A-Z_]+) · (No repeat request\. )?(.*)$/) : undefined;
   const displayError = webErrorParts
     ? [webErrorParts[1], webErrorParts[2] && t('No repeat request.'), t(webErrorParts[3])].filter(Boolean).join(' · ')
@@ -72,30 +68,30 @@ export function AgentActivityResult({ activity }: { activity: AgentActivity }) {
       {sources.map(source => <li key={source.url}>
         <ChatSourceLink href={source.url}>{t(source.title)}</ChatSourceLink>
       </li>)}
-    </ul> : output && <pre className="agent-activity-source" tabIndex={0}><code>{activity.preview.name === 'code_mode_fallback' ? t(output) : output}</code></pre>}
+    </ul> : output && <pre className="agent-activity-source" tabIndex={0}><code>{!raw && activity.preview.name === 'code_mode_fallback' ? t(output) : output}</code></pre>}
     {!trace && hasData && payload.length > 0 && <details className="agent-prompt-document ui-result-branch model-raw-response">
       <summary><Icon name="chevron" /><span>{t('Tool response')}</span></summary>
       <pre className="agent-activity-source" tabIndex={0}><code>{payload.join('\n\n')}</code></pre>
     </details>}
-    {readSucceeded && !excerpt?.text && <p className="agent-activity-metadata">{t('This log has no saved page text.')}</p>}
+    {!raw && readSucceeded && !excerpt?.text && <p className="agent-activity-metadata">{t('This log has no saved page text.')}</p>}
     {(trace || excerpt?.text) && <div className="agent-web-trace">
       {excerpt?.text && <WebLogBlock label={t('Extracted page text')} icon="file" data={excerpt}/>}
       {trace && <>
-        <WebLogBlock label={t('Tool input')} icon="terminal" data={trace.input} json/>
+        <WebLogBlock label={t('Tool input')} icon="terminal" data={trace.input}/>
         {trace.responses.map(({url, status, contentType, body}, index) => <div className="agent-web-response" key={index}>
           <WebLogBlock label={t('HTTP response') + ' ' + (index + 1)} icon="web-layout"
             data={{text: JSON.stringify({url, status, contentType}, null, 2), truncated: false}}/>
           {body ? <WebLogBlock label={t('Response body')} icon={responseBodyIcon(contentType)} data={body}/>
-            : <p className="agent-activity-metadata">{t('No response body was read.')}</p>}
+            : !raw && <p className="agent-activity-metadata">{t('No response body was read.')}</p>}
         </div>)}
-        {trace.result && <WebLogBlock label={t('Tool result for model')} icon="chip" data={trace.result} json/>}
+        {trace.result && <WebLogBlock label={t('Tool result for model')} icon="chip" data={trace.result}/>}
       </>}
     </div>}
     {displayError && <pre className="agent-activity-source ui-field-error" role="alert" tabIndex={0}><code>{displayError}</code></pre>}
     {recovery && <p className="agent-activity-metadata">{recovery}</p>}
-    <footer>
+    {!raw && <footer>
       <span className="agent-result-status" role="status"><Icon name={presentation.icon}/>{t(presentation.label)}</span>
       {exitCode != null && <code>exitCode: {exitCode}</code>}
-    </footer>
+    </footer>}
   </div>;
 }

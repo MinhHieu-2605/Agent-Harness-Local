@@ -43,7 +43,7 @@ fn stop_returns_even_throttled_text_and_keeps_lease_until_partial_is_saved(){
  let runtime=ChatRuntime::default();runtime.begin("main","s","r",endpoint("http://localhost:1".into(),"openai"),false).unwrap();
  runtime.set_parent("main","s","r","user-1".into()).unwrap();
  runtime.append("main","s","r",StreamChunk{content:"Xin ".into(),thinking:"Reason".into()});runtime.append("main","s","r",StreamChunk{content:"chào".into(),thinking:String::new()});
- assert!(runtime.abort("other","s","r").unwrap().is_none());let partial=runtime.abort("main","s","r").unwrap().unwrap();assert_eq!(partial.content,"Xin chào");assert_eq!(partial.thinking,"Reason");assert_eq!(partial.sequence,2);
+ assert!(runtime.abort("other","s","r").unwrap().is_none());let partial=runtime.abort("main","s","r").unwrap().unwrap();assert_eq!(partial.content,"Xin chào");assert_eq!(partial.model_steps[0].thinking,"Reason");assert_eq!(partial.sequence,2);
  assert!(runtime.append("main","s","r",StreamChunk{content:"late".into(),thinking:String::new()}).is_none());assert_eq!(runtime.snapshot().len(),1);assert!(runtime.take("main","s","r").is_err());runtime.cancel("main","s","r").unwrap();assert!(runtime.snapshot().is_empty());
 }
 #[tokio::test]
@@ -63,8 +63,8 @@ fn thinking_time_advances_then_freezes_when_answer_starts(){
  use super::stream_decoder::StreamChunk;
  let runtime=ChatRuntime::default();runtime.begin("main","s","r",endpoint("http://localhost:1".into(),"openai"),true).unwrap();
  runtime.append("main","s","r",StreamChunk{content:String::new(),thinking:"Reason".into()});std::thread::sleep(Duration::from_millis(10));
- let during=runtime.partial("main","s","r").unwrap().thinking_ms.unwrap();assert!(during>=5);
- runtime.append("main","s","r",StreamChunk{content:"Answer".into(),thinking:String::new()});let finished=runtime.partial("main","s","r").unwrap().thinking_ms;std::thread::sleep(Duration::from_millis(10));assert_eq!(runtime.partial("main","s","r").unwrap().thinking_ms,finished);
+ let during=runtime.partial("main","s","r").unwrap().model_steps[0].thinking_ms.unwrap();assert!(during>=5);
+ runtime.append("main","s","r",StreamChunk{content:"Answer".into(),thinking:String::new()});let finished=runtime.partial("main","s","r").unwrap().model_steps[0].thinking_ms;std::thread::sleep(Duration::from_millis(10));assert_eq!(runtime.partial("main","s","r").unwrap().model_steps[0].thinking_ms,finished);
 }
 #[tokio::test]
 async fn an_active_chat_stream_keeps_running_beyond_the_old_total_deadline(){
@@ -290,25 +290,38 @@ async fn long_code_triggers_compaction_and_failed_summary_leaves_history_intact(
 }
 
 #[test]
-fn thinking_clock_pauses_between_model_rounds() {
+fn thinking_steps_remain_separate_on_stream_and_stop() {
     use super::stream_decoder::StreamChunk;
     let runtime = ChatRuntime::default();
     runtime.begin("main", "s", "r", endpoint("http://localhost:1".into(), "ollama"), true).unwrap();
-    runtime.append("main", "s", "r", StreamChunk { content: String::new(), thinking: "Plan".into() });
+    runtime.start_step("main", "s", "r", 0);
+    runtime.append("main", "s", "r", StreamChunk { content: String::new(), thinking: "Pl".into() });
+    runtime.append("main", "s", "r", StreamChunk { content: String::new(), thinking: "an".into() });
     std::thread::sleep(Duration::from_millis(12));
-    let stopped = runtime.set_activities("main", "s", "r", vec![]).unwrap();
+    let stopped = runtime.finish_step("main", "s", "r", Some(250)).unwrap();
+    assert_eq!(stopped.model_steps[0].thinking_ms, Some(250));
     std::thread::sleep(Duration::from_millis(12));
     let waiting = runtime.partial("main", "s", "r").unwrap();
-    assert_eq!(waiting.thinking_ms, stopped.thinking_ms);
+    assert_eq!(waiting.model_steps[0].thinking_ms, stopped.model_steps[0].thinking_ms);
     assert_eq!(serde_json::to_value(&waiting).unwrap()["thinkingActive"], false);
 
+    runtime.start_step("other", "s", "r", 0);
+    runtime.start_step("main", "s", "stale", 0);
+    runtime.start_step("main", "s", "r", 1);
     runtime.append("main", "s", "r", StreamChunk { content: String::new(), thinking: "Review result".into() });
     std::thread::sleep(Duration::from_millis(12));
     let thinking = runtime.partial("main", "s", "r").unwrap();
-    assert!(thinking.thinking_ms > waiting.thinking_ms);
+    assert_eq!(thinking.model_steps.len(), 2);
+    assert_eq!(thinking.model_steps[0].thinking, "Plan");
+    assert_eq!(thinking.model_steps[0].thinking_ms, Some(250));
+    assert_eq!(thinking.model_steps[1].activity_start, 1);
+    assert_eq!(thinking.model_steps[1].thinking, "Review result");
+    assert!(thinking.model_steps[1].thinking_ms.unwrap() > 0);
+    assert!(thinking.thinking.is_empty());
     assert_eq!(serde_json::to_value(&thinking).unwrap()["thinkingActive"], true);
     let stopped = runtime.abort("main", "s", "r").unwrap().unwrap();
-    assert!(stopped.thinking_ms >= thinking.thinking_ms);
+    assert!(stopped.model_steps[1].thinking_ms >= thinking.model_steps[1].thinking_ms);
+    assert_eq!(stopped.model_steps[0].thinking_ms, Some(250));
     assert_eq!(serde_json::to_value(stopped).unwrap()["thinkingActive"], false);
 }
 

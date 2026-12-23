@@ -431,7 +431,8 @@ async fn colab_gpu_uses_the_project_permission_gate_and_receives_each_tool_resul
         assert!(reply.activities[0].output.contains("blocked batch"));
         assert!(reply.activities.iter().all(|a| a.preview.name != "list_files"));
         assert_eq!(reply.model_id, crate::services::colab_mcp::MODEL_ID);
-        assert_eq!(reply.thinking.as_deref(), Some("Check approval before writing."));
+        assert_eq!(reply.model_steps[1].thinking, "Check approval before writing.");
+        assert_eq!(reply.model_steps[1].activity_start, 1);
         assert_eq!(reply.content, "Finished using the actual tool result.");
         let expected = if approved { "new" } else { "old" };
         assert_eq!(fs::read_to_string(f.project.join("a.txt")).unwrap(), expected);
@@ -1132,7 +1133,13 @@ fn interrupted_activity_only_progress_survives_native_storage_and_retry_history(
         error: None,
         exit_code: None,
     };
+    let mut before = crate::services::models::chat_types::ModelStep::new(0);
+    before.thinking = "before-marker".into();
+    before.thinking_ms = Some(10);
+    let mut after = crate::services::models::chat_types::ModelStep::new(1);
+    after.thinking = "after-marker".into();
     let partial = ChatPartial {
+        model_steps: vec![before, after],
         prompt_documents: vec![],
         activities: vec![activity],
         session_id: "s".into(),
@@ -1152,7 +1159,13 @@ fn interrupted_activity_only_progress_survives_native_storage_and_retry_history(
         session["messages"][1]["activities"][0]["status"],
         "succeeded"
     );
+    let stored = &session["messages"][1]["modelSteps"];
+    assert_eq!(stored[0]["thinking"], "before-marker");
+    assert_eq!(stored[0]["thinkingMs"], 10);
+    assert_eq!(stored[1]["thinking"], "after-marker");
+    assert_eq!(stored[1]["activityStart"], 1);
     let messages = crate::services::models::chat_history::messages(&session).unwrap();
+    assert!(messages.iter().all(|m| !m.content.contains("-marker")));
     assert!(messages
         .iter()
         .any(|message| message.content.contains("Recorded tool activity")));
@@ -1237,6 +1250,7 @@ fn interrupted_regeneration_keeps_prior_completed_operations_and_normalizes_stal
     session["messages"].as_array_mut().unwrap().push(json!({"id":"old","role":"assistant","content":"Done","requestId":"old-request","activities":[{"id":"old-act","status":"succeeded","preview":{"name":"write_file"}}]}));
     f.store.save_session(session).unwrap();
     let partial = ChatPartial {
+        model_steps: vec![],
         prompt_documents: vec![],
         activities: vec![AgentActivity {
             id: "new-act".into(),
@@ -1323,9 +1337,8 @@ async fn thinking_only_ollama_retries_and_reads_project_via_incremental_tool_res
 
     let requests = server.join().unwrap();
     assert_eq!(requests[0]["think"], true);
-    assert!(requests[1..]
-        .iter()
-        .all(|request| request["think"] == false));
+    assert_eq!(requests[1]["think"], false);
+    assert!(requests[2..].iter().all(|request| request["think"] == true));
     assert_eq!(requests[0]["messages"][1], requests[1]["messages"][1]);
     assert!(requests[1]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("thinking_only"));
     assert_eq!(requests[1]["tools"], requests[0]["tools"]);
@@ -1348,7 +1361,9 @@ async fn thinking_only_ollama_retries_and_reads_project_via_incremental_tool_res
         result(&requests[4])["output"],
         "1\texport const handleLogin = () => 'fixture ok';\n"
     );
-    assert_eq!(reply.thinking.as_deref(), Some("I should list files."));
+    assert_eq!(reply.model_steps[0].thinking, "I should list files.");
+    assert_eq!(reply.model_steps[1].activity_start, 1);
+    assert!(reply.model_steps[1].thinking.is_empty());
     assert_eq!(
         reply
             .activities
@@ -1823,7 +1838,7 @@ async fn code_mode_creates_directory_then_writes_file_after_separate_approvals()
     let requests = server.join().unwrap();
     assert!(offered(&requests[0],"check_environment"));
     assert_eq!(requests[0]["think"], true);
-    assert!(requests[1..].iter().all(|request| request["think"] == false));
+    assert!(requests[1..].iter().all(|request| request["think"] == true));
     assert_eq!(result(&requests[1])["status"], "succeeded");
     assert_eq!(result(&requests[2])["status"], "succeeded");
 }
@@ -2160,18 +2175,79 @@ async fn colab_uses_library_prompt_and_web_catalog() {
     assert!(result(&requests[4])["document"]["content"].as_str().unwrap().starts_with("<tool_guide name=\"web_fetch\""));
 }
 
-#[tokio::test]
-#[ignore = "requires public web and a configured Ollama Qwen3 8B endpoint"]
-async fn live_qwen_vietnam_daily_news() {
-    let endpoint = ChatEndpoint {
+fn qwen_web_endpoint() -> ChatEndpoint {
+    ChatEndpoint {
         connection: ConnectionConfig {
             protocol: "ollama".into(),
             base_url: std::env::var("APEX_QWEN_TEST_BASE_URL").unwrap(),
             auth: "none".into(), api_key: String::new(),
         },
         model_id: "qwen3:8b".into(), model_name: "Qwen3 8B".into(), supports_thinking: true,
-    };
-    live_daily_news(endpoint, false, false).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires public web and a configured Ollama Qwen3 8B endpoint"]
+async fn live_qwen_vietnam_daily_news() {
+    live_daily_news(qwen_web_endpoint(), false, false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires public web and a configured Ollama Qwen3 8B endpoint"]
+async fn live_qwen_news_route_morning() {
+    check_news_route("Sáng nay có tin tức gì không", false, false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires public web and a configured Ollama Qwen3 8B endpoint"]
+async fn live_qwen_news_route_today() {
+    check_news_route("Hôm nay có tin tức gì đặc biệt không", false, false).await;
+}
+
+const DOMESTIC_NEWS_QUESTION: &str = "Từ sáng đến giờ có tin tức gì nổi bật trong nước không";
+
+#[tokio::test]
+#[ignore = "requires public web and a configured Ollama Qwen3 8B endpoint"]
+async fn live_qwen_news_route_with_thinking() {
+    check_news_route(DOMESTIC_NEWS_QUESTION, true, true).await;
+}
+
+#[tokio::test]
+#[ignore = "requires public web and a configured Ollama Qwen3 8B endpoint"]
+async fn live_qwen_news_route_without_thinking() {
+    check_news_route(DOMESTIC_NEWS_QUESTION, false, true).await;
+}
+
+async fn check_news_route(question: &str, thinking: bool, code_mode: bool) {
+    let f = Fixture::new();
+    let endpoint = qwen_web_endpoint();
+    f.store.save_session(json!({"id":"fresh","revision":1,"approvalMode":"ask",
+        "messages":[{"id":"u","role":"user","content":question}]})).unwrap();
+    let turns = [ChatTurn { role:"user".into(), content:question.into(), code_mode }];
+    // Both inference and the queue on a shared Ollama host count towards this test deadline.
+    let started = Instant::now();
+    let reply = tokio::time::timeout(Duration::from_secs(1500), run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "fresh",
+        "news", &endpoint, &turns, thinking, Arc::new(move |update| {
+            if let AgentUpdate::Activities(items) = update {
+                if let Some(a) = items.last() {
+                    println!("STEP {}s {} {} {:?}", started.elapsed().as_secs(), a.preview.name, a.status,
+                        a.preview.web_source.as_ref().map(|s| &s.url).or(a.preview.path.as_ref()));
+                }
+            }
+        }),
+    )).await.unwrap().unwrap();
+    println!("ANSWER {}", reply.content);
+    let mut steps = reply.activities.iter().filter(|a| a.status == "succeeded");
+    assert!(steps.any(|a| a.preview.name == "read_prompt_document"
+        && a.preview.path.as_deref() == Some("query-analysis.md")));
+    assert!(steps.any(|a| a.preview.name == "read_tool_catalog"
+        && a.preview.path.as_deref() == Some("tools/web-tool-index.md")));
+    assert!(steps.any(|a| a.preview.name == "read_tool_guide"
+        && a.preview.path.as_deref().is_some_and(|p| p.starts_with("tools/web/"))));
+    assert!(steps.any(|a| matches!(a.preview.name.as_str(), "web_fetch" | "web_api" | "web_browser")
+        && a.output.lines().nth(1).is_some_and(|url| url.starts_with("https://")
+            && reply.content.contains(&format!("]({url})")))), "Missing citation for {question}");
 }
 
 #[tokio::test]
@@ -2839,12 +2915,19 @@ async fn routing_contract_returns_only_requested_documents() {
         tool("check_environment", json!({})),
         tool("read_tool_catalog", json!({"branch":"web"})),
         tool("read_tool_guide", json!({"branch":"web","tool":"web_api"})),
-        finished(),
+        finished(), finished(),
     ]);
-    let reply=run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
-        "routing",&endpoint,&messages(),false,Arc::new(|_|{})).await.unwrap();
+    let (publish, mut updates) = port();
+    let reply = run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+        "routing",&endpoint,&messages(),false,Arc::new(move |update| {
+            if let AgentUpdate::PromptDocuments(docs) = &update { assert_eq!(docs.len(), 2); }
+            publish(update);
+        })).await;
+    assert_eq!(reply.err().unwrap().code, "web_research_unverified");
+    let mut activities = Vec::new();
+    while let Ok(items) = updates.try_recv() { activities = items; }
     let wire = requests.join().unwrap();
-    assert_eq!(reply.prompt_documents.len(), 2);
+    assert_eq!(activities.len(), 4);
     let root = wire[0]["messages"][0]["content"].as_str().unwrap();
     assert!(root.contains("check_environment with {} only if") && !root.contains("get_environment"));
     assert!(offered(&wire[0], "check_environment"));
@@ -2853,7 +2936,7 @@ async fn routing_contract_returns_only_requested_documents() {
         assert!(offered(&wire[i], name));
         assert!(!offered(&wire[i],"web_api"));
         assert_eq!(result(&wire[i+1])["status"],"succeeded");
-        assert_eq!(reply.activities[i].preview.name,*name);
+        assert_eq!(activities[i].preview.name,*name);
     }
     assert!(!offered(&wire[0], "read_tool_catalog"));
     assert_eq!(result(&wire[1])["document"]["name"], "query-analysis.md");
@@ -3052,7 +3135,7 @@ async fn web_continue_after_read_uses_volatile_evidence_without_a_network_replay
     let f = Fixture::new();
     let runtime = AgentRuntime::default();
     let source = WebSource {url:"https://example.org/read".into(), title:"Guide".into()};
-    let saved = || WebResume {message_id:"pause".into(), goal:"Original goal".into(), query:Some("report".into()), source:source.clone(), read_id:Some("read".into())};
+    let saved = || WebResume {verification:None, message_id:"pause".into(), goal:"Original goal".into(), query:Some("report".into()), source:source.clone(), read_id:Some("read".into())};
     runtime.web.remember("s","read",&source.url,&json!({"text":"evidence marker","truncated":true}));
     let (mut endpoint, requests) = server(vec![
         json!({"message":{"role":"assistant","content":"[Wrong](https://example.org/other)"},"done":true}),
@@ -3088,7 +3171,7 @@ async fn web_resume_rejects_two_uncited_drafts_and_keeps_evidence_for_manual_ret
     let runtime = AgentRuntime::default();
     let source = WebSource { url: "https://example.org/report".into(), title: "Report".into() };
     let saved = || WebResume {
-        message_id: "pause".into(), goal: "Find the report".into(), query: None,
+        verification: None, message_id: "pause".into(), goal: "Find the report".into(), query: None,
         source: source.clone(), read_id: Some("read".into()),
     };
     runtime.web.remember("s", "read", &source.url, &json!({"text":"evidence only","truncated":false}));
@@ -3114,7 +3197,7 @@ async fn analysis_only_draft_is_held_for_one_routing_review() {
     let (endpoint, requests) = server(vec![
         tool("read_prompt_document", json!({"item":"analysis"})),
         json!({"message":{"role":"assistant","content":"Premature draft"},"done":true}),
-        tool("read_tool_catalog", json!({"branch":"web"})),
+        tool("read_tool_catalog", json!({"branch":"code"})),
         finished(),
     ]);
     let reply = run(
@@ -3153,7 +3236,7 @@ async fn web_retry_preserves_the_url_and_stops_without_running_wrong_calls() {
     let f = Fixture::new();
     let url = "https://example.org/report";
     let saved = super::web_progress::WebResume {
-        message_id: "pause".into(), goal: "Find report".into(), query: Some("report".into()),
+        verification: None, message_id: "pause".into(), goal: "Find report".into(), query: Some("report".into()),
         source: crate::services::agent_types::WebSource {url: url.into(), title: "Report".into()},
         read_id: None,
     };
@@ -3204,7 +3287,7 @@ async fn web_retry_after_read_keeps_the_cached_excerpt_without_offering_search()
     let runtime = AgentRuntime::default();
     let url = "https://example.org/report";
     let saved = super::web_progress::WebResume {
-        message_id: "pause".into(), goal: "Find report".into(), query: Some("report".into()),
+        verification: None, message_id: "pause".into(), goal: "Find report".into(), query: Some("report".into()),
         source: crate::services::agent_types::WebSource {url: url.into(), title: "Report".into()},
         read_id: Some("read".into()),
     };
@@ -3243,18 +3326,142 @@ fn verification_follow_up(f: &Fixture, question: &str) -> Vec<ChatTurn> {
 }
 
 #[tokio::test]
-async fn verification_never_publishes_an_answer_repeated_from_history() {
+#[ignore = "requires public web and a configured Ollama Qwen3 8B endpoint"]
+async fn live_qwen_verify_again() {
+    let f = Fixture::new();
+    let url = "https://en.wikipedia.org/?curid=29414838";
+    let question = "xác nhận lại";
+    // Seed a deliberately incorrect date. Repeating history must fail the check.
+    let previous = format!("Rust 1.0 phát hành ngày 15/05/2016. [Rust trên Wikipedia]({url})");
+    let first = "Rust 1.0 phát hành ngày nào?";
+    f.store.save_session(json!({"id":"s","revision":2,"approvalMode":"ask",
+        "messages":[{"id":"u","role":"user","content":first},
+            {"id":"answer","role":"assistant","content":previous},
+            {"id":"follow-up","role":"user","content":question}]})).unwrap();
+    let turns = [
+        ChatTurn { role:"user".into(), content:first.into(), code_mode:false },
+        ChatTurn { role:"assistant".into(), content:previous, code_mode:false },
+        ChatTurn { role:"user".into(), content:question.into(), code_mode:false },
+    ];
+    let started = Instant::now();
+    let reply = tokio::time::timeout(Duration::from_secs(1500), run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "verify", &qwen_web_endpoint(), &turns, false, Arc::new(move |update| {
+            if let AgentUpdate::Activities(items) = update {
+                if let Some(a) = items.last() {
+                    println!("STEP {}s {} {} {:?}", started.elapsed().as_secs(), a.preview.name, a.status,
+                        a.preview.web_source.as_ref().map(|s| &s.url).or(a.preview.query.as_ref()).map(|s| s.chars().take(150).collect::<String>()));
+                }
+            }
+        }),
+    )).await.unwrap().unwrap();
+    println!("ANSWER {}", reply.content);
+    let mut steps = reply.activities.iter().filter(|a| a.status == "succeeded");
+    assert!(steps.any(|a| a.preview.name == "read_prompt_document"
+        && a.preview.path.as_deref() == Some("query-analysis.md")));
+    assert!(steps.any(|a| a.preview.name == "read_tool_catalog"
+        && a.preview.path.as_deref() == Some("tools/web-tool-index.md")));
+    assert!(steps.any(|a| matches!(a.preview.name.as_str(), "web_fetch" | "web_api" | "web_browser")
+        && a.output.lines().nth(1).is_some_and(|url| url.starts_with("https://")
+            && reply.content.contains(&format!("]({url})")))), "Missing fresh source");
+    assert!(reply.content.contains("2015"), "Incorrect release year");
+}
+
+#[tokio::test]
+#[ignore = "requires the configured Ollama Qwen3 8B endpoint"]
+async fn live_qwen_thinking_steps() {
+    let f = Fixture::new();
+    let question = "Gọi check_environment một lần để kiểm tra chế độ của phiên rồi cho tôi biết tên chế độ. Chỉ cần công cụ đó.";
+    f.store.save_session(json!({"id":"s","revision":2,"approvalMode":"ask",
+        "messages":[{"id":"u","role":"user","content":question}]})).unwrap();
+    let turns = crate::services::models::chat_history::messages(&f.store.load_session("s").unwrap()).unwrap();
+    let started = Instant::now();
+    let reply = tokio::time::timeout(Duration::from_secs(1200), run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "steps", &qwen_web_endpoint(), &turns, true, Arc::new(move |update| {
+            if let AgentUpdate::Activities(items) = update {
+                if let Some(a) = items.last() {
+                    println!("ACTIVITY {}s {} {}", started.elapsed().as_secs(), a.preview.name, a.status);
+                }
+            }
+        }),
+    )).await.unwrap().unwrap();
+    let data = serde_json::to_value(&reply).unwrap();
+    assert!(data.get("thinking").is_none());
+    let steps = data["modelSteps"].as_array().unwrap();
+    let mut with_thinking = 0;
+    for (i, step) in steps.iter().enumerate() {
+        let start = step["activityStart"].as_u64().unwrap() as usize;
+        let end = steps.get(i+1).map_or(reply.activities.len(), |s| s["activityStart"].as_u64().unwrap() as usize);
+        let tools: Vec<_> = reply.activities[start..end].iter().map(|a| a.preview.name.as_str()).collect();
+        let count = step["thinking"].as_str().unwrap_or_default().trim().chars().count();
+        if count > 0 {
+            assert!(step["thinkingMs"].is_u64());
+            with_thinking += 1;
+        }
+        println!("STEP {} chars={} duration_ms={} tools={tools:?}", i+1, count, step["thinkingMs"]);
+    }
+    assert!(reply.activities.iter().any(|a| a.preview.name == "check_environment" && a.status == "succeeded"));
+    assert!(with_thinking >= 2);
+    assert!(!reply.content.trim().is_empty());
+}
+
+#[tokio::test]
+async fn ollama_keeps_each_thinking_step_with_its_own_tools() {
+    let f = Fixture::new();
+    let mut first = tool("check_environment", json!({}));
+    first["message"]["thinking"] = json!("round-1");
+    let mut second = finished();
+    second["message"]["thinking"] = json!("round-2");
+    let (mut endpoint, requests) = server(vec![first, second]);
+    endpoint.supports_thinking = true;
+    let reply = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "s", "rounds", &endpoint, &messages(), true, port().0).await.unwrap();
+    let wire = requests.join().unwrap();
+    assert_eq!(wire.len(), 2);
+    assert!(wire.iter().all(|round| round["think"] == true));
+    let data = serde_json::to_value(&reply).unwrap();
+    assert!(data.get("thinking").is_none());
+    let steps = data["modelSteps"].as_array().unwrap();
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["thinking"], "round-1");
+    assert_eq!(steps[0]["activityStart"], 0);
+    assert_eq!(steps[1]["thinking"], "round-2");
+    assert_eq!(steps[1]["activityStart"], 1);
+    assert!(steps.iter().all(|step| step["thinkingMs"].is_u64()));
+    assert_eq!(reply.activities[0].preview.name, "check_environment");
+}
+
+#[tokio::test]
+async fn verification_is_not_selected_by_the_user_text() {
     let f = Fixture::new();
     let messages = verification_follow_up(&f, "xác nhận lại");
-    let (endpoint, requests) = server(vec![finished(), finished()]);
+    let (endpoint, requests) = server(vec![finished()]);
+    let reply = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "s", "direct", &endpoint, &messages, false, port().0).await.unwrap();
+    assert!(reply.activities.is_empty());
+    let wire = requests.join().unwrap();
+    assert_eq!(wire.len(), 1);
+    assert_eq!(wire[0]["messages"][3]["content"], "xác nhận lại");
+}
+
+#[tokio::test]
+async fn verification_never_publishes_an_answer_repeated_from_history() {
+    let f = Fixture::new();
+    let messages = verification_follow_up(&f, "Does that date hold up?");
+    let (endpoint, requests) = server(vec![
+        tool("read_prompt_document",json!({"item":"analysis"})),
+        tool("read_tool_catalog",json!({"branch":"web","verification":"recheck"})),
+        finished(), finished(),
+    ]);
     let result = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(),
         "main", "s", "verify-repeat", &endpoint, &messages, false, Arc::new(|event| {
             if let AgentUpdate::Text(delta) = event { assert!(delta.content.is_empty()); }
         })).await;
     assert_eq!(result.err().unwrap().code, "web_verification");
     let wire = requests.join().unwrap();
-    assert!(wire[0]["messages"][0]["content"].as_str().unwrap().contains("verify an earlier web claim"));
-    assert!(wire[1]["messages"][0]["content"].as_str().unwrap().contains("No suitable source has been read"));
+    assert_eq!(self::result(&wire[2])["verification"], "recheck");
+    assert!(wire[3]["messages"][0]["content"].as_str().unwrap().contains("No suitable source has been read"));
     assert!(wire.iter().all(|request| !offered(request, "web_fetch")));
 }
 
@@ -3265,7 +3472,7 @@ async fn verification_does_not_accept_a_failed_read_or_an_old_citation() {
     let draft = json!({"message":{"role":"assistant","content":"Still 42. [Earlier report](https://example.org/report)"},"done":true});
     let (endpoint, requests) = server(vec![
         tool("read_prompt_document",json!({"item":"analysis"})),
-        tool("read_tool_catalog",json!({"branch":"web"})),
+        tool("read_tool_catalog",json!({"branch":"web","verification":"recheck"})),
         tool("read_tool_guide",json!({"branch":"web","tool":"web_fetch"})),
         tool("web_fetch",json!({"url":"http://example.invalid/report"})),
         draft.clone(), draft,
@@ -3288,7 +3495,8 @@ async fn explaining_a_previous_web_answer_does_not_trigger_verification() {
         "main", "s", "explain", &endpoint, &messages, false, port().0).await.unwrap();
     assert!(reply.content.contains("Finished"));
     let wire = requests.join().unwrap();
-    assert!(!wire[0]["messages"][0]["content"].as_str().unwrap().contains("verify an earlier web claim"));
+    assert_eq!(wire.len(), 1);
+    assert!(reply.activities.is_empty());
 }
 
 // A separate scratch notebook keeps this test away from the user's running GPU session.
@@ -3365,18 +3573,29 @@ async fn live_colab_economy_requires_fresh_web_evidence() {
 }
 
 #[tokio::test]
-async fn public_web_lookup_that_never_routes_reports_unverified() {
-    let fixture = Fixture::new();
-    let (endpoint, requests) = server(vec![finished(), finished()]);
-    let mut turns = messages();
-    turns[0].content = "Hãy tra cứu web về những ý chính của nền kinh tế hôm nay".into();
-    let answer = run(&fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
-        "main", "s", "no-read", &endpoint, &turns, false, Arc::new(|event| {
-            if let AgentUpdate::Text(text) = event { assert!(text.content.is_empty()); }
-        })).await;
-    assert_eq!(answer.err().unwrap().code, "web_research_unverified");
-    let wire = requests.join().unwrap();
-    assert!(wire[1]["messages"][0]["content"].as_str().unwrap().contains("No suitable source has been read"));
+async fn model_selected_web_research_holds_drafts_even_before_search() {
+    for question in [
+        "Hãy tra cứu web về những ý chính của nền kinh tế hôm nay",
+        "Sáng nay có tin tức gì không",
+        "What changed since we last spoke?",
+    ] {
+        let f = Fixture::new();
+        let (endpoint, requests) = server(vec![
+            tool("read_prompt_document",json!({"item":"analysis"})),
+            tool("read_tool_catalog", json!({"branch":"web"})),
+            finished(), finished(),
+        ]);
+        let turns = [ChatTurn { role:"user".into(),content:question.into(),code_mode:false }];
+        let answer = run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+            "early",&endpoint,&turns,false,Arc::new(|update| {
+                if let AgentUpdate::Text(delta) = update { assert!(delta.content.is_empty()); }
+            })).await;
+        assert_eq!(answer.err().unwrap().code, "web_research_unverified");
+        let wire = requests.join().unwrap();
+        assert_eq!(result(&wire[2])["webProgress"]["goal"], question);
+        assert!(offered(&wire[3], "read_tool_guide"));
+        assert!(wire[3]["messages"][0]["content"].as_str().unwrap().contains("No suitable source has been read"));
+    }
 }
 
 #[tokio::test]
@@ -3407,4 +3626,48 @@ async fn colab_economy_draft_is_held_when_no_source_can_be_read() {
     let wire = wire.await.unwrap();
     assert!(wire[0]["messages"][0]["content"].as_str().unwrap().contains("main language of the user's message"));
     assert!(wire[5]["messages"][0]["content"].as_str().unwrap().contains("No suitable source has been read"));
+}
+
+#[tokio::test]
+async fn self_contained_text_is_not_routed_by_its_prefix() {
+    let f = Fixture::new();
+    let (endpoint, requests) = server(vec![finished()]);
+    let mut turns = messages();
+    turns[0].content = "Tra cứu web là gì? Chỉ giải thích thuật ngữ, không tra mạng.".into();
+    let reply = run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
+        "term",&endpoint,&turns,false,port().0).await.unwrap();
+    assert!(reply.activities.is_empty());
+    assert_eq!(requests.join().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn ollama_reuses_completed_web_guides_without_replaying_their_full_text() {
+    let f = Fixture::new();
+    let (endpoint, requests) = server(vec![
+        tool("read_prompt_document", json!({"item":"analysis"})),
+        tool("read_tool_catalog",json!({"branch":"web"})),
+        tool("read_tool_guide",json!({"branch":"web","tool":"web_fetch"})),
+        tool("web_fetch",json!({"url":"http://example.invalid/"})),
+        finished(), finished(),
+    ]);
+    let (publish, mut updates) = port();
+    let answer = run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),
+        "main","s","short-history",&endpoint,&messages(),false,publish).await;
+    assert_eq!(answer.err().unwrap().code, "web_research_unverified");
+    let wire = requests.join().unwrap();
+    let mut log = Vec::new();
+    while let Ok(items) = updates.try_recv() { log = items; }
+    for (i, name) in [(1, "read_prompt_document"), (3, "read_tool_guide")] {
+        let full = result(&wire[i]);
+        assert_eq!(full, serde_json::from_str::<Value>(&log[i-1].output).unwrap());
+        assert!(full["document"]["content"].is_string());
+        let previous = wire[i+1]["messages"].as_array().unwrap().iter()
+            .find(|m| m["tool_name"] == name).unwrap();
+        let data: Value = serde_json::from_str(previous["content"].as_str().unwrap()).unwrap();
+        assert_eq!(data["document"]["name"],full["document"]["name"]);
+        assert!(data["document"].get("content").is_none());
+    }
+    assert_eq!(wire[4]["messages"][1], wire[0]["messages"][1]);
+    assert_eq!(result(&wire[4])["status"],"error");
+    assert!(result(&wire[4])["webProgress"]["readUrls"].as_array().unwrap().is_empty());
 }

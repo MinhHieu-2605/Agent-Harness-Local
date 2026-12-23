@@ -81,6 +81,22 @@
       const actions = reply.activities ?? [];
       const failed = actions.filter(a => a.preview.name === 'model_diagnostic' && a.status === 'error');
       const stopReason = JSON.parse(failed.at(-1)?.preview.query ?? '{}').stop_reason;
+      const sample = document.createElement('div');
+      sample.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;';
+      sample.append(select('.model-diagnostic').cloneNode(true));
+      document.body.append(sample);
+      try {
+        const identity = sample.querySelector('.model-diagnostic-identity');
+        const status = sample.querySelector('.model-diagnostic-status');
+        for (const width of [260, 720]) {
+          sample.style.width = width + 'px';
+          const left = identity.getBoundingClientRect(), right = status.getBoundingClientRect();
+          if (sample.scrollWidth > width + 1 ||
+              (width === 260 ? right.top < left.bottom : Math.abs((right.top + right.bottom) - (left.top + left.bottom)) > 2)) {
+            throw Error('Misaligned model response at ' + width + 'px');
+          }
+        }
+      } finally { sample.remove(); }
       const ok = !!reply.interrupted && error.dataset.retryCount === '3' && retries.size === 3 &&
         failed.length === 4 && stopReason === 'retry_limit' &&
         actions.filter(a => a.preview.name === 'web_search').length === 1 &&

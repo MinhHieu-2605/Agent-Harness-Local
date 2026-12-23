@@ -1,6 +1,6 @@
 <tool_index level="2" branch="code">
   <core_directive>
-    Chọn công cụ theo việc cần làm. Đọc hướng dẫn trước lần dùng đầu tiên trong lượt.
+    Chọn công cụ trong danh mục. Để mở hướng dẫn, gọi read_tool_guide với branch="code" và đúng tên công cụ. Làm theo hướng dẫn để chạy công cụ.
     native_modes cho biết mode gọi trực tiếp. sdk="python" dùng được trong code_mode. Khi chưa chọn dự án, chỉ có record_intent.
   </core_directive>
   <project_read>

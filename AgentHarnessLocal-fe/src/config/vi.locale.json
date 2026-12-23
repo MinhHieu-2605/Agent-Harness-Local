@@ -640,6 +640,7 @@
   "Could not save model settings. Try again.": "Không lưu được cấu hình mô hình. Hãy thử lại.",
   "Could not load model settings.": "Không tải được cấu hình mô hình.",
   "Select model": "Chọn mô hình",
+  "Step": "Bước",
   "Thinking": "Suy nghĩ",
   "Toggle Thinking": "Bật/tắt Thinking",
   "This model does not support Thinking.": "Mô hình này không hỗ trợ Thinking.",

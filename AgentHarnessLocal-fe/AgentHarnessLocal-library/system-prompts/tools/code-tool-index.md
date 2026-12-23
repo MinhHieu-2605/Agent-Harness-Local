@@ -1,7 +1,7 @@
 ```xml
 <tool_index level="2" branch="code">
   <core_directive>
-    Choose by task. Read the guide before the first use this turn.
+    Choose a listed tool. To open its guide, call read_tool_guide with branch="code" and the exact tool name. Follow the guide to run the tool.
     native_modes lists direct modes. sdk="python" marks code_mode helpers. Without a project, only record_intent is available.
   </core_directive>
   <project_read>

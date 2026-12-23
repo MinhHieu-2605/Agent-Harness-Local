@@ -11,7 +11,7 @@
         <argument name="query" type="string" required="true"/>
         <argument name="source" type="string" required="false"/>
       </command>
-      Call the function through the connection tool interface, passing the declared values in arguments.
+      Call web_search with {"query":"search terms"}. Replace "search terms" with the topic and relevant dates.
     </native></call_format>
   <response_format>
     Page, source, and data fields describe successful responses. On failure, use the fields actually returned.
@@ -30,6 +30,6 @@
   </response_format>
   <constraints>Send only public information. Use titles and snippets to select sources, then open the source to verify claims.</constraints>
   <error_handling>Read code and error. If blocked or rate-limited, choose another suitable source and respect access restrictions.</error_handling>
-  <next_action>Follow nextAction. For verification, open a suitable result before searching again.</next_action>
+  <next_action>Follow nextAction. For a relevant result, call read_tool_guide with {"branch":"web","tool":"web_fetch"} if needed, then call web_fetch with the exact results[].url to verify the source.</next_action>
 </tool_guide>
 ```

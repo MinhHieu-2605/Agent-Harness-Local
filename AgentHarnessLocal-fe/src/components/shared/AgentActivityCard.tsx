@@ -13,13 +13,13 @@ import {Icon} from '../ui/Icon';
 import { CodeModeSteps } from './CodeModeSteps';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Mỗi thẻ đại diện một thao tác thật ===
-interface Props {activity:AgentActivity;reviewed?:boolean;restored?:boolean;undoDisabled?:boolean;onUndo?:(activityId:string)=>Promise<void>;onRespondApproval?:(activityId:string,allow:boolean)=>Promise<void>;}
+interface Props {activity:AgentActivity;raw?:boolean;reviewed?:boolean;restored?:boolean;undoDisabled?:boolean;onUndo?:(activityId:string)=>Promise<void>;onRespondApproval?:(activityId:string,allow:boolean)=>Promise<void>;}
 const READ_REQUIRED_LOG='Read the current file before changing it again. Use edit_file for a targeted change.';
-export function AgentActivityCard({activity:record,reviewed=false,onRespondApproval,restored,undoDisabled,onUndo}:Props){
+export function AgentActivityCard({activity:record,raw=false,reviewed=false,onRespondApproval,restored,undoDisabled,onUndo}:Props){
  const directoryConflict=record.preview.name==='create_directory'&&record.status==='blocked'&&record.error==='Directory target already exists';
  const readRequired=record.status==='blocked'&&(record.preview.name==='write_file'||record.preview.name==='edit_file')&&record.error===READ_REQUIRED_LOG;
  const failedExit=record.exitCode!=null&&record.exitCode!==0&&record.status!=='cancelled';
- const activity:AgentActivity=directoryConflict||readRequired||failedExit?{...record,status:'error'}:record;
+ const activity:AgentActivity=!raw && (directoryConflict||readRequired||failedExit)?{...record,status:'error'}:record;
  // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Khóa ngay lần bấm đầu và bỏ cập nhật khi rời thẻ ===
  const t=useTranslation(),alive=useRef(true),locked=useRef(false);
  const [deciding,setDeciding]=useState(false),[submitted,setSubmitted]=useState(false),[error,setError]=useState('');
@@ -28,13 +28,13 @@ export function AgentActivityCard({activity:record,reviewed=false,onRespondAppro
  const preview=activity.preview;
  const toolIcon=AGENT_TOOL_PRESENTATION[preview.name as keyof typeof AGENT_TOOL_PRESENTATION]?.icon ?? 'terminal';
  const commandLanguage=preview.shell==='powershell'||preview.shell==='python'||preview.shell==='java'?preview.shell:'bash';
- const commandTokens=useMemo(()=>highlightCode(preview.command??'',commandLanguage),[preview.command,commandLanguage]);
- const parsed=useMemo(()=>preview.diff===undefined?null:parseAgentDiff(preview.diff),[preview.diff]);
+ const commandTokens=useMemo(()=>raw?[]:highlightCode(preview.command??'',commandLanguage),[raw,preview.command,commandLanguage]);
+ const parsed=useMemo(()=>raw||preview.diff===undefined?null:parseAgentDiff(preview.diff),[raw,preview.diff]);
  const showUndo=!reviewed&&preview.name==='delete_file'&&activity.status==='succeeded'&&activity.output==='File deleted.'&&!restored;
  const undoBlocked=!onUndo||undoDisabled||deciding;
  const undoLabel=t(deciding?'Restoring…':'Undo');
  const undoTooltip=t(!onUndo?'The backup for this deletion is unavailable.':undoDisabled?'Wait for the model to finish before restoring this file.':undoLabel);
- const context = [
+ const context = raw ? [] : [
   ['sourcePath',preview.sourcePath], ['path',preview.path], ['query',preview.query],
   ['shell',preview.shell], ['workingDirectory',preview.workingDirectory],
  ].flatMap(([key,value])=>value===undefined?[]:[`${key}: ${JSON.stringify(value)}`]);
@@ -57,7 +57,7 @@ export function AgentActivityCard({activity:record,reviewed=false,onRespondAppro
  function approve(){void decide(true);}
  function reject(){void decide(false);}
  // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: React escape toàn bộ preview và output do công cụ cung cấp ===
- if (preview.name === 'record_intent' && activity.output) {
+ if (!raw && preview.name === 'record_intent' && activity.output) {
   return <p className="agent-task-intent">
    <Icon name="info" />
    <strong>{t('Task goal')}</strong>
@@ -66,6 +66,15 @@ export function AgentActivityCard({activity:record,reviewed=false,onRespondAppro
  }
  return <section className="agent-activity" data-status={activity.status} aria-label={t('Tool operation')}>
   <div className="agent-activity-frame"><div className="agent-activity-main">
+   {raw ? <details className="agent-prompt-document agent-raw-tool" open={canDecide}>
+    <summary>
+     <Icon name="chevron"/><Icon name={toolIcon}/><code>{preview.name}</code>
+     <code className="agent-raw-status">{activity.status}</code>
+     {activity.exitCode != null && <code>exitCode {activity.exitCode}</code>}
+    </summary>
+    <RawPreview preview={preview}/>
+    <AgentActivityResult activity={activity} raw/>
+   </details> : <>
    <pre className="agent-activity-source agent-activity-context agent-tool-context" tabIndex={0}><Icon name={toolIcon}/><code>{[preview.name,...context].join('\n')}</code></pre>
    {preview.command!==undefined&&<pre className="agent-activity-source agent-activity-command agent-syntax" tabIndex={0}
     aria-label={t(preview.name==='code_mode'?'Source code':'Command')}><code>{commandTokens.map((token,index)=><CodeTokenNode key={index} token={token}/>)}</code></pre>}
@@ -75,6 +84,7 @@ export function AgentActivityCard({activity:record,reviewed=false,onRespondAppro
    {preview.diff!==undefined&&<AgentDiffView source={preview.diff} parsed={parsed} filename={preview.path}/>}
    {!!preview.steps?.length&&<CodeModeSteps steps={preview.steps}/>}
    <AgentActivityResult activity={activity}/>
+   </>}
    {restored&&!reviewed&&<p className="agent-activity-metadata">{t('File restored')}</p>}
   {(canDecide||error)&&<footer className="agent-activity-footer">
    {canDecide&&<div className="agent-activity-decisions">
@@ -87,4 +97,14 @@ export function AgentActivityCard({activity:record,reviewed=false,onRespondAppro
   {showUndo&&<button type="button" className="agent-undo-button" aria-disabled={!!undoBlocked} data-tooltip={undoTooltip} onClick={handleUndo}><Icon name="restore"/>{undoLabel}</button>}
   </div>
  </section>;
+}
+
+// Display the saved fields directly. Web response bodies are shown once in AgentActivityResult.
+function RawPreview({preview}: {preview: AgentActivity['preview']}) {
+ const {name, webExcerpt, webTrace, ...fields} = preview;
+ return <>{Object.entries(fields).map(([key, value]) => value == null ? null :
+  <div className="agent-raw-field" key={key}>
+   <span>{key}</span>
+   <pre className="agent-activity-source" tabIndex={0}><code>{typeof value === 'string' ? value : JSON.stringify(value)}</code></pre>
+  </div>)}</>;
 }

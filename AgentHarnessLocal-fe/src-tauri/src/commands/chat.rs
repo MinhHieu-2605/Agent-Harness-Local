@@ -100,6 +100,13 @@ pub(super) async fn chat_generate(
     let updates: crate::services::agent::Publisher = std::sync::Arc::new(move |update| {
         let runtime = publish_app.state::<ChatRuntime>();
         let partial = match update {
+            crate::services::agent::AgentUpdate::StepStarted(start) => {
+                runtime.start_step(&publish_owner, &publish_id, &publish_request, start);
+                None
+            }
+            crate::services::agent::AgentUpdate::StepTiming(ms) => {
+                runtime.finish_step(&publish_owner, &publish_id, &publish_request, ms)
+            }
             crate::services::agent::AgentUpdate::RollbackResponse(bytes) => {
                 runtime.rollback_response(&publish_owner, &publish_id, &publish_request, bytes)
             }
@@ -128,7 +135,7 @@ pub(super) async fn chat_generate(
             publish(&publish_app, partial);
         }
     });
-    let mut result = wait_for_reply(cancel, async {
+    let result = wait_for_reply(cancel, async {
         let state = app.state::<NativeState>();
         let colab = app.state::<ColabMcp>();
         let timeout_seconds = model_timeout::configured(&state.store)?;
@@ -163,9 +170,6 @@ pub(super) async fn chat_generate(
         app.state::<ChatRuntime>()
             .partial(window.label(), &source_session, &request_id)
     {
-        if let Ok(reply) = result.as_mut() {
-            reply.thinking_ms = partial.thinking_ms;
-        }
         publish(&app, partial);
     }
     result

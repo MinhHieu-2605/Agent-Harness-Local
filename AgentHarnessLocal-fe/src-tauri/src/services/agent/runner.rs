@@ -11,7 +11,7 @@ use crate::{
         colab_mcp::{self, ColabMcp},
         models::{
             agent_colab, agent_network, model_timeout, response_diagnostic,
-            chat_types::{ChatEndpoint, ChatReply, ChatTurn, PromptDocument},
+            chat_types::{ChatEndpoint, ChatReply, ChatTurn, ModelStep, PromptDocument},
             stream_decoder::StreamChunk,
             types::{ProbeError, Protocol},
             validation,
@@ -26,6 +26,8 @@ use std::{
     sync::{atomic::Ordering, Arc},
 };
 pub enum AgentUpdate {
+    StepStarted(usize),
+    StepTiming(Option<u64>),
     Text(StreamChunk),
     RollbackResponse(usize),
     PromptDocuments(Vec<PromptDocument>),
@@ -156,6 +158,7 @@ impl Recovery<'_> {
         web: &mut super::web_task::WebTask,
         thinking: bool,
         code_mode: bool,
+        steps: &mut Vec<ModelStep>,
         mut emit: impl FnMut(StreamChunk) -> usize + Send,
     ) -> Result<ModelToolReply, ProbeError> {
         let step = super::retry_step::RetryStep::current(turns, web);
@@ -171,18 +174,31 @@ impl Recovery<'_> {
             let retry = attempt > 0;
             let scoped = retry || follow_up;
             let mut shown = 0;
+            let mut attempt_step = ModelStep::new(self.job.activity_count());
+            (self.publish)(AgentUpdate::StepStarted(attempt_step.activity_start));
             let (result, capture) = response_diagnostic::capture(model.complete_turn(
                 retry_turns.as_deref().unwrap_or(turns),
                 thinking && !retry,
                 code_mode,
                 |mut chunk| {
+                    let ends_thinking = !chunk.content.is_empty()
+                        && (attempt_step.running() || !chunk.thinking.is_empty());
+                    attempt_step.append(&chunk);
                     if scoped && step.reading() {
                         chunk.content.clear();
                     }
-                    shown += emit(chunk);
+                    let visible = emit(chunk);
+                    shown += visible;
+                    // A withheld draft has no visible text delta to stop the live timer.
+                    if ends_thinking && visible == 0 {
+                        (self.publish)(AgentUpdate::StepTiming(attempt_step.thinking_ms));
+                    }
                 },
             ))
             .await;
+            attempt_step.stop();
+            (self.publish)(AgentUpdate::StepTiming(attempt_step.thinking_ms));
+            steps.push(attempt_step);
             let problem = match result {
                 Ok(reply) if scoped && !step.accepts(&reply.calls) =>
                     ProbeError::new("invalid_response", "The response did not match the pending web step."),
@@ -245,14 +261,15 @@ fn complete(
     job: &AgentJob,
     model: AgentModel<'_>,
     content: String,
-    reasoning: String,
+    model_steps: Vec<ModelStep>,
 ) -> ChatReply {
     let (model_id, model_name) = model.identity();
     ChatReply {
         prompt_documents,
         activities: job.activities(),
         content,
-        thinking: (!reasoning.is_empty()).then_some(reasoning),
+        model_steps,
+        thinking: None,
         thinking_ms: None,
         model_id,
         model_name,
@@ -294,6 +311,15 @@ fn web_batch(first: ToolCall, remaining: &mut VecDeque<ToolCall>, code_mode: boo
         }
     }
     batch
+}
+
+// Once the model starts research, an earlier preamble is not a verified answer.
+fn hold_web_answer(web: &mut super::web_task::WebTask, content: &mut String, publish: &Publisher) {
+    web.require_source();
+    if web.needs_source() && !content.is_empty() {
+        publish(AgentUpdate::RollbackResponse(content.len()));
+        content.clear();
+    }
 }
 
 async fn run_web_batch(
@@ -583,12 +609,17 @@ pub(crate) async fn run_with_resume<'a>(
     let goal = resume.as_ref().map(|saved| saved.goal.as_str())
         .or_else(|| messages.last().map(|message| message.content.as_str())).unwrap_or_default();
     let mut web_task = super::web_task::WebTask::new(goal);
-    if resume.is_none() && super::web_task::explicit_web_lookup(goal) {
-        web_task.require_source();
-    }
-    if let Some(intent) = super::web_task::VerifyIntent::from_question(goal) {
-        let saved_session = store.load_session(session).map_err(error)?;
-        web_task.verify_follow_up(intent, &saved_session, &mut turns[0].content);
+    let start_check = |task: &mut super::web_task::WebTask, mode, instruction: &mut String| -> Result<(), ProbeError> {
+        let history = if mode == tool_catalog::WebVerification::Independent {
+            store.load_session(session).map_err(error)?
+        } else {
+            serde_json::Value::Null
+        };
+        task.begin_verification(mode, &history, instruction);
+        Ok(())
+    };
+    if let Some(mode) = resume.as_ref().and_then(|saved| saved.verification) {
+        start_check(&mut web_task, mode, &mut turns[0].content)?;
     }
     let resume = resume.filter(|saved| reqwest::Url::parse(&saved.source.url)
         .is_ok_and(|url| web_task.accepts_verification_site(&url)));
@@ -606,8 +637,7 @@ pub(crate) async fn run_with_resume<'a>(
     let colab_model = matches!(model, AgentModel::Colab(..));
     let colab_project = policy_key.project_id.is_some() && colab_model;
     let mut content = String::new();
-    let mut reasoning = String::new();
-    let mut round_thinking = thinking;
+    let mut model_steps = Vec::new();
     let local_model = matches!(model, AgentModel::Endpoint(endpoint, _)
         if matches!(validation::protocol(&endpoint.connection.protocol), Ok(Protocol::Ollama)));
     let mut denied = HashSet::new();
@@ -648,6 +678,7 @@ pub(crate) async fn run_with_resume<'a>(
                 return Err(error("Agent context is too large. Start a new chat."));
             }
         }
+        let sent = turns.len();
         let text_environment;
         let mut calls = {
             // Do not stream a speculative answer while waiting for the saved source to be read.
@@ -655,16 +686,14 @@ pub(crate) async fn run_with_resume<'a>(
             // Hold the draft until the link check passes, including on cancellation.
             let checking = web_task.checking();
             let waiting_for_source = web_task.needs_source();
-            let reply = recovery.request(model, &turns, &mut web_task, round_thinking, code_mode, |mut delta| {
+            let reply = recovery.request(model, &turns, &mut web_task, thinking, code_mode, &mut model_steps, |mut delta| {
                 if awaiting_read || checking || planning_only || waiting_for_source { delta.content.clear(); }
-                reasoning.push_str(&delta.thinking);
                 let shown = delta.content.len();
                 if shown > 0 || !delta.thinking.is_empty() {
                     (publish)(AgentUpdate::Text(delta));
                 }
                 shown
             }).await?;
-            round_thinking &= !reply.retried_without_thinking;
             if let Some(step) = web_step.as_mut() {
                 if !step.accepts(&reply.calls) {
                     if step.retry(&mut turns) {
@@ -705,11 +734,7 @@ pub(crate) async fn run_with_resume<'a>(
             }
             if reply.calls.is_empty() {
                 runtime.web.clear(session);
-                return Ok(complete(prompt_documents, job, model, content, reasoning));
-            }
-            // Giữ Thinking cho bước lập kế hoạch; các lượt sau đọc kết quả công cụ trực tiếp.
-            if code_mode && local_model && web_step.is_none() {
-                round_thinking = false;
+                return Ok(complete(prompt_documents, job, model, content, model_steps));
             }
             // Replay textual bootstrap as text, without fabricating provider tool IDs/signatures.
             text_environment = reply.environment_envelope.is_some();
@@ -790,6 +815,17 @@ pub(crate) async fn run_with_resume<'a>(
                 notify(&publish, job);
                 if requested.name == "read_tool_catalog" && requested.arguments["branch"] == "web"
                     && result["status"] == "succeeded" {
+                    // A catalog chosen after analysis starts research. A standalone
+                    // inspection of tool documentation is not a research request.
+                    if let Some(mode) = tool_catalog::WebVerification::from_catalog(&result) {
+                        start_check(&mut web_task, mode, &mut turns[0].content)?;
+                    }
+                    if web_task.verifying() || turns[0].discovered_tools.contains("read_tool_catalog") {
+                        if local_model {
+                            super::web_task::retire_guide(&mut turns[..sent], &requested.name);
+                        }
+                        hold_web_answer(&mut web_task, &mut content, &publish);
+                    }
                     result["webProgress"] = web_task.progress();
                 }
                 turns.push(if text_environment {
@@ -861,11 +897,7 @@ pub(crate) async fn run_with_resume<'a>(
                         || (matches!(call.name.as_str(), "web_fetch" | "web_api" | "web_browser")
                             && call.arguments["url"].as_str().and_then(web_research::browser_page_url).is_some())
                 }) {
-                    web_task.require_source();
-                    if web_task.needs_source() && !content.is_empty() {
-                        (publish)(AgentUpdate::RollbackResponse(content.len()));
-                        content.clear();
-                    }
+                    hold_web_answer(&mut web_task, &mut content, &publish);
                 }
                 if batch.iter().any(|call| !call_ids.insert(call.id.clone())) {
                     return Err(error("Duplicate tool call ID"));
@@ -874,6 +906,11 @@ pub(crate) async fn run_with_resume<'a>(
                 require_active(job, gate, store, &policy_key)?;
                 model.require_current_session()?;
                 for result in &mut results {
+                    if local_model {
+                        if let Some(name) = result.tool_name.as_deref() {
+                            super::web_task::retire_guide(&mut turns[..sent], name);
+                        }
+                    }
                     web_task.observe(result);
                     if let Some(id) = &result.tool_call_id {
                         job.web_result(id, &result.content);

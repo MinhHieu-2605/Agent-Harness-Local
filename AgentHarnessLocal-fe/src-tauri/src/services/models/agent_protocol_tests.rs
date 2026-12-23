@@ -597,6 +597,9 @@ fn colab_qwen_keeps_tool_results_and_only_accepts_valid_native_calls() {
     let thought = reply("<think>Check the path first.</think>\n<tool_call>{\"name\":\"list_files\",\"arguments\":{\"path\":\".\"}}</tool_call>").unwrap();
     assert_eq!(thought.thinking.as_deref(), Some("Check the path first."));
     assert_eq!(thought.calls.len(), 1);
+    let raw = "\n  **test**\t<example/>  \n";
+    let preserved = reply(&format!("<think>{raw}</think>ok")).unwrap();
+    assert_eq!(preserved.thinking.as_deref(), Some(raw));
     let group = r#"<tool_call>{"name":"read_file","arguments":{"path":"README.md"}}</tool_call>"#.repeat(9);
     assert_eq!(reply(&group).unwrap().calls.len(), 9);
     assert!(reply(&format!("{group}<tool_call>")).is_err());

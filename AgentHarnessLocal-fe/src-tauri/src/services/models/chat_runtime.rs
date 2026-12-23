@@ -1,7 +1,7 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Một yêu cầu mỗi phiên, có hủy HTTP và giữ lease đến khi FE lưu xong ===
 use super::stream_decoder::StreamChunk;
 use super::{
-    chat_types::{ChatTarget, ChatJob, ChatPartial},
+    chat_types::{ChatTarget, ChatJob, ChatPartial, ModelStep},
     types::ProbeError,
 };
 use crate::config::MODEL_CHAT_MAX_JOBS;
@@ -21,7 +21,6 @@ struct Active {
     receiver: Option<oneshot::Receiver<()>>,
     partial: ChatPartial,
     emitted: Option<Instant>,
-    thinking_clock: Option<Instant>,
 }
 #[derive(Default)]
 pub struct ChatRuntime {
@@ -78,6 +77,7 @@ impl ChatRuntime {
                     owner: owner.into(),
                 },
                 partial: ChatPartial {
+                    model_steps: Vec::new(),
                     prompt_documents:vec![],activities:vec![],
                     session_id: session_id.into(),
                     request_id: request_id.into(),
@@ -91,7 +91,6 @@ impl ChatRuntime {
                     parent_message_id: None,
                 },
                 emitted: None,
-                thinking_clock: None,
                 target,
                 thinking,
                 sender: Some(sender),
@@ -146,6 +145,28 @@ impl ChatRuntime {
         active.partial.sequence+=1;
         Some(partial_snapshot(active))
     }
+    pub fn start_step(&self, owner: &str, id: &str, request: &str, activity_start: usize) {
+        let Ok(mut jobs) = self.jobs.lock() else { return };
+        let Some(active) = jobs.get_mut(id).filter(|a| {
+            a.job.owner == owner && a.job.request_id == request && a.sender.is_some()
+        }) else { return };
+        stop_thinking(active);
+        active.partial.model_steps.push(ModelStep::new(activity_start));
+        active.emitted = None;
+    }
+
+    pub fn finish_step(&self, owner: &str, id: &str, request: &str, ms: Option<u64>) -> Option<ChatPartial> {
+        let mut jobs = self.jobs.lock().ok()?;
+        let active = jobs.get_mut(id).filter(|a| {
+            a.job.owner == owner && a.job.request_id == request && a.sender.is_some()
+        })?;
+        let step = active.partial.model_steps.last_mut()?;
+        step.stop();
+        step.thinking_ms = ms;
+        active.partial.sequence += 1;
+        Some(partial_snapshot(active))
+    }
+
     pub fn append(
         &self,
         owner: &str,
@@ -157,14 +178,11 @@ impl ChatRuntime {
         let active = jobs.get_mut(id).filter(|a| {
             a.job.owner == owner && a.job.request_id == request && a.sender.is_some()
         })?;
-        if !delta.thinking.is_empty() && active.thinking_clock.is_none() {
-            active.thinking_clock = Some(Instant::now());
+        if active.partial.model_steps.is_empty() {
+            active.partial.model_steps.push(ModelStep::new(active.partial.activities.len()));
         }
-        if !delta.content.is_empty() {
-            stop_thinking(active);
-        }
+        active.partial.model_steps.last_mut()?.append(&delta);
         active.partial.content.push_str(&delta.content);
-        active.partial.thinking.push_str(&delta.thinking);
         active.partial.sequence += 1;
         if active.emitted.is_none_or(|time| {
             time.elapsed() >= Duration::from_millis(MODEL_CHAT_STREAM_INTERVAL_MS)
@@ -247,22 +265,18 @@ impl ChatRuntime {
         }
     }
 }
-// Chỉ cộng các đoạn model đang suy nghĩ, dừng lúc có văn bản hoặc chuyển sang công cụ.
 fn stop_thinking(active: &mut Active) {
-    if let Some(clock) = active.thinking_clock.take() {
-        active.partial.thinking_ms = Some(thinking_elapsed(active, clock));
+    if let Some(step) = active.partial.model_steps.last_mut() {
+        step.stop();
     }
-}
-
-fn thinking_elapsed(active: &Active, clock: Instant) -> u64 {
-    active.partial.thinking_ms.unwrap_or_default().saturating_add(clock.elapsed().as_millis() as u64)
 }
 
 fn partial_snapshot(active: &Active) -> ChatPartial {
     let mut partial = active.partial.clone();
-    partial.thinking_active = active.thinking_clock.is_some();
-    if let Some(clock) = active.thinking_clock {
-        partial.thinking_ms = Some(thinking_elapsed(active, clock));
+    if let Some(step) = partial.model_steps.last_mut() {
+        partial.thinking_active = step.running();
+        // Freeze only the snapshot's clock while the live step keeps running.
+        step.stop();
     }
     partial
 }

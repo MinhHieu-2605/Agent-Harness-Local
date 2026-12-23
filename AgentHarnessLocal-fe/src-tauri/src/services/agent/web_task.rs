@@ -11,55 +11,9 @@ const INDEPENDENT_GUIDANCE: &str = " The user asked for another source. Search f
 const UNVERIFIED: &str = "Could not verify the earlier claim with a source read in this turn.";
 const RESEARCH_UNVERIFIED: &str = "Could not verify the information because no suitable source was read in this turn.";
 
-// Requests that explicitly ask to consult the public web are guarded even
-// if the model tries to answer before routing. Other requests become web
-// research when the model actually searches or attempts a valid source read.
-pub(super) fn explicit_web_lookup(question: &str) -> bool {
-    let text = question.to_lowercase();
-    let text = text.trim_start();
-    let text = text.strip_prefix("hãy ").or_else(|| text.strip_prefix("please ")).unwrap_or(text);
-    ["tra cứu web", "tìm trên web", "tìm kiếm trên web", "search the web", "look up online"]
-        .iter().any(|phrase| text.starts_with(phrase))
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum VerifyIntent {
-    Recheck,
-    Independent,
-}
-
-impl VerifyIntent {
-    pub fn from_question(question: &str) -> Option<Self> {
-        let normalized = question.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-        let mut text = normalized.trim_end_matches(['.', '?', '!', ' ']);
-        loop {
-            let Some(next) = ["hãy ", "bạn ", "vui lòng ", "please ", "can you ", "could you "]
-                .iter().find_map(|prefix| text.strip_prefix(prefix)) else { break };
-            text = next;
-        }
-        let starts = |phrase: &str| {
-            text.strip_prefix(phrase).is_some_and(|rest| {
-                rest.is_empty() || rest.starts_with([' ', ',', ':'])
-            })
-        };
-        let other = ["nguồn khác", "nguồn độc lập", "another source", "independent source"]
-            .iter().any(|term| text.contains(term));
-        let explicit = [
-            "xác nhận lại", "xác minh lại", "kiểm chứng lại", "kiểm tra lại thông tin",
-            "kiểm tra lại số liệu", "kiểm tra lại dữ kiện", "verify again",
-            "confirm again", "double-check", "fact-check", "verify the claim",
-            "cross-check", "kiểm tra lại nguồn",
-        ].iter().any(|phrase| starts(phrase));
-        if other && (explicit || starts("đối chiếu") || starts("use another source")) { Some(Self::Independent) }
-        else if explicit { Some(Self::Recheck) }
-        else { None }
-    }
-}
-
 #[derive(Default)]
 struct Verification {
-    independent_of: Option<BTreeSet<String>>,
-
+    independent_of: BTreeSet<String>,
 }
 
 fn links(text: &str) -> impl Iterator<Item = String> + '_ {
@@ -72,6 +26,28 @@ fn links(text: &str) -> impl Iterator<Item = String> + '_ {
 fn site(url: &reqwest::Url) -> Option<String> {
     let host = url.host_str()?;
     Some(host.strip_prefix("www.").unwrap_or(host).to_owned())
+}
+
+// Ollama replays the entire conversation. Once the model uses a guide,
+// retain its identity and status in subsequent requests. Never trim evidence,
+// user messages or the separate activity log that the UI reads.
+pub(super) fn retire_guide(turns: &mut [ModelTurn], action: &str) {
+    let lookup = if action == "read_tool_catalog" { "read_prompt_document" } else { "read_tool_guide" };
+    for turn in turns.iter_mut().rev().filter(|t| t.role == "tool" && t.tool_name.as_deref() == Some(lookup)) {
+        let Ok(mut data) = serde_json::from_str::<Value>(&turn.content) else { continue };
+        let used = match lookup {
+            "read_prompt_document" => data["item"] == "analysis",
+            _ => data["branch"] == "web" && data["tool"] == action,
+        };
+        if used && data["status"] == "succeeded" {
+            if let Some(doc) = data["document"].as_object_mut() {
+                doc.remove("content");
+                data.as_object_mut().unwrap().remove("nextAction");
+                turn.content = data.to_string();
+            }
+            break;
+        }
+    }
 }
 
 fn read_evidence(name: &str, data: &Value) -> Option<reqwest::Url> {
@@ -90,7 +66,6 @@ fn read_evidence(name: &str, data: &Value) -> Option<reqwest::Url> {
     if !usable { return None; }
     crate::services::web_research::browser_page_url(data["url"].as_str()?)
 }
-
 
 #[derive(Default)]
 pub(super) struct WebTask {
@@ -114,18 +89,15 @@ impl WebTask {
         }
     }
 
-    pub fn verify_follow_up(&mut self, intent: VerifyIntent, session: &Value, instruction: &mut String) {
-        let Some(rows) = session["messages"].as_array() else { return };
-        let Some(last_user) = rows.iter().rposition(|row| row["role"] == "user") else { return };
-        let Some(previous) = rows[..last_user].last()
-            .filter(|row| row["role"] == "assistant" && row["interrupted"] != true) else { return };
-        let activities = previous["activities"].as_array().into_iter().flatten();
-        let mut has_web_activity = false;
+    fn previous_sites(session: &Value) -> BTreeSet<String> {
         let mut sites = BTreeSet::new();
+        let Some(rows) = session["messages"].as_array() else { return sites };
+        let Some(last_user) = rows.iter().rposition(|row| row["role"] == "user") else { return sites };
+        let Some(previous) = rows[..last_user].last()
+            .filter(|row| row["role"] == "assistant" && row["interrupted"] != true) else { return sites };
+        let activities = previous["activities"].as_array().into_iter().flatten();
         for activity in activities {
             let name = activity["preview"]["name"].as_str().unwrap_or_default();
-            if !crate::services::web_research::is_tool(name) { continue; }
-            has_web_activity = true;
             if !matches!(name, "web_fetch" | "web_api" | "web_browser") || activity["status"] != "succeeded" {
                 continue;
             }
@@ -139,12 +111,20 @@ impl WebTask {
         }
         sites.extend(links(previous["content"].as_str().unwrap_or_default())
             .filter_map(|url| crate::services::web_research::browser_page_url(&url).as_ref().and_then(site)));
-        if !has_web_activity && sites.is_empty() { return; }
-        let independent_of = (intent == VerifyIntent::Independent).then_some(sites);
+        sites
+    }
+
+    pub fn begin_verification(&mut self, mode: tool_catalog::WebVerification, session: &Value, instruction: &mut String) {
+        let mut verification = Verification::default();
         instruction.push_str(VERIFY_GUIDANCE);
-        if independent_of.is_some() { instruction.push_str(INDEPENDENT_GUIDANCE); }
+        if mode == tool_catalog::WebVerification::Independent {
+            verification.independent_of = Self::previous_sites(session);
+            instruction.push_str(INDEPENDENT_GUIDANCE);
+            self.read.retain(|url| reqwest::Url::parse(url).ok().as_ref().and_then(site)
+                .is_some_and(|host| !verification.independent_of.contains(&host)));
+        }
         self.require_source();
-        self.verification = Some(Verification { independent_of });
+        self.verification = Some(verification);
     }
 
     pub fn verifying(&self) -> bool {
@@ -176,8 +156,8 @@ impl WebTask {
     }
 
     pub fn accepts_verification_site(&self, url: &reqwest::Url) -> bool {
-        let independent_of = self.verification.as_ref().and_then(|item| item.independent_of.as_ref());
-        !independent_of.is_some_and(|sites| site(url).is_some_and(|host| sites.contains(&host)))
+        !self.verification.as_ref().is_some_and(|check|
+            site(url).is_some_and(|host| check.independent_of.contains(&host)))
     }
 
     pub fn resume(&mut self, saved: &WebResume, cached: bool) {
@@ -235,10 +215,11 @@ impl WebTask {
         {
             self.require_source();
         }
-        let value = source(name, &data);
         if name == "web_search" {
             self.query = data["query"].as_str().map(str::to_owned);
-            self.candidate = value.map(|s| s.url);
+            self.candidate = source(name, &data).map(|page| page.url).filter(|url| {
+                reqwest::Url::parse(url).is_ok_and(|url| self.accepts_verification_site(&url))
+            });
         } else if matches!(name, "web_fetch" | "web_browser" | "web_api") {
             self.candidate = None;
             if let Some(url) = read_evidence(name, &data) {
@@ -313,11 +294,14 @@ mod tests {
             {"role":"user","content":"Đối chiếu với nguồn khác"}
         ]});
         let mut task = WebTask::new("Đối chiếu với nguồn khác");
-        let intent = VerifyIntent::from_question("Đối chiếu với nguồn khác").unwrap();
-        task.verify_follow_up(intent, &session, &mut String::new());
+        task.begin_verification(tool_catalog::WebVerification::Independent, &session, &mut String::new());
         assert!(task.needs_source());
         assert!(!task.cited(&format!("[Old]({old})")));
+        // Recovery must not force a fetch from the site the user wants to cross-check.
+        task.observe(&mut outcome("web_search",json!({"status":"succeeded","results":[{"url":old}]})));
+        assert!(task.pending_url().is_none());
         task.observe(&mut outcome("web_search",json!({"status":"succeeded","results":[{"url":new}]})));
+        assert_eq!(task.pending_url(), Some(new));
         task.observe(&mut outcome("web_api",json!({"status":"succeeded","url":new,"data":[]})));
         task.observe(&mut outcome("web_fetch",json!({"status":"error","url":new,"text":"47"})));
         task.observe(&mut outcome("web_browser",json!({"status":"succeeded","url":"https://www.example.org/today","text":"42"})));
@@ -330,18 +314,11 @@ mod tests {
     }
 
     #[test]
-    fn verification_intent_is_explicit_and_requires_a_previous_web_answer() {
-        for question in ["xác nhận lại", "Bạn hãy xác minh lại nhé", "Please double-check that."] {
-            assert_eq!(VerifyIntent::from_question(question), Some(VerifyIntent::Recheck));
-        }
-        for question in ["Tóm tắt lại", "Giải thích đoạn trên", "Đừng xác nhận lại", "Dịch \"xác nhận lại\"", "Đối chiếu với đoạn tôi gửi"] {
-            assert_eq!(VerifyIntent::from_question(question), None);
-        }
-        let mut task = WebTask::default();
-        task.verify_follow_up(VerifyIntent::Recheck, &json!({"messages":[
-            {"role":"user","content":"2 + 2?"},{"role":"assistant","content":"4"},{"role":"user","content":"xác nhận lại"}
-        ]}), &mut String::new());
-        assert!(!task.verifying());
+    fn verification_can_check_an_uncited_claim_when_the_model_selects_it() {
+        let mut task = WebTask::new("Could that number be wrong?");
+        assert!(!task.needs_source());
+        task.begin_verification(tool_catalog::WebVerification::Recheck, &Value::Null, &mut String::new());
+        assert!(task.verifying() && task.needs_source());
     }
 
     #[test]

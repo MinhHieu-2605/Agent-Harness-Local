@@ -71,6 +71,7 @@
     <purpose>Đọc danh sách công cụ của một nhánh.</purpose>
     <parameters>
       <parameter name="branch" values="web code" required="true">Nhánh công cụ.</parameter>
+      <parameter name="verification" values="recheck independent" required="false">Chỉ dùng với web. Xác minh lại hoặc yêu cầu trang khác. Bỏ qua khi tra cứu thông thường.</parameter>
     </parameters>
     <route branch="web" file="tools/web-tool-index.md"/>
     <route branch="code" file="tools/code-tool-index.md"/>

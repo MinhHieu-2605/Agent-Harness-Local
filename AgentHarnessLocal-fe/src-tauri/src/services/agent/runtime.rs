@@ -272,6 +272,10 @@ fn activity_budget_size(activity: &mut AgentActivity) -> Result<usize, String> {
 }
 
 impl AgentJob {
+    pub(super) fn activity_count(&self) -> usize {
+        self.activities.lock().map(|items| items.len()).unwrap_or_default()
+    }
+
     pub fn activities(&self) -> Vec<AgentActivity> {
         self.activities
             .lock()

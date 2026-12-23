@@ -5,7 +5,7 @@ import { useTranslation } from '../../effects/useTranslation.effect';
 import { Icon } from '../ui/Icon';
 
 // === [TẦNG 5 - DỮ LIỆU HIỂN THỊ]: Giữ nguyên log khi gặp bản ghi cũ ===
-export function ModelDiagnostic({activity}: {activity: AgentActivity}) {
+export function ModelDiagnostic({activity, collapsed = false}: {activity: AgentActivity; collapsed?: boolean}) {
   const t = useTranslation();
   const metadata = activity.preview.query ?? '';
   let code = '';
@@ -38,18 +38,24 @@ export function ModelDiagnostic({activity}: {activity: AgentActivity}) {
 
   // === [TẦNG 10 - HIỂN THỊ]: Tách thông tin lỗi và dữ liệu từ nhà cung cấp ===
   return <div className="model-diagnostic">
-    <details className="agent-prompt-document agent-activity-main" open>
-      <summary>
+    <details className="agent-prompt-document agent-activity-main" open={!collapsed}>
+      <summary className="model-diagnostic-summary">
         <Icon name="chevron" />
-        <span>{t('Model response')}</span>
-        {attempt && <span>{attempt}</span>}
-        {code && <code className={accepted ? 'ui-text-success' : 'ui-field-error'}>{code}</code>}
-        {outcome && <code className={accepted ? 'ui-text-success' : 'ui-text-warning'}>{outcome}</code>}
-        {retrying && <span>{t('Automatic retry')}</span>}
+        <span className="model-diagnostic-heading">
+          <span className="model-diagnostic-identity">
+            <strong>{t('Model response')}</strong>
+            {attempt && <span className="model-diagnostic-attempt">{attempt}</span>}
+          </span>
+          {(code || outcome || retrying) && <span className="model-diagnostic-status">
+            {code && <code className="model-diagnostic-code" data-tone={accepted ? 'success' : 'error'}>{code}</code>}
+            {outcome && <span data-tone={accepted ? 'success' : 'warning'}>{outcome}</span>}
+            {retrying && <span data-tone="retry">{t('Automatic retry')}</span>}
+          </span>}
+        </span>
       </summary>
       <pre className="agent-activity-source agent-activity-context" tabIndex={0}><code>{metadata}</code></pre>
     </details>
-    <details className="agent-prompt-document ui-result-branch model-raw-response" open>
+    <details className="agent-prompt-document ui-result-branch model-raw-response" open={!collapsed}>
       <summary>
         <Icon name="chevron" />
         <span>{t('Raw response')}</span>

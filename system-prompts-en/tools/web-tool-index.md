@@ -1,8 +1,10 @@
 ```xml
 <tool_index level="2" branch="web">
   <core_directive>
-    Read each tool guide with read_tool_guide before the first call. Send only public data.
+    Choose a tool below. To open its guide, call read_tool_guide with branch="web" and the exact tool name.
+    To find sources, call read_tool_guide with {"branch":"web","tool":"web_search"}. Follow the guide to run web_search. Send only public data.
     For current facts or sources for a previous claim, follow these steps.
+    For news, search by topic and date. Check publication times against the requested period using current_date and timezone. Give a brief roundup in the user’s language. Flag dates you cannot verify.
     When asked to verify again, identify the earlier claim and read a source in this turn before confirming it.
     1. If the source URL is known, go straight to step 2. Otherwise find a source with web_search.
     2. Open the source with web_fetch. Use web_api for a public feed or web_browser if the data requires JavaScript. Use web_inspect only to find a section.

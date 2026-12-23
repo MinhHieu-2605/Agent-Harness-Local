@@ -286,15 +286,38 @@ impl TurnPrompt {
     }
 }
 
+// Explicit option on a model-selected web catalog. Never infer it from chat text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WebVerification {
+    Recheck,
+    Independent,
+}
+
+impl WebVerification {
+    pub(crate) fn from_catalog(data: &Value) -> Option<Self> {
+        if data["branch"] != "web" { return None; }
+        match data["verification"].as_str()? {
+            "recheck" => Some(Self::Recheck),
+            "independent" => Some(Self::Independent),
+            _ => None,
+        }
+    }
+}
+
 pub(super) fn definitions() -> Vec<Value> {
     let branch = json!({"type":"string","enum":["code","web"]});
     [
-        ("read_prompt_document","Read analysis first to interpret the request, or a session guide if needed.",json!({"item":{"type":"string","enum":["analysis","mode","project","approval"]}})),
+        ("read_prompt_document","Call with item=analysis first to check a previous answer, confirm a fact, research the web or work on a project. Use other guides only as needed.",json!({"item":{"type":"string","enum":["analysis","mode","project","approval"]}})),
         ("check_environment","Check session mode, project, approval, and document validation.",json!({})),
         ("read_tool_guide","Read a listed tool's guide before its first use in this turn.",json!({"branch":branch,"tool":{"type":"string"}})),
-        ("read_tool_catalog","Choose web for public information or code for project work in either mode.",json!({"branch":branch})),
+        ("read_tool_catalog","Choose web for public information or code for project work in either mode.",json!({
+            "branch":branch,
+            "verification":{"type":"string","enum":["recheck","independent"],
+                "description":"Web only. Recheck a prior claim, or use independent when a different site is requested. Omit for other tasks."}
+        })),
     ].into_iter().map(|(name,description,properties)| {
-        let required: Vec<_> = properties.as_object().unwrap().keys().collect();
+        let required: Vec<_> = properties.as_object().unwrap().keys()
+            .filter(|key| key.as_str() != "verification").collect();
         json!({"name":name,"description":description,"strict":false,
             "parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
     }).collect()
@@ -328,6 +351,7 @@ fn valid(name: &str, args: &Value) -> bool {
     match (name, count) {
         ("check_environment", Some(0)) => true,
         ("read_tool_catalog", Some(1)) => branch,
+        ("read_tool_catalog", Some(2)) => WebVerification::from_catalog(args).is_some(),
         ("read_tool_guide", Some(2)) => {
             branch && args["tool"].as_str().is_some_and(|name| !name.is_empty())
         }
@@ -368,6 +392,10 @@ fn failure(operation: &str, code: &str, fields: &[&str], correction: &str) -> Va
 pub(super) fn document_lookup(name: &str, args: &Value, allowed: impl Fn(&str) -> bool) -> Value {
     if !valid(name, args) {
         let fields: &[&str] = match name {
+            "read_tool_catalog" if args.get("verification").is_some() => {
+                return failure(name, "INVALID_ARGUMENT", &["branch", "verification"],
+                    "Use verification=recheck or independent only with branch=web. Otherwise omit verification.");
+            }
             "read_tool_catalog" => &["branch"],
             "read_tool_guide" => &["branch", "tool"],
             _ => &[],
@@ -382,6 +410,9 @@ pub(super) fn document_lookup(name: &str, args: &Value, allowed: impl Fn(&str) -
     let branch = args["branch"].as_str().unwrap();
     let mut result = json!({"status":"succeeded","operation":name,"branch":branch});
     let (path, contents) = if name == "read_tool_catalog" {
+        if let Some(mode) = args.get("verification") {
+            result["verification"] = mode.clone();
+        }
         (
             format!("tools/{branch}-tool-index.md"),
             index(branch, &allowed),
@@ -483,6 +514,29 @@ mod tests {
         assert!(!prompt!("system-root")
             .unwrap()
             .contains("<routing_contract>"));
+    }
+
+    #[test]
+    fn verification_option_is_validated_only_on_the_web_catalog() {
+        let name = "read_tool_catalog";
+        let schema = definitions().into_iter().find(|entry| entry["name"] == name).unwrap();
+        assert_eq!(schema["parameters"]["required"], json!(["branch"]));
+        assert!(valid(name, &json!({"branch":"web"})));
+        assert!(valid(name, &json!({"branch":"code"})));
+        for mode in ["recheck", "independent"] {
+            let reply = document_lookup(name, &json!({"branch":"web","verification":mode}), |_| true);
+            assert_eq!(reply["status"], "succeeded");
+            assert_eq!(reply["verification"], mode);
+        }
+        for args in [
+            json!({"branch":"web","verification":"arbitrary"}),
+            json!({"branch":"code","verification":"recheck"}),
+            json!({"branch":"web","verification":true}),
+            json!({"branch":"web","verification":"independent","extra":true}),
+            json!({"branch":"web","other":"recheck"}),
+        ] {
+            assert_eq!(document_lookup(name, &args, |_| true)["code"], "INVALID_ARGUMENT");
+        }
     }
 
     #[test]

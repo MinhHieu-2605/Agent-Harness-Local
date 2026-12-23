@@ -2,10 +2,9 @@
 import {useEffect,useState} from 'react';
 import {THINKING_CLOCK_INTERVAL_MS} from '../../config/chatMarkdown.config';
 import {useTranslation} from '../../effects/useTranslation.effect';
-import {ChatMarkdown} from './ChatMarkdown';
 import {Icon} from '../ui/Icon';
-interface Props {content:string;durationMs?:number;active?:boolean;onCopyCode?:(text:string)=>Promise<void>;}
-export function ChatThinking({content,durationMs,active=false,onCopyCode}:Props){
+interface Props {step?:number;content:string;durationMs?:number;active?:boolean;}
+export function ChatThinking({step,content,durationMs,active=false}:Props){
  const t=useTranslation(),[elapsed,setElapsed]=useState(durationMs??0);
  const safe=typeof durationMs==='number'&&Number.isFinite(durationMs)&&durationMs>=0?durationMs:undefined;
  const duration=active&&safe!==undefined?Math.max(safe,elapsed):safe;
@@ -15,7 +14,7 @@ export function ChatThinking({content,durationMs,active=false,onCopyCode}:Props)
  useEffect(()=>{if(!active||safe===undefined)return;const start=performance.now();setElapsed(safe);const tick=setInterval(()=>setElapsed(safe+performance.now()-start),THINKING_CLOCK_INTERVAL_MS);return()=>clearInterval(tick);},[active,safe]);
  // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Dòng trạng thái thay vì hộp lớn; nội dung mở rộng nằm trong nhánh con ===
  return <details className={`chat-thinking${active?' is-thinking':''}`}>
-  <summary><Icon name="sparkles"/><span>{t(active?'Thinking…':'Thinking')}</span>{time&&<time className="chat-thinking-time" dateTime={`PT${seconds}S`} aria-label={t('Thinking time')}>{time}</time>}<Icon name="chevron" className="chat-thinking-chevron"/></summary>
-  <div className="chat-thinking-body"><ChatMarkdown content={content} onCopyCode={onCopyCode}/></div>
+  <summary><Icon name="sparkles"/>{step!==undefined&&<span className="chat-model-step-label">{t('Step')} {step}</span>}<span>{t(active?'Thinking…':'Thinking')}</span>{time&&<time className="chat-thinking-time" dateTime={`PT${seconds}S`} aria-label={t('Thinking time')}>{time}</time>}<Icon name="chevron" className="chat-thinking-chevron"/></summary>
+  <pre className="chat-thinking-body agent-activity-source" tabIndex={0}><code>{content}</code></pre>
  </details>;
 }

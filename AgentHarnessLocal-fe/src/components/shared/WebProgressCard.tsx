@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { Icon } from '../ui/Icon';
 import type { WebCardState } from '../../core/utils/webProgress.util';
 import { citationLinks, webAddress } from '../../core/utils/webProgress.util';
 import { useTranslation } from '../../effects/useTranslation.effect';
@@ -50,8 +51,8 @@ export function WebProgressCard({ goal, steps, streaming, paused, content }: Pro
     nextStep,
     error: failed ? latest.error : undefined,
   };
-  return <section className="web-progress" data-web-stage={stage} aria-label={t('Web research')}>
-    <header>{t('Web research')}</header>
+  return <details className="web-progress" data-web-stage={stage} aria-label={t('Web research')}>
+    <summary><Icon name="chevron"/><Icon name="web-layout"/>{t('Web research')}</summary>
     <pre className="agent-activity-source web-progress-json" tabIndex={0}><code>{JSON.stringify(log, null, 2)}</code></pre>
-  </section>;
+  </details>;
 }

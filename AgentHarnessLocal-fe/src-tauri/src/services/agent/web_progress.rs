@@ -35,6 +35,7 @@ pub(crate) struct WebResume {
     pub query: Option<String>,
     pub source: WebSource,
     pub read_id: Option<String>,
+    pub verification: Option<tool_catalog::WebVerification>,
 }
 
 // Inspect only the interrupted tail of the latest user turn, before history compaction.
@@ -43,12 +44,25 @@ pub(crate) fn checkpoint(session: &str, attempts: &[Value]) -> Option<WebResume>
     let message_id = attempts.last()?["id"].as_str()?.to_owned();
     let mut saved = None;
     let mut query = None;
+    let mut verification = None;
     for row in attempts {
         if row["role"] != "assistant" || row["interrupted"] != true {
             return None;
         }
         for item in row["activities"].as_array().into_iter().flatten() {
             let name = item["preview"]["name"].as_str()?;
+            // Only a successful catalog entry from this attempt can restore a model choice.
+            if name == "read_tool_catalog"
+                && verification.is_none()
+                && item["status"] == "succeeded"
+                && item["sessionId"] == session
+                && item["requestId"] == row["requestId"].as_str()?
+            {
+                verification = item["output"].as_str()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    .filter(|data| data["operation"] == name && data["status"] == "succeeded")
+                    .and_then(|data| tool_catalog::WebVerification::from_catalog(&data));
+            }
             if tool_catalog::is_lookup(name) || matches!(name, "model_diagnostic" | "record_intent")
             {
                 continue;
@@ -84,6 +98,7 @@ pub(crate) fn checkpoint(session: &str, attempts: &[Value]) -> Option<WebResume>
                 message_id: message_id.clone(),
                 goal: String::new(),
                 query: query.clone(),
+                verification,
                 source,
                 read_id: if name == "web_fetch" {
                     Some(item["id"].as_str()?.to_owned())
@@ -251,6 +266,24 @@ mod tests {
             &json!({"url":URL,"status":"error","text":"Error"})
         )
         .is_none());
+    }
+
+    #[test]
+    fn resume_restores_verification_only_from_a_successful_catalog_in_this_request() {
+        let mut saved = stopped();
+        let output = json!({"operation":"read_tool_catalog","status":"succeeded",
+            "branch":"web","verification":"independent"}).to_string();
+        saved["activities"].as_array_mut().unwrap().insert(0, json!({
+            "sessionId":"s","requestId":"req","status":"succeeded",
+            "preview":{"name":"read_tool_catalog"}, "output":output
+        }));
+        assert_eq!(checkpoint("s", &[saved.clone()]).unwrap().verification,
+            Some(tool_catalog::WebVerification::Independent));
+        for (key, other) in [("sessionId", "another"), ("requestId", "other"), ("status", "error")] {
+            let mut bad = saved.clone();
+            bad["activities"][0][key] = json!(other);
+            assert!(checkpoint("s", &[bad]).unwrap().verification.is_none());
+        }
     }
 
     #[test]

@@ -21,16 +21,29 @@
 .chat-markdown th {background:var(--color-sidebar);font-weight:500;}
 .chat-markdown input[type="checkbox"] {accent-color:var(--color-accent);}
 
-/* Thinking như một hoạt động có thể mở rộng; mũi tên ở mép phải và nhánh con giữ nội dung dài. */
-.chat-thinking {min-width:0;margin-bottom:var(--space-3);color:var(--color-secondary);font-size:var(--font-caption);}
-.chat-thinking>summary {display:flex;align-items:center;gap:var(--space-control-icon);min-height:var(--size-chat-row);padding:var(--space-menu-row-block) 0;list-style:none;cursor:pointer;}
+/* Only labels and clocks are UI. The body keeps the provider's text. */
+.chat-thinking {
+  min-width: 0;
+  margin-bottom: var(--space-3);
+  color: var(--color-secondary);
+  font-size: var(--font-caption);
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--radius-dialog);
+  overflow: hidden;
+}
+.chat-thinking>summary {display:flex;align-items:center;gap:var(--space-2);min-height:var(--size-chat-row);padding:var(--space-2) var(--space-3);background:var(--color-sidebar);list-style:none;cursor:pointer;}
 .chat-thinking>summary::-webkit-details-marker {display:none;}
 .chat-thinking>summary>.icon {width:var(--size-icon-small);height:var(--size-icon-small);flex-shrink:0;}
 .chat-thinking-time {white-space:nowrap;font-variant-numeric:tabular-nums;}
 .chat-thinking-chevron {margin-inline-start:auto;}
 .chat-thinking[open] .chat-thinking-chevron {transform:rotate(90deg);}
-.chat-thinking-body {margin-top:var(--space-2);margin-inline-start:var(--space-2);padding:var(--space-2) var(--space-control-inline);border-inline-start:var(--size-border) solid var(--color-border);max-height:var(--size-chat-thinking);overflow:auto;scrollbar-width:thin;}
-.chat-thinking-body>.chat-markdown {font-size:var(--font-caption);}
+.chat-thinking>.chat-thinking-body {
+  max-block-size: var(--size-chat-thinking);
+  border-top: var(--size-border) solid var(--color-border);
+  color: var(--color-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .chat-thinking>summary:hover {color:var(--color-text);}
 .chat-thinking.is-thinking>summary>.icon:first-child {animation:chat-thinking-pulse var(--motion-thinking-pulse) ease-in-out infinite;}
 @keyframes chat-thinking-pulse {50%{opacity:.35;}}

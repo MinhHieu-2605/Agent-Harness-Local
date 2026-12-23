@@ -10,7 +10,7 @@
         <argument name="query" type="string" required="true"/>
         <argument name="source" type="string" required="false"/>
       </command>
-      Gọi hàm với arguments gồm các giá trị theo parameters, sử dụng cơ chế công cụ của kết nối.
+      Gọi web_search với {"query":"nội dung tìm kiếm"}. Thay "nội dung tìm kiếm" bằng chủ đề và mốc thời gian liên quan.
     </native></call_format>
   <response_format>
     Các trường nội dung trang, nguồn và dữ liệu bên dưới mô tả kết quả thành công; khi lỗi chỉ đọc các trường thực tế được trả.
@@ -29,5 +29,5 @@
   </response_format>
   <constraints>Chỉ gửi thông tin công khai. Tiêu đề và trích đoạn chỉ giúp chọn nguồn, chưa đủ xác minh.</constraints>
   <error_handling>Đọc code và error; nếu bị chặn hoặc giới hạn, chọn nguồn phù hợp khác và tôn trọng hạn chế.</error_handling>
-  <next_action>Làm theo nextAction. Khi cần xác minh, đọc một nguồn phù hợp trước khi tìm tiếp.</next_action>
+  <next_action>Làm theo nextAction. Khi có kết quả phù hợp, gọi read_tool_guide với {"branch":"web","tool":"web_fetch"} nếu chưa đọc hướng dẫn, rồi gọi web_fetch với đúng URL trong results[].url để xác minh nguồn.</next_action>
 </tool_guide>

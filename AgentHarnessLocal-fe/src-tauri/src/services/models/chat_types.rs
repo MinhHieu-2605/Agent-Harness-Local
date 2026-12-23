@@ -66,9 +66,52 @@ pub struct PromptDocument {
     pub activity_id: Option<String>,
 }
 
+// Each actual model attempt owns the activities from its start until the
+// next boundary. The job's activity list is append-only, including retries.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelStep {
+    pub activity_start: usize,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub thinking: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_ms: Option<u64>,
+    #[serde(skip)]
+    clock: Option<std::time::Instant>,
+}
+
+impl ModelStep {
+    pub fn new(activity_start: usize) -> Self {
+        Self { activity_start, ..Self::default() }
+    }
+
+    pub fn append(&mut self, chunk: &super::stream_decoder::StreamChunk) {
+        if !chunk.thinking.is_empty() {
+            self.clock.get_or_insert_with(std::time::Instant::now);
+            self.thinking.push_str(&chunk.thinking);
+        }
+        if !chunk.content.is_empty() {
+            self.stop();
+        }
+    }
+
+    pub fn running(&self) -> bool {
+        self.clock.is_some()
+    }
+
+    pub fn stop(&mut self) {
+        if let Some(clock) = self.clock.take() {
+            let elapsed = clock.elapsed().as_millis() as u64;
+            self.thinking_ms = Some(self.thinking_ms.unwrap_or_default().saturating_add(elapsed));
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatReply {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_steps: Vec<ModelStep>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub activities:Vec<crate::services::agent_types::AgentActivity>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -86,6 +129,8 @@ pub struct ChatReply {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatPartial {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_steps: Vec<ModelStep>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub activities:Vec<crate::services::agent_types::AgentActivity>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
