@@ -1,4 +1,5 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Thẻ chỉ nhận dữ liệu và callback, không gọi API hoặc store ===
+import { ChatActivityDetails } from './ChatActivityDetails';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {AGENT_TOOL_PRESENTATION} from '../../config/agentActivity.config';
 import type {AgentActivity} from '../../config/chatApi.config';
@@ -6,7 +7,7 @@ import {highlightCode} from '../../core/utils/highlightCode.util';
 import {CodeTokenNode} from './CodeTokenNode';
 import {parseAgentDiff} from '../../core/utils/agentDiff.util';
 import {AgentDiffView} from './AgentDiffView';
-import {AgentActivityResult} from './AgentActivityResult';
+import {AgentActivityResult, WebSourceLinks} from './AgentActivityResult';
 import {chatApiError} from '../../core/utils/chatApi.util';
 import {useTranslation} from '../../effects/useTranslation.effect';
 import {Icon} from '../ui/Icon';
@@ -66,7 +67,8 @@ export function AgentActivityCard({activity:record,raw=false,reviewed=false,onRe
  }
  return <section className="agent-activity" data-status={activity.status} aria-label={t('Tool operation')}>
   <div className="agent-activity-frame"><div className="agent-activity-main">
-   {raw ? <details className="agent-prompt-document agent-raw-tool" open={canDecide}>
+   {raw ? <>
+   <ChatActivityDetails className="agent-prompt-document agent-raw-tool" open={canDecide}>
     <summary>
      <Icon name="chevron"/><Icon name={toolIcon}/><code>{preview.name}</code>
      <code className="agent-raw-status">{activity.status}</code>
@@ -74,7 +76,9 @@ export function AgentActivityCard({activity:record,raw=false,reviewed=false,onRe
     </summary>
     <RawPreview preview={preview}/>
     <AgentActivityResult activity={activity} raw/>
-   </details> : <>
+   </ChatActivityDetails>
+   <WebSourceLinks activity={activity}/>
+   </> : <>
    <pre className="agent-activity-source agent-activity-context agent-tool-context" tabIndex={0}><Icon name={toolIcon}/><code>{[preview.name,...context].join('\n')}</code></pre>
    {preview.command!==undefined&&<pre className="agent-activity-source agent-activity-command agent-syntax" tabIndex={0}
     aria-label={t(preview.name==='code_mode'?'Source code':'Command')}><code>{commandTokens.map((token,index)=><CodeTokenNode key={index} token={token}/>)}</code></pre>}

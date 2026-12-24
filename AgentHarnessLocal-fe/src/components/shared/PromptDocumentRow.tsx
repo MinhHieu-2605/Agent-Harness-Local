@@ -1,4 +1,5 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Kiểu dữ liệu, bản dịch và biểu tượng ===
+import { ChatActivityDetails } from './ChatActivityDetails';
 import type { PromptDocument } from '../../config/chatApi.config';
 import { useTranslation } from '../../effects/useTranslation.effect';
 import { Icon } from '../ui/Icon';
@@ -19,7 +20,7 @@ export function PromptDocumentRow({document, catalogQuery, operation, failed}: P
   const error = failed || document.status === 'error';
 
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Hiển thị XML và JSON nguyên văn ===
-  return <details className="agent-prompt-document">
+  return <ChatActivityDetails className="agent-prompt-document">
     <summary>
       <Icon name="chevron" />
       <Icon name={document.path === 'runtime_environment' || !document.path ? 'settings' : fromModel ? 'file' : 'notebook'} />
@@ -31,5 +32,5 @@ export function PromptDocumentRow({document, catalogQuery, operation, failed}: P
     </summary>
     {fromModel && <pre className="agent-activity-source agent-activity-context" tabIndex={0}><code>{catalogQuery}</code></pre>}
     <pre className={error ? 'agent-activity-source ui-field-error' : 'agent-activity-source'} tabIndex={0}><code>{document.output}</code></pre>
-  </details>;
+  </ChatActivityDetails>;
 }

@@ -48,7 +48,9 @@ export interface WebCardState {
 // A web guide is evidence of planning only. A tool must succeed to mark its step done.
 function webCatalog(activity: AgentActivity) {
   return activity.preview.name === 'read_tool_catalog' &&
-    activity.preview.path === 'tools/web-tool-index.md' && activity.status === 'succeeded';
+    // Older chat logs store the catalog under tools/.
+    (activity.preview.path === 'web/web-tool-index.md' || activity.preview.path === 'tools/web-tool-index.md') &&
+    activity.status === 'succeeded';
 }
 
 export function continuingWebTask(messages: readonly ChatMessage[]) {
@@ -73,6 +75,16 @@ export function webProgressByMessage(messages: readonly ChatMessage[], partial?:
       const { name, webSource } = activity.preview;
       if (webCatalog(activity) && !steps.length) {
         steps.push(activity);
+        continue;
+      }
+      if (name === 'update_memory' && activity.status === 'succeeded') {
+        // Show the selected candidate while leaving the model's raw search log intact.
+        const search = steps.at(-1);
+        if (search?.preview.name === 'web_search' && search.status === 'succeeded' &&
+            search.requestId === activity.requestId && search.sessionId === activity.sessionId &&
+            webSource && webAddress(webSource.url)) {
+          steps[steps.length - 1] = { ...search, preview: { ...search.preview, webSource } };
+        }
         continue;
       }
       if (name !== 'web_search' && name !== 'web_fetch') continue;

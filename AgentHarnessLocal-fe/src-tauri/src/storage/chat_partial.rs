@@ -7,7 +7,7 @@ impl Store {
     pub fn save_interrupted_chat(&self, partial: &ChatPartial) -> Result<bool, String> {
         if partial.content.is_empty()
             && partial.thinking.is_empty()
-            && partial.model_steps.iter().all(|step| step.thinking.is_empty())
+            && partial.model_steps.iter().all(|step| step.thinking.is_empty() && step.web_reminder.is_none() && step.colab_trace.is_none())
             && partial.prompt_documents.is_empty()
             && partial.activities.is_empty()
         {

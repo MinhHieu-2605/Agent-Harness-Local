@@ -100,12 +100,11 @@ pub(super) async fn chat_generate(
     let updates: crate::services::agent::Publisher = std::sync::Arc::new(move |update| {
         let runtime = publish_app.state::<ChatRuntime>();
         let partial = match update {
-            crate::services::agent::AgentUpdate::StepStarted(start) => {
-                runtime.start_step(&publish_owner, &publish_id, &publish_request, start);
-                None
+            crate::services::agent::AgentUpdate::StepStarted(step) => {
+                runtime.start_step(&publish_owner, &publish_id, &publish_request, step)
             }
-            crate::services::agent::AgentUpdate::StepTiming(ms) => {
-                runtime.finish_step(&publish_owner, &publish_id, &publish_request, ms)
+            crate::services::agent::AgentUpdate::StepTiming(ms, trace) => {
+                runtime.finish_step(&publish_owner, &publish_id, &publish_request, ms, trace)
             }
             crate::services::agent::AgentUpdate::RollbackResponse(bytes) => {
                 runtime.rollback_response(&publish_owner, &publish_id, &publish_request, bytes)

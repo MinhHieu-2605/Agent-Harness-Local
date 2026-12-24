@@ -291,23 +291,30 @@ async fn long_code_triggers_compaction_and_failed_summary_leaves_history_intact(
 
 #[test]
 fn thinking_steps_remain_separate_on_stream_and_stop() {
+    use super::chat_types::{ModelStep, WebReminder};
     use super::stream_decoder::StreamChunk;
     let runtime = ChatRuntime::default();
     runtime.begin("main", "s", "r", endpoint("http://localhost:1".into(), "ollama"), true).unwrap();
-    runtime.start_step("main", "s", "r", 0);
+    assert!(runtime.start_step("main", "s", "r", ModelStep::new(0)).is_none());
     runtime.append("main", "s", "r", StreamChunk { content: String::new(), thinking: "Pl".into() });
     runtime.append("main", "s", "r", StreamChunk { content: String::new(), thinking: "an".into() });
     std::thread::sleep(Duration::from_millis(12));
-    let stopped = runtime.finish_step("main", "s", "r", Some(250)).unwrap();
+    let stopped = runtime.finish_step("main", "s", "r", Some(250), None).unwrap();
     assert_eq!(stopped.model_steps[0].thinking_ms, Some(250));
     std::thread::sleep(Duration::from_millis(12));
     let waiting = runtime.partial("main", "s", "r").unwrap();
     assert_eq!(waiting.model_steps[0].thinking_ms, stopped.model_steps[0].thinking_ms);
     assert_eq!(serde_json::to_value(&waiting).unwrap()["thinkingActive"], false);
 
-    runtime.start_step("other", "s", "r", 0);
-    runtime.start_step("main", "s", "stale", 0);
-    runtime.start_step("main", "s", "r", 1);
+    let mut step = ModelStep::new(1);
+    step.web_reminder = Some(WebReminder::MissingSource("Read first.".into()));
+    assert!(runtime.start_step("other", "s", "r", step.clone()).is_none());
+    assert!(runtime.start_step("main", "s", "stale", step.clone()).is_none());
+    let started = runtime.start_step("main", "s", "r", step).unwrap();
+    assert!(started.sequence > waiting.sequence);
+    let steps = serde_json::to_value(&started.model_steps).unwrap();
+    assert!(steps[0].get("webReminder").is_none());
+    assert_eq!(steps[1]["webReminder"], json!({"reason":"missing_source","instruction":"Read first."}));
     runtime.append("main", "s", "r", StreamChunk { content: String::new(), thinking: "Review result".into() });
     std::thread::sleep(Duration::from_millis(12));
     let thinking = runtime.partial("main", "s", "r").unwrap();
@@ -321,6 +328,7 @@ fn thinking_steps_remain_separate_on_stream_and_stop() {
     assert_eq!(serde_json::to_value(&thinking).unwrap()["thinkingActive"], true);
     let stopped = runtime.abort("main", "s", "r").unwrap().unwrap();
     assert!(stopped.model_steps[1].thinking_ms >= thinking.model_steps[1].thinking_ms);
+    assert_eq!(serde_json::to_value(&stopped).unwrap()["modelSteps"][1]["webReminder"], steps[1]["webReminder"]);
     assert_eq!(stopped.model_steps[0].thinking_ms, Some(250));
     assert_eq!(serde_json::to_value(stopped).unwrap()["thinkingActive"], false);
 }

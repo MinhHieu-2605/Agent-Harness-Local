@@ -15,6 +15,7 @@ import {AgentActivityCard} from './AgentActivityCard';
 import {AgentActivityGroup} from './AgentActivityGroup';
 import type {WebCardState} from '../../core/utils/webProgress.util';
 import {WebProgressCard} from './WebProgressCard';
+import {ChatActivitySummary} from './ChatActivitySummary';
 import {ChatThinking} from './ChatThinking';
 import {ChatModelSteps} from './ChatModelSteps';
 import {ChatMarkdown} from './ChatMarkdown';
@@ -23,8 +24,8 @@ import {ProjectAnalysisCard} from './ProjectAnalysisCard';
 import {ChatChangesSummary} from './ChatChangesSummary';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Props và lệnh tra cứu trong lịch sử ===
-const LOOKUP_OPERATIONS = new Set(['check_environment','read_prompt_document','read_tool_catalog','read_tool_guide','tool_catalog','get_environment','read_mode']);
-interface Props {webSteps?:WebCardState;undo?:ChatDeletionUndo;approvalSessionId?:string;onRespondApproval?:(activityId:string,allow:boolean)=>Promise<void>;onRunCode?:(code:string,language:string)=>Promise<CodeRunHandle>;message:ChatMessage;streaming?:boolean;thinkingActive?:boolean;disabled?:boolean;onCopyCode?:(text:string)=>Promise<void>;onCopy?:(id:string)=>Promise<void>;onRegenerate?:()=>void;onOpenProjectSource?:OpenProjectSource;onReviewChanges?:(selection:ChatChangeSelection)=>void;}
+const LOOKUP_OPERATIONS = new Set(['check_environment','read_prompt_document','read_tool_catalog','read_skill','read_tool_guide','tool_catalog','get_environment','read_mode']);
+interface Props {previousMessage?:ChatMessage;webSteps?:WebCardState;undo?:ChatDeletionUndo;approvalSessionId?:string;onRespondApproval?:(activityId:string,allow:boolean)=>Promise<void>;onRunCode?:(code:string,language:string)=>Promise<CodeRunHandle>;message:ChatMessage;streaming?:boolean;thinkingActive?:boolean;disabled?:boolean;onCopyCode?:(text:string)=>Promise<void>;onCopy?:(id:string)=>Promise<void>;onRegenerate?:()=>void;onOpenProjectSource?:OpenProjectSource;onReviewChanges?:(selection:ChatChangeSelection)=>void;}
 // === [TẦNG 9 - HÀM TIỆN ÍCH THUẦN TÚY]: Gắn tài liệu cập nhật vào đúng hoạt động ===
 function groupPromptDocuments(documents: PromptDocument[], activities: AgentActivity[]) {
  const linked = new Map<string, PromptDocument[]>();
@@ -46,7 +47,7 @@ function groupPromptDocuments(documents: PromptDocument[], activities: AgentActi
  return {initial, linked};
 }
 
-export function ChatMessageItem({message,webSteps,undo,streaming=false,thinkingActive=false,disabled=false,onCopy,onCopyCode,onRunCode,onRegenerate,onRespondApproval,approvalSessionId,onOpenProjectSource,onReviewChanges}:Props){
+export function ChatMessageItem({message,previousMessage,webSteps,undo,streaming=false,thinkingActive=false,disabled=false,onCopy,onCopyCode,onRunCode,onRegenerate,onRespondApproval,approvalSessionId,onOpenProjectSource,onReviewChanges}:Props){
  // === [TẦNG 3 - BỐI CẢNH HỆ THỐNG & STORE]: Ngôn ngữ của phiên giao diện ===
  const t=useTranslation(),language=useContext(UiLanguageContext);
  // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Phản hồi clipboard thuộc đúng tin đang hiển thị ===
@@ -61,6 +62,8 @@ export function ChatMessageItem({message,webSteps,undo,streaming=false,thinkingA
  const activities=message.activities?.filter(item=>item.preview.name!=='model_diagnostic')??[];
  const documents=message.promptDocuments??[];
  const logCount=activities.length+documents.length;
+ // Keep the initial document rows mounted when the first model step arrives.
+ const waitingForStep=streaming && documents.length>0 && !message.activities?.length && !message.thinking;
  const promptLog = groupPromptDocuments(documents, activities);
  const pendingId=streaming?activities.find(activity=>activity.status==='pending')?.id:undefined;
  // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Không cập nhật trạng thái clipboard sau khi rời phiên ===
@@ -79,7 +82,8 @@ export function ChatMessageItem({message,webSteps,undo,streaming=false,thinkingA
  }
  return <li data-chat-message-id={message.id} className={`chat-message chat-message--${message.role}`}>
   {message.role==='assistant'&&<div className="chat-message-heading"><span className="chat-message-author">{author}</span></div>}
-  {modelSteps?.length ? <ChatModelSteps steps={modelSteps} activities={message.activities??[]}
+  <ChatActivitySummary message={message} previousMessage={previousMessage} streaming={streaming} webSteps={webSteps}>
+  {modelSteps?.length || waitingForStep ? <ChatModelSteps steps={modelSteps??[]} activities={message.activities??[]}
     initial={promptLog.initial} linked={promptLog.linked} renderActivity={renderActivity}
     thinkingActive={thinkingActive} streaming={streaming}/> : <>
   {message.thinking&&<ChatThinking content={message.thinking} durationMs={message.thinkingMs} active={thinkingActive}/> }
@@ -95,6 +99,7 @@ export function ChatMessageItem({message,webSteps,undo,streaming=false,thinkingA
     : activities.map(renderActivity)}
   </>}
   {webSteps ? <WebProgressCard {...webSteps} streaming={streaming} paused={!!message.interrupted} content={message.content}/> : null}
+  </ChatActivitySummary>
   {message.role==='assistant'&&message.projectAnalysis&&<ProjectAnalysisCard analysis={message.projectAnalysis} onOpen={onOpenProjectSource} />}
   {message.role==='assistant'&&message.projectAnalysis&&message.content&&<p className="project-analysis-model-note">{t('Model notes · Independently unverified')}</p>}
   {message.content&&(message.role==='assistant'?<ChatMarkdown content={message.content} onCopyCode={onCopyCode} onRunCode={onRunCode} runDisabledReason={streaming?'Code is still being generated.':undefined}/>:<div className="chat-message-content">{message.content}</div>)}

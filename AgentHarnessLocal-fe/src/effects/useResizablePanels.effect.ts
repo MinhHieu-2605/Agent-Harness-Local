@@ -6,10 +6,10 @@ import type { PanelLimits, PanelWidths, ResizablePanel } from '../config/panels.
 import { resolvePanelWidths, resizePanel } from '../core/utils/panelResize.util';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Callback chỉ đóng giao diện, không xóa dữ liệu ===
-interface ResizablePanelsOptions { chatOpen: boolean; folderOpen: boolean; onCloseChat: () => void; onCloseFolder: () => void; }
+interface ResizablePanelsOptions { chatOpen: boolean; folderOpen: boolean; folderPanelKey: string; onCloseChat: () => void; onCloseFolder: () => void; }
 interface DragState { side: ResizablePanel; pointerId: number; startX: number; startWidth: number; maximum: number; handle: HTMLDivElement; }
 
-export function useResizablePanels({ chatOpen, folderOpen, onCloseChat, onCloseFolder }: ResizablePanelsOptions) {
+export function useResizablePanels({ chatOpen, folderOpen, folderPanelKey, onCloseChat, onCloseFolder }: ResizablePanelsOptions) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Chiều rộng ưa thích giữ khi đóng hoặc đổi màn ===
   const shellRef = useRef<HTMLDivElement>(null);
   const chatHandleRef = useRef<HTMLDivElement>(null);
@@ -124,6 +124,6 @@ export function useResizablePanels({ chatOpen, folderOpen, onCloseChat, onCloseF
       shell.style.removeProperty('--chat-panel-width');
       shell.style.removeProperty('--folder-window-width');
     };
-  }, [chatOpen, folderOpen]);
+  }, [chatOpen, folderOpen, folderPanelKey]);
   return { shellRef, chatHandleRef, folderHandleRef };
 }

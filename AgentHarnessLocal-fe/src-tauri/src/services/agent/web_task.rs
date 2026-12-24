@@ -2,10 +2,14 @@
 // The question is already in history. Never copy provider reasoning into this state.
 use super::web_progress::{source, WebResume};
 use crate::services::{agent_types::ModelTurn, tool_catalog};
+use crate::services::models::chat_types::WebReminder;
 use pulldown_cmark::{Event, Parser, Tag};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
+// One correction per distinct step, including routing and citation. Opening
+// the same guide twice, changing URLs or failing a call cannot renew the budget.
+const MAX_REMINDERS: usize = 6;
 const VERIFY_GUIDANCE: &str = "\nThis turn asks to verify an earlier web claim. Identify the claim from the previous answer. Read a relevant public source in this turn with web_fetch, web_api, or web_browser before answering. Reopen the prior URL if relevant. Compare the new data, state any change, and cite the URL just read.";
 const INDEPENDENT_GUIDANCE: &str = " The user asked for another source. Search for and read a source from a different site.";
 const UNVERIFIED: &str = "Could not verify the earlier claim with a source read in this turn.";
@@ -73,11 +77,22 @@ pub(super) struct WebTask {
     query: Option<String>,
     candidate: Option<String>,
     read: BTreeSet<String>,
+    indexes: BTreeSet<String>,
     mixed: bool,
     correcting: bool,
     verification: Option<Verification>,
     source_required: bool,
-    reminded: bool,
+    analysis: bool,
+    catalog: bool,
+    skill_available: bool,
+    skill: Option<String>,
+    sections: BTreeSet<String>,
+    guides: BTreeSet<String>,
+    last_guide: Option<String>,
+    searched: bool,
+    resumed: bool,
+    reminded: BTreeSet<&'static str>,
+    pub(super) pending_reminder: Option<WebReminder>,
     pub recovering_read: bool,
 }
 
@@ -89,12 +104,16 @@ impl WebTask {
         }
     }
 
-    fn previous_sites(session: &Value) -> BTreeSet<String> {
+    fn previous_answer(session: &Value) -> Option<&Value> {
+        let rows = session["messages"].as_array()?;
+        let user = rows.iter().rposition(|row| row["role"] == "user")?;
+        rows[..user].last().filter(|row| row["role"] == "assistant"
+            && row["interrupted"] != true
+            && row["content"].as_str().is_some_and(|text| !text.trim().is_empty()))
+    }
+
+    fn previous_sites(previous: &Value) -> BTreeSet<String> {
         let mut sites = BTreeSet::new();
-        let Some(rows) = session["messages"].as_array() else { return sites };
-        let Some(last_user) = rows.iter().rposition(|row| row["role"] == "user") else { return sites };
-        let Some(previous) = rows[..last_user].last()
-            .filter(|row| row["role"] == "assistant" && row["interrupted"] != true) else { return sites };
         let activities = previous["activities"].as_array().into_iter().flatten();
         for activity in activities {
             let name = activity["preview"]["name"].as_str().unwrap_or_default();
@@ -115,10 +134,13 @@ impl WebTask {
     }
 
     pub fn begin_verification(&mut self, mode: tool_catalog::WebVerification, session: &Value, instruction: &mut String) {
+        // A verification option refers to an existing answer. A new chat
+        // cannot satisfy that reference, irrespective of the user's language.
+        let Some(previous) = Self::previous_answer(session) else { return };
         let mut verification = Verification::default();
         instruction.push_str(VERIFY_GUIDANCE);
         if mode == tool_catalog::WebVerification::Independent {
-            verification.independent_of = Self::previous_sites(session);
+            verification.independent_of = Self::previous_sites(previous);
             instruction.push_str(INDEPENDENT_GUIDANCE);
             self.read.retain(|url| reqwest::Url::parse(url).ok().as_ref().and_then(site)
                 .is_some_and(|host| !verification.independent_of.contains(&host)));
@@ -148,11 +170,97 @@ impl WebTask {
         }
     }
 
-    pub fn remind_read_once(&mut self, instruction: &mut String) -> bool {
-        if self.reminded { return false; }
-        self.reminded = true;
-        instruction.push_str("\nNo suitable source has been read in this turn. Continue with the web catalog and the guide for the next required tool. Treat earlier answers and search snippets as unverified. Read the source before returning text.");
+    pub fn observe_lookup(&mut self, name: &str, result: &Value) {
+        if result["status"] != "succeeded" { return; }
+        match name {
+            "read_prompt_document" if result["item"] == "analysis" => self.analysis = true,
+            "read_tool_catalog" if result["branch"] == "web" => {
+                self.catalog = true;
+                self.skill_available = result["skillCatalog"].is_string();
+            }
+            "read_skill" if result["branch"] == "web" => {
+                self.skill = result["skill"].as_str().map(str::to_owned);
+                if let Some(section) = result["section"].as_str() {
+                    self.sections.insert(section.to_owned());
+                }
+            }
+            "read_tool_guide" if result["branch"] == "web" => {
+                if let Some(tool) = result["tool"].as_str() {
+                    self.guides.insert(tool.into());
+                    self.last_guide = Some(tool.into());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Only metadata from validated operations selects a recovery step.
+    fn stage(&self) -> &'static str {
+        if self.correcting { return "web_cite"; }
+        if self.choosing_article() { return "choose_article"; }
+        if self.resumed && self.pending_url().is_some() { return "web_fetch"; }
+        if !self.read.is_empty() && self.pending_url().is_none() { return "web_cite"; }
+        match self.last_guide.as_deref() {
+            Some("web_api") => "web_api",
+            Some("web_browser") => "web_browser",
+            Some("web_fetch") => "web_fetch",
+            _ if self.pending_url().is_some() => {
+                if self.guides.contains("web_fetch") { "web_fetch" } else { "web_fetch_guide" }
+            }
+            Some("web_search") => "web_search",
+            _ if self.catalog || self.source_required => "choose_guide",
+            _ => "route",
+        }
+    }
+
+    fn queue(&mut self, stage: &'static str, reminder: WebReminder) -> bool {
+        if self.reminded.len() >= MAX_REMINDERS || !self.reminded.insert(stage) { return false; }
+        self.pending_reminder = Some(reminder);
         true
+    }
+
+    pub fn retry_snapshot(&self) -> Value {
+        json!({"stage":self.stage(), "attempt":1, "limit":1,
+            "totalAttempt":self.reminded.len(), "totalLimit":MAX_REMINDERS, "progress":self.progress()})
+    }
+
+    pub fn remind_route(&mut self) -> bool {
+        self.queue("route", WebReminder::Route("Only the analysis guide was opened. Recheck the original request. If it needs web or project work, call read_tool_catalog now. Otherwise answer directly. Never claim a tool ran without its result.".into()))
+    }
+
+    // The model chose research and found a list. Offer one opportunity to open
+    // an article. Do not choose a story, infer intent from text or block an index summary.
+    pub fn choosing_article(&self) -> bool {
+        !self.correcting && !self.resumed && !self.mixed && self.pending_url().is_none()
+            && !self.read.is_empty() && self.read.is_subset(&self.indexes)
+    }
+
+    pub fn review_index_once(&mut self) -> bool {
+        self.choosing_article() && self.queue("choose_article", WebReminder::MissingSource(
+            "Only an index has been opened. For individual stories choose a relevant articles[].url and call web_fetch now. Check the article date before reporting it. If the request concerns only the index, describe just that page.".into()
+        ))
+    }
+
+    pub fn remind_read_once(&mut self) -> bool {
+        let stage = self.stage();
+        let action = match stage {
+            "web_search" => "Call web_search now with a public query for the original request. Use the returned URLs to choose a source.",
+            "web_fetch_guide" => r#"A URL is saved. Call read_tool_guide with {"branch":"web","tool":"web_fetch"} now. Do not search again."#,
+            "web_fetch" if self.resumed => "Call only web_fetch now. Copy the saved URL exactly. No other call or text.",
+            "web_fetch" => "Call web_fetch now with the exact relevant URL. If the page failed, choose another source.",
+            "web_api" => "Call web_api now with the public data URL. If unavailable, choose another source.",
+            "web_browser" => "Call web_browser now with the public page URL. If unavailable, choose another source.",
+            "choose_guide" if self.skill_available && self.skill.is_none() =>
+                r#"Follow web-tool-index.md. Call read_tool_guide for the chosen tool or read_skill with a section for optional guidance."#,
+            _ => r#"Call read_tool_guide now with {"branch":"web","tool":"web_search"} to find sources, or choose a reading tool if you already have the URL."#,
+        };
+        let queued = self.queue(stage, WebReminder::MissingSource(format!("No suitable source has been read in this turn. {action} Return a tool call.")));
+        // The model already chose research and produced a candidate. Recover
+        // a premature draft just like an invalid response at the same step.
+        if queued && !self.resumed && matches!(stage, "web_fetch_guide" | "web_fetch") && self.pending_url().is_some() {
+            self.recovering_read = true;
+        }
+        queued
     }
 
     pub fn accepts_verification_site(&self, url: &reqwest::Url) -> bool {
@@ -161,6 +269,7 @@ impl WebTask {
     }
 
     pub fn resume(&mut self, saved: &WebResume, cached: bool) {
+        self.resumed = true;
         self.query.clone_from(&saved.query);
         self.candidate = Some(saved.source.url.clone());
         if cached {
@@ -168,24 +277,49 @@ impl WebTask {
         }
     }
 
-    // Project the current task into model context only, never into system instructions
-    // or persistent activity output. The original question defines the full scope.
+    // This snapshot contains observed work only, never private model reasoning.
     pub fn progress(&self) -> Value {
-        let (next, missing) = if self
-            .candidate
-            .as_ref()
-            .is_some_and(|url| !self.read.contains(url))
-        {
-            ("web_fetch", "page_text")
-        } else if !self.read.is_empty() {
-            ("check_text_and_cite", "answer")
-        } else {
-            ("find_or_open_source", "source")
+        let stage = self.stage();
+        let (next, missing) = match stage {
+            "route" => ("choose_tools_or_answer", "task_route"),
+            "choose_guide" if self.skill_available && self.skill.is_none() =>
+                ("choose_skill_or_tool_guide", "workflow"),
+            "choose_guide" => ("read_tool_guide", "tool_guide"),
+            "web_fetch_guide" => ("read_tool_guide", "web_fetch_guide"),
+            "web_search" => ("web_search", "source"),
+            "choose_article" => ("web_fetch", "article_text"),
+            "web_cite" => ("check_text_and_cite", "answer"),
+            tool => (tool, "page_text"),
         };
-        json!({
+        let mut state = json!({
+            "stage":stage, "analysis":self.analysis, "webCatalog":self.catalog,
+            "guides":self.guides, "searched":self.searched, "resumed":self.resumed,
             "goal": self.goal, "query": self.query, "candidateUrl": self.candidate,
             "readUrls": self.read, "missing": missing, "next": next
-        })
+        });
+        if let Some(skill) = &self.skill {
+            state["skill"] = json!(skill);
+            state["sections"] = json!(self.sections);
+        }
+        // Copyable Markdown lives with tool data, never in the system prompt.
+        if !self.indexes.is_empty() {
+            state["indexUrls"] = json!(self.indexes);
+        }
+        if !self.read.is_empty() && stage != "choose_article" {
+            let articles_only = !self.read.is_subset(&self.indexes);
+            let links: Vec<_> = self.read.iter()
+                .filter(|url| !articles_only || !self.indexes.contains(*url))
+                .enumerate().map(|(index, url)| {
+                let n = index + 1;
+                if url.contains(['(', ')']) {
+                    format!("[{n}](<{url}>)")
+                } else {
+                    format!("[{n}]({url})")
+                }
+            }).collect();
+            state["citationLinks"] = json!(links);
+        }
+        state
     }
 
     pub fn mark_mixed(&mut self) {
@@ -216,6 +350,7 @@ impl WebTask {
             self.require_source();
         }
         if name == "web_search" {
+            self.searched |= data["status"] == "succeeded";
             self.query = data["query"].as_str().map(str::to_owned);
             self.candidate = source(name, &data).map(|page| page.url).filter(|url| {
                 reqwest::Url::parse(url).is_ok_and(|url| self.accepts_verification_site(&url))
@@ -224,6 +359,15 @@ impl WebTask {
             self.candidate = None;
             if let Some(url) = read_evidence(name, &data) {
                 if self.accepts_verification_site(&url) {
+                    let index = self.has_workflow() && self.searched && name == "web_fetch"
+                        && data["articles"].as_array().is_some_and(|links| !links.is_empty())
+                        && data["sectionId"].is_null() && data["focusMatched"] != true;
+                    if index {
+                        self.indexes.insert(url.to_string());
+                        data["nextAction"] = json!("Select a relevant articles[].url and call web_fetch with its exact URL. Check the date and scope in the article. Headlines alone are insufficient.");
+                    } else {
+                        self.indexes.remove(url.as_str());
+                    }
                     self.candidate = Some(url.to_string());
                     self.read.insert(url.to_string());
                 } else {
@@ -231,8 +375,33 @@ impl WebTask {
                 }
             }
         }
+        if self.checking() && read_evidence(name, &data).is_some_and(|url|
+            self.read.contains(url.as_str()) && !self.indexes.contains(url.as_str())) {
+            data["nextAction"] = if self.has_workflow() && data["publishedAt"].is_string() {
+                json!("Check publishedAt and event time against the requested period. If outside it, open another source. Otherwise cite the matching webProgress.citationLinks entry exactly. State any evidence gap.")
+            } else {
+                json!("Check the original request against the page. If ready, reply briefly in the user's language. Copy the matching Markdown link from webProgress.citationLinks exactly. Otherwise read another relevant source.")
+            };
+        }
         data["webProgress"] = self.progress();
         result.content = data.to_string();
+    }
+
+    pub fn selected_reader(&self) -> Option<&str> {
+        self.last_guide.as_deref().filter(|name| matches!(*name, "web_api" | "web_browser"))
+    }
+
+    pub fn restore_evidence<'a>(&mut self, urls: impl Iterator<Item=&'a str>) {
+        for url in urls {
+            if reqwest::Url::parse(url).is_ok_and(|u|self.accepts_verification_site(&u)) {
+                self.read.insert(url.to_owned());
+            }
+        }
+    }
+
+    pub fn select_candidate(&mut self, url: Option<&str>) {
+        self.candidate = url.filter(|url| reqwest::Url::parse(url)
+            .is_ok_and(|value| self.accepts_verification_site(&value))).map(str::to_owned);
     }
 
     pub fn pending_url(&self) -> Option<&str> {
@@ -241,8 +410,18 @@ impl WebTask {
             .filter(|url| !self.mixed && !self.read.contains(*url))
     }
 
+    // The workflow comes from the catalog even when no optional section is opened.
+    fn has_workflow(&self) -> bool {
+        self.skill_available || self.skill.is_some()
+    }
+
     pub fn checking(&self) -> bool {
         (!self.mixed || self.verifying()) && !self.read.is_empty()
+    }
+
+    pub fn retrying_article_citations(&self) -> bool {
+        self.correcting && self.has_workflow() && !self.verifying() && !self.mixed
+            && !self.indexes.is_empty() && !self.read.is_subset(&self.indexes)
     }
 
     pub fn correcting(&self) -> bool {
@@ -265,10 +444,11 @@ impl WebTask {
         if self.correcting {
             return false;
         }
+        if self.reminded.len() >= MAX_REMINDERS { return false; }
         self.correcting = true;
-        turns[0].discovered_tools = tool_catalog::INITIAL_LOOKUPS.map(str::to_owned).into();
-        turns[0].content.push_str("\nThe draft failed the source check. Answer once using only the returned page text. Cite each source with [title](URL) using its exact readUrls entry. If the page lacks evidence, state what could not be verified and link the page checked. No tool calls.");
-        true
+        turns[0].discovered_tools.clear();
+        let reminder = "The draft failed the source check. Answer briefly in the user's language from the page text. Start with the exact Markdown link from webProgress.citationLinks for the page you use. Copy links verbatim. If evidence is missing, state the gap. No other URLs or tool calls.";
+        self.queue("web_cite", WebReminder::InvalidCitation(reminder.into()))
     }
 }
 
@@ -282,6 +462,30 @@ mod tests {
             content: value.to_string(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn suggested_articles_are_not_marked_as_read_or_chosen_by_the_backend() {
+        let mut task = WebTask::new("question");
+        task.observe_lookup("read_tool_catalog", &json!({"branch":"web","status":"succeeded","skillCatalog":"<skill_catalog/>"}));
+        assert!(task.progress().get("skill").is_none());
+        task.observe(&mut outcome("web_search",json!({"status":"succeeded","results":[{"url":URL}]})));
+        let mut page = outcome("web_fetch", json!({"url":URL,"status":"succeeded","text":"Recent headlines",
+            "articles":[{"url":"https://example.org/story"}]}));
+        task.observe(&mut page);
+        let result: Value = serde_json::from_str(&page.content).unwrap();
+        assert!(result["nextAction"].as_str().unwrap().contains("articles[].url"));
+        assert_eq!(result["webProgress"]["readUrls"], json!([URL]));
+        assert!(task.pending_url().is_none());
+        assert!(!task.cited("[link](https://example.org/story)"));
+        assert_eq!(result["webProgress"]["next"],"web_fetch");
+        assert!(result["webProgress"].get("citationLinks").is_none());
+        assert!(task.review_index_once());
+        assert!(!task.review_index_once());
+        assert!(task.cited(&format!("[index]({URL})")));
+        task.observe(&mut outcome("web_fetch",json!({"status":"succeeded","url":"https://example.org/story","text":"Body"})));
+        assert!(!task.choosing_article());
+        assert_eq!(task.progress()["citationLinks"],json!(["[1](https://example.org/story)"]));
     }
 
     #[test]
@@ -317,7 +521,9 @@ mod tests {
     fn verification_can_check_an_uncited_claim_when_the_model_selects_it() {
         let mut task = WebTask::new("Could that number be wrong?");
         assert!(!task.needs_source());
-        task.begin_verification(tool_catalog::WebVerification::Recheck, &Value::Null, &mut String::new());
+        task.begin_verification(tool_catalog::WebVerification::Recheck, &json!({"messages":[
+            {"role":"assistant","content":"The value is 42."},{"role":"user","content":"Check it."}
+        ]}), &mut String::new());
         assert!(task.verifying() && task.needs_source());
     }
 
@@ -330,14 +536,14 @@ mod tests {
         })));
         assert!(task.needs_source());
         assert!(!task.checking());
+        assert!(task.progress().get("citationLinks").is_none());
         task.observe(&mut outcome("web_fetch",json!({"status":"error","code":"PAGE_BLOCKED","httpStatus":403,"url":URL})));
         task.observe(&mut outcome("web_inspect",json!({"status":"succeeded","url":URL,"headings":["Summary"]})));
         task.observe(&mut outcome("web_api",json!({"status":"succeeded","url":URL,"data":[]})));
         assert!(task.needs_source());
         assert_eq!(task.unverified_error().code,"web_research_unverified");
-        let mut guidance = String::new();
-        assert!(task.remind_read_once(&mut guidance));
-        assert!(!task.remind_read_once(&mut guidance));
+        assert!(task.remind_read_once());
+        assert!(!task.remind_read_once());
         task.observe(&mut outcome("web_browser",json!({"status":"succeeded","url":URL,"text":"public evidence from the page"})));
         assert!(!task.needs_source());
         assert!(task.cited(&format!("[Source]({URL})")));
@@ -351,7 +557,7 @@ mod tests {
             json!({"status":"succeeded","query":"report","results":[{"url":URL}]}),
         );
         task.observe(&mut search);
-        assert_eq!(task.progress()["next"], "web_fetch");
+        assert_eq!(task.progress()["missing"], "web_fetch_guide");
         assert!(!task.checking());
         let mut empty = outcome(
             "web_fetch",
@@ -369,6 +575,8 @@ mod tests {
         assert_eq!(progress["query"], "report");
         assert_eq!(progress["readUrls"], json!([URL]));
         assert_eq!(progress["next"], "check_text_and_cite");
+        assert_eq!(progress["citationLinks"], json!([format!("[1]({URL})")]));
+        assert!(task.cited(progress["citationLinks"][0].as_str().unwrap()));
         assert!(!progress.to_string().contains("real excerpt"));
         assert!(task.checking());
         assert!(task.cited(&format!("[Report]({URL})")));
@@ -385,5 +593,30 @@ mod tests {
         }
         task.mark_mixed();
         assert!(!task.checking());
+    }
+
+    #[test]
+    fn reminders_follow_evidence_and_duplicate_guides_cannot_reset_the_limit() {
+        let mut task = WebTask::new("Request");
+        task.require_source();
+        task.observe_lookup("read_tool_catalog",&json!({"branch":"web","status":"succeeded"}));
+        assert!(task.remind_read_once());
+        let guide = json!({"branch":"web","tool":"web_search","status":"succeeded"});
+        task.observe_lookup("read_tool_guide",&guide);
+        assert!(task.remind_read_once());
+        task.observe_lookup("read_tool_guide",&guide);
+        assert!(!task.remind_read_once());
+        task.observe(&mut outcome("web_search",json!({"status":"succeeded","results":[{"url":URL}]})));
+        assert!(task.remind_read_once());
+        assert_eq!(task.retry_snapshot()["stage"], "web_fetch_guide");
+        assert!(task.recovering_read);
+        task.observe_lookup("read_tool_guide",&json!({"branch":"web","tool":"web_fetch","status":"succeeded"}));
+        assert!(task.remind_read_once());
+        assert_eq!(task.retry_snapshot()["stage"], "web_fetch");
+        assert_eq!(task.progress()["candidateUrl"], URL);
+        task.observe(&mut outcome("web_fetch",json!({"url":URL,"status":"succeeded","text":"Evidence"})));
+        assert_eq!(task.stage(), "web_cite");
+        assert!(task.correct_once(&mut [ModelTurn::default()]));
+        assert!(!task.correct_once(&mut [ModelTurn::default()]));
     }
 }

@@ -34,6 +34,7 @@ pub struct AgentJob {
 #[derive(Default)]
 pub struct AgentRuntime {
     pub(super) web: super::web_progress::WebMemory,
+    pub(super) cards: super::web_context::CardCache,
     jobs: Mutex<HashMap<String, Arc<AgentJob>>>,
     deleted: Arc<Mutex<VecDeque<UndoDeletion>>>,
 }

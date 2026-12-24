@@ -99,7 +99,33 @@ else:
         _apex_output = model.generate(**_apex_inputs, max_new_tokens=_apex_request['outputTokens'], do_sample=False,
                                       stopping_criteria=StoppingCriteriaList([_ApexStopAfterTool(_apex_length, tokenizer, cancelled)]))
     _apex_answer = tokenizer.decode(_apex_output[0][_apex_length:], skip_special_tokens=True)
-    return 'APEX_COLAB_ANSWER:' + base64.b64encode(_apex_answer.encode()).decode()
+    _apex_result = 'APEX_COLAB_ANSWER:' + base64.b64encode(_apex_answer.encode()).decode()
+    if _apex_request.get("traceDelivery"):
+        # A receipt is emitted by the kernel only after generate returned.
+        # No system/user text or generated text enters the receipt.
+        try:
+            import hashlib
+            _messages = _apex_request["messages"]
+            _system = _messages[0]["content"] if _messages[0]["role"] == "system" else ""
+            _names = [t["function"]["name"] for t in _apex_request.get("tools", [])]
+            # Compare against a render with no tools. A name quoted in a message
+            # cannot by itself confirm that the template included the tool schema.
+            _plain = tokenizer.apply_chat_template(_messages, tools=None, tokenize=False,
+                        add_generation_prompt=True, enable_thinking=_apex_request["thinking"]) if _names else ""
+            _encoded = json.dumps(_apex_request, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()
+            _receipt = {
+                "digest": hashlib.sha256(_encoded).hexdigest(),
+                "modelMatches": getattr(getattr(model, "config", None), "_name_or_path", None) == _apex_request["model"],
+                "systemInTemplate": bool(_system.strip()) and _system.strip() in _apex_prompt,
+                "toolNamesInTemplate": sum(_apex_prompt.count('"' + name + '"') > _plain.count('"' + name + '"') for name in _names),
+                "inputTokens": int(_apex_length),
+                "outputTokens": int(len(_apex_output[0]) - _apex_length),
+            }
+            _apex_result += ' APEX_COLAB_RECEIPT:' + base64.b64encode(json.dumps(_receipt).encode()).decode()
+        except Exception:
+            # Diagnostic failures must never discard a successful generation.
+            return _apex_result
+    return _apex_result
 """
 
 
@@ -259,7 +285,7 @@ def submit_code(request, job):
     return REGISTRY + f"""
 if {repo!r} not in _apex_models:
     print('APEX_COLAB_NEEDS_MODEL')
-elif globals().get('_apex_runtime_version') != 2:
+elif globals().get('_apex_runtime_version') != 3:
     print('APEX_COLAB_SETUP')
 else:
     _apex_submit({job!r}, _apex_models[{repo!r}], '{payload}')
@@ -301,7 +327,7 @@ def _apex_submit(key, pair, payload):
     _apex_jobs[key] = (future, stop, time.monotonic())
     print('APEX_COLAB_PENDING')
 
-_apex_runtime_version = 2
+_apex_runtime_version = 3
 """
 
 
@@ -386,7 +412,7 @@ else:
         return status, models
 
 
-async def model_request(client, request):
+async def model_request(client, request, receipt=None):
     if not request:
         return await check_models(client)
     if "syncSelection" in request or "loadModels" in request:
@@ -419,6 +445,12 @@ async def model_request(client, request):
         pending = False
         answer = re.search(r"APEX_COLAB_ANSWER:([A-Za-z0-9+/=]+)", output)
         if answer:
+            proof = re.search(r"APEX_COLAB_RECEIPT:([A-Za-z0-9+/=]+)", output)
+            if receipt is not None and proof:
+                with contextlib.suppress(ValueError, TypeError):
+                    data = json.loads(base64.b64decode(proof[1], validate=True))
+                    if isinstance(data, dict):
+                        receipt.update(data)
             return "ready", base64.b64decode(answer[1], validate=True).decode()
         for marker, status in [("CONTEXT_LIMIT", "contextLimit"), ("NEEDS_MODEL", "needsModel"),
                                ("OOM", "outOfMemory")]:
@@ -445,14 +477,21 @@ _apex_cancel({job!r})
 
 
 async def serve_request(proxy, call):
+    receipt = {}
     try:
         async with asyncio.timeout(call["timeoutSeconds"]):
-            status, answer = await model_request(proxy.client_factory(), call["request"])
+            request = call["request"]
+            if isinstance(request, dict) and request.get("traceDelivery"):
+                status, answer = await model_request(proxy.client_factory(), request, receipt)
+            else:
+                status, answer = await model_request(proxy.client_factory(), request)
     except TimeoutError:
         status, answer = "modelTimeout", ""
     except Exception:
         status, answer = "error", ""
     fields = {"id": call["id"]} if "id" in call else {}
+    if receipt:
+        fields["receipt"] = receipt
     emit("modelResult", **fields, status=status, answer=answer)
 
 

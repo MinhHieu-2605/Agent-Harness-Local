@@ -167,10 +167,40 @@ enum ModelStatus {
     Error,
 }
 
+type ModelResponse = (String, Option<serde_json::Value>);
+
+// Compare the final request after applying the selected model's configuration.
+// Only an allowlist of counters and booleans goes into the public activity log.
+fn delivery_trace(payload: &serde_json::Value, receipt: &serde_json::Value) -> Option<serde_json::Value> {
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    if payload["traceDelivery"] != true { return None; }
+    let mut ordered = payload.clone();
+    ordered.sort_all_objects();
+    let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&ordered).ok()?));
+    let tools: Vec<_> = payload["tools"].as_array().into_iter().flatten()
+        .filter_map(|tool| tool["function"]["name"].as_str()).collect();
+    let received = receipt["digest"].is_string();
+    let matched = receipt["digest"] == digest;
+    let template = receipt["systemInTemplate"] == true
+        && receipt["toolNamesInTemplate"].as_u64() == Some(tools.len() as u64);
+    let generated = receipt["outputTokens"].as_u64().is_some_and(|count| count > 0);
+    Some(json!({
+        "status": if !received { "unconfirmed" } else if matched && template && generated && receipt["modelMatches"] == true { "matched" } else { "mismatch" },
+        "sent": {"model": payload["model"], "messages": payload["messages"].as_array().map(Vec::len),
+            "systemBytes": payload["messages"][0]["content"].as_str().map(str::len), "tools": tools},
+        "received": {"receipt": received, "requestMatches": received.then_some(matched),
+            "modelMatches": receipt["modelMatches"].as_bool()},
+        "template": {"systemPresent": receipt["systemInTemplate"].as_bool(),
+            "toolNamesPresent": receipt["toolNamesInTemplate"].as_u64()},
+        "generation": {"inputTokens": receipt["inputTokens"].as_u64(), "outputTokens": receipt["outputTokens"].as_u64()}
+    }))
+}
+
 struct ModelRequest {
     payload: serde_json::Value,
     timeout_seconds: Option<u32>,
-    reply: oneshot::Sender<Result<String, ProbeError>>,
+    reply: oneshot::Sender<Result<ModelResponse, ProbeError>>,
 }
 
 #[derive(Default)]
@@ -194,7 +224,7 @@ enum BridgeEvent {
     Connected,
     NotebookReady,
     NotebookError,
-    ModelResult { id: u64, status: String, answer: String },
+    ModelResult { id: u64, status: String, answer: String, #[serde(default)] receipt: serde_json::Value },
     Disconnected,
 }
 
@@ -253,7 +283,7 @@ impl ColabMcp {
                 let request = receiver.recv().await.expect("missing Colab model round");
                 requests.push(request.payload);
                 state.session.lock().unwrap().status.model = Some(ModelStatus::Ready);
-                let _ = request.reply.send(response);
+                let _ = request.reply.send(response.map(|text| (text, None)));
             }
             requests
         });
@@ -297,7 +327,11 @@ impl ColabMcp {
         }
     }
 
-    pub async fn model_request(&self, generation: Option<u64>, mut payload: serde_json::Value, timeout_seconds: Option<u32>) -> Result<String, ProbeError> {
+    pub async fn model_request(&self, generation: Option<u64>, payload: serde_json::Value, timeout_seconds: Option<u32>) -> Result<String, ProbeError> {
+        self.request_with_trace(generation, payload, timeout_seconds).await.map(|(answer, _)| answer)
+    }
+
+    pub(crate) async fn request_with_trace(&self, generation: Option<u64>, mut payload: serde_json::Value, timeout_seconds: Option<u32>) -> Result<ModelResponse, ProbeError> {
         let (send, receive) = oneshot::channel();
         {
             let mut current = self.session.lock().unwrap();
@@ -586,7 +620,7 @@ async fn route_requests(
                 update(Phase::Connected, Some(NotebookStatus::Error));
             }
             Ok(BridgeEvent::Disconnected) => break,
-            Ok(BridgeEvent::ModelResult { id, status, answer }) => {
+            Ok(BridgeEvent::ModelResult { id, status, answer, receipt }) => {
                 let Some(request) = pending.remove(&id) else { continue };
                 let checking = request.payload.is_null() || request.payload.get("loadModels").is_some();
                 let loaded = if status == "needsModel" {
@@ -597,7 +631,7 @@ async fn route_requests(
                     None
                 };
                 let (model, result) = match status.as_str() {
-                    "ready" => (ModelStatus::Ready, Ok(answer)),
+                    "ready" => (ModelStatus::Ready, Ok((answer, delivery_trace(&request.payload, &receipt)))),
                     "contextLimit" => (ModelStatus::Ready, Err(ProbeError::new("context_limit", "This conversation is too large. Start a new chat or remove attachments."))),
                     "syncError" => (ModelStatus::Error, Err(ProbeError::new("colab_sync", "Could not update the model selection cell."))),
                     "busy" => (ModelStatus::Ready, Err(ProbeError::new("colab_busy", "Stop active Colab chats before changing models."))),
@@ -636,6 +670,30 @@ impl Drop for WorkerGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delivery_requires_the_same_request_template_and_generation() {
+        use serde_json::json;
+        let mut payload = json!({"traceDelivery": true, "model": "Qwen/Qwen3-1.7B", "messages": [{"role": "system", "content": "Mở tài liệu · test"}, {"role": "user", "content": "private text"}], "tools": [{"type": "function", "function": {"name": "web_search"}}]});
+        // Fixed receipt from the Python serializer, including non-ASCII text.
+        let mut receipt = json!({"digest":"29c663e789dcce5fd79a5b7f65078ed3cafe001725fb3a50c900c1601a877dfa",
+            "modelMatches":true, "systemInTemplate":true, "toolNamesInTemplate":1,
+            "inputTokens":42, "outputTokens":17, "ignored":"private text"});
+        let trace = delivery_trace(&payload, &receipt).unwrap();
+        assert_eq!(trace["status"], "matched");
+        assert!(!trace.to_string().contains("private text"));
+        assert!(!trace.to_string().contains("digest"));
+        assert_eq!(delivery_trace(&payload, &json!(null)).unwrap()["status"], "unconfirmed");
+        for (key, wrong) in [("modelMatches",json!(false)), ("toolNamesInTemplate",json!(0)),
+            ("systemInTemplate",json!(false)), ("outputTokens",json!(0))] {
+            let original = receipt[key].take();
+            receipt[key] = wrong;
+            assert_eq!(delivery_trace(&payload, &receipt).unwrap()["status"], "mismatch");
+            receipt[key] = original;
+        }
+        payload["messages"][0]["content"] = json!("different");
+        assert_eq!(delivery_trace(&payload, &receipt).unwrap()["status"], "mismatch");
+    }
 
     #[test]
     fn selection_uses_bundled_loader_and_known_models() {

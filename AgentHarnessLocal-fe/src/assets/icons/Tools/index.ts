@@ -37,6 +37,12 @@ import { ShieldIcon } from './ShieldIcon';
 import { SendIcon } from './SendIcon';
 import { SparklesIcon } from './SparklesIcon';
 import { WarningIcon } from './WarningIcon';
+import { WebFetchIcon } from './WebFetchIcon';
+import { HttpResponseIcon } from './HttpResponseIcon';
+import { ResponseBodyIcon } from './ResponseBodyIcon';
+import { ToolOutputIcon } from './ToolOutputIcon';
+import { LinkIcon } from './LinkIcon';
+import { MemoryIcon } from './MemoryIcon';
 import { PanelRightIcon } from './PanelRightIcon';
 import { PlusIcon } from './PlusIcon';
 
@@ -91,6 +97,12 @@ export const TOOL_ICONS = {
   'play':{id:'play',component:PlayIcon},
   'copy': { id: 'copy', component: CopyIcon },
   'branch': { id: 'branch', component: BranchIcon },
+  'web-fetch': { id: 'web-fetch', component: WebFetchIcon },
+  'http-response': { id: 'http-response', component: HttpResponseIcon },
+  'response-body': { id: 'response-body', component: ResponseBodyIcon },
+  'tool-output': { id: 'tool-output', component: ToolOutputIcon },
+  'link': { id: 'link', component: LinkIcon },
+  'memory': { id: 'memory', component: MemoryIcon },
   'panel-right': { id: 'panel-right', component: PanelRightIcon },
   'model-preview': { id: 'model-preview', component: ModelPreviewIcon },
   'new-chat': { id: 'new-chat', component: NewChatIcon },

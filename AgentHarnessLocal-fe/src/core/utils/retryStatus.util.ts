@@ -5,6 +5,7 @@ const steps = new Map([
   ['web_fetch', 'Read the saved page'],
   ['web_cite', 'Check the text and cite the page'],
   ['route', 'Choose a tool category'],
+  ['choose_skill', 'Choose a research skill or tool guide'],
   ['choose_guide', 'Choose a tool guide'],
   ['use_guide', 'Apply the tool guide'],
   ['continue', 'Resume the current step'],

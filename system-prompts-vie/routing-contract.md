@@ -73,13 +73,13 @@
       <parameter name="branch" values="web code" required="true">Nhánh công cụ.</parameter>
       <parameter name="verification" values="recheck independent" required="false">Chỉ dùng với web. Xác minh lại hoặc yêu cầu trang khác. Bỏ qua khi tra cứu thông thường.</parameter>
     </parameters>
-    <route branch="web" file="tools/web-tool-index.md"/>
-    <route branch="code" file="tools/code-tool-index.md"/>
+    <route branch="web" file="web/web-tool-index.md"/>
+    <route branch="code" file="code/code-tool-index.md"/>
     <call_format>{"name":"read_tool_catalog","arguments":{"branch":"{branch}"}}</call_format>
     <response_format>
       Thành công:
       {"status":"succeeded","operation":"read_tool_catalog","branch":"web",
-       "document":{"name":"web-tool-index.md","path":"tools/web-tool-index.md","content":"{nội dung tài liệu}"}}
+       "document":{"name":"web-tool-index.md","path":"web/web-tool-index.md","content":"{nội dung tài liệu}"}}
 
       Lỗi tham số:
       {"status":"error","operation":"read_tool_catalog","code":"INVALID_ARGUMENT",
@@ -95,6 +95,28 @@
     <error_handling>Mã lỗi có thể gặp: INVALID_ARGUMENT, INTERNAL.</error_handling>
   </operation>
 
+  <operation name="update_memory">
+    <purpose>Ghi đè thẻ tạm của lượt hiện tại khi BE trả kết quả web. Không ghi suy luận riêng hoặc tự tạo mã nguồn.</purpose>
+    <parameters>
+      <parameter name="summary" type="string" required="true" maxLength="400"/>
+      <parameter name="next_action" type="string" required="true" maxLength="220"/>
+      <parameter name="refs" type="array" required="true" maxItems="6">Chỉ giữ mã được cung cấp. Có thể để rỗng.</parameter>
+    </parameters>
+    <call_format>{"name":"update_memory","arguments":{"summary":"Đã tìm thấy bài phù hợp","next_action":"Đọc bài S2","refs":["S2"]}}</call_format>
+    <response_format>status, step, card, references</response_format>
+  </operation>
+
+  <operation name="read_skill">
+    <purpose>Đọc khai báo trong web-tool-index.md. Khi cần hướng dẫn, truyền cả skill và section.</purpose>
+    <parameters>
+      <parameter name="skill" values="web-research" required="true"/>
+      <parameter name="section" values="search-strategy source-selection content-extraction verification citation error-recovery news" required="true"/>
+    </parameters>
+    <call_format>{"name":"read_skill","arguments":{"skill":"web-research","section":"verification"}}</call_format>
+    <response_format>Khi thành công, đọc document.content. Dùng lại tài liệu có trạng thái already_read trong lượt. Khi lỗi, làm theo correction.</response_format>
+    <error_handling>INVALID_ARGUMENT, NOT_AVAILABLE, UNKNOWN_DOCUMENT</error_handling>
+  </operation>
+
   <operation name="read_tool_guide">
     <purpose>Đọc hướng dẫn của một công cụ trong nhánh.</purpose>
     <parameters>
@@ -106,7 +128,7 @@
     <response_format>
       Thành công:
       {"status":"succeeded","operation":"read_tool_guide","branch":"web","tool":"web_search",
-       "document":{"name":"web-search.md","path":"tools/web/web-search.md","content":"{nội dung tài liệu}"}}
+       "document":{"name":"web-search.md","path":"web/tools/web-search.md","content":"{nội dung tài liệu}"}}
 
       Lỗi tham số:
       {"status":"error","operation":"read_tool_guide","code":"INVALID_ARGUMENT",

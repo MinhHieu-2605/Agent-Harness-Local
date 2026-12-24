@@ -15,6 +15,21 @@ fn user_prompt<'a>(row: &Value, content: &'a str) -> (&'a str, bool) {
         },
     }
 }
+// A completed web answer already carries its citations. Do not replay the private
+// task cache, search lists or guide calls when the user asks another question.
+pub(super) fn finished_research(row: &Value) -> bool {
+    row["interrupted"] != true && row["role"]=="assistant" && row["content"].as_str().is_some_and(|s|!s.trim().is_empty())
+        && row["activities"].as_array().is_some_and(|items| items.iter().any(|a|
+            a["preview"]["name"]=="update_memory" && a["status"]=="succeeded"))
+}
+
+pub(super) fn replay(activity:&Value, finished:bool) -> bool {
+    let name=activity["preview"]["name"].as_str().unwrap_or_default();
+    !matches!(name,"model_diagnostic"|"update_memory")
+        && !(finished && (crate::services::web_research::is_tool(name)
+            || crate::services::tool_catalog::is_lookup(name)))
+}
+
 // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Không đọc đường dẫn trên máy và không cắt bỏ lịch sử âm thầm ===
 // Tạo lịch sử văn bản hữu hạn, bao gồm tệp code UTF-8 đã lưu trong phiên.
 pub fn messages(session: &Value) -> Result<Vec<ChatTurn>, ProbeError> {
@@ -25,7 +40,7 @@ pub fn messages(session: &Value) -> Result<Vec<ChatTurn>, ProbeError> {
     let rows: Vec<&Value> = rows.iter().filter(|row| {
         let interrupted = row["role"] == "assistant" && row["interrupted"] == true;
         let has_text = row["content"].as_str().is_some_and(|text| !text.trim().is_empty());
-        let has_activities = row["activities"].as_array().is_some_and(|items| items.iter().any(|a| a["preview"]["name"] != "model_diagnostic"));
+        let has_activities = row["activities"].as_array().is_some_and(|items| items.iter().any(|a| replay(a, false)));
         !interrupted || has_text || has_activities
     }).collect();
     if rows.is_empty() || rows.len() > MODEL_CHAT_MESSAGES {
@@ -45,14 +60,15 @@ pub fn messages(session: &Value) -> Result<Vec<ChatTurn>, ProbeError> {
             .ok_or_else(invalid)?;
         let (prompt, code_mode) = if role == "user" { user_prompt(row, saved) } else { (saved, false) };
         let mut content = prompt.to_owned();
+        let finished = finished_research(row);
         if let Some(activities) = row
             .get("activities")
             .and_then(Value::as_array)
-            .filter(|items| items.iter().any(|a| a["preview"]["name"] != "model_diagnostic"))
+            .filter(|items| items.iter().any(|a| replay(a, finished)))
         {
             let mut empty_box_runs = 0;
             let mut compact: Vec<_> = activities.iter().filter_map(|activity| {
-                if activity["preview"]["name"] == "model_diagnostic" { return None; }
+                if !replay(activity, finished) { return None; }
                 // Giữ thông tin tra cứu, tránh gửi lại XML cũ trong các lượt tiếp theo.
                 if activity["preview"]["name"].as_str().is_some_and(|n| n=="tool_catalog" || crate::services::tool_catalog::is_lookup(n)) {
                     Some(Cow::Owned(serde_json::json!({

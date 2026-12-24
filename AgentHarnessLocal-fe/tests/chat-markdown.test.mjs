@@ -16,3 +16,13 @@ test('saved code stays runnable while another reply streams; unfinished new code
  const html=renderToStaticMarkup(createElement(ChatWindow,{session:{id:'s',title:'Chat',draft:'',messages:[{id:'old',role:'assistant',content:'```python\nprint("saved")\n```'},{id:'new-user',role:'user',content:'Write more'}],attachments:[]},models:[],sending:true,partial:{sessionId:'s',requestId:'r',sequence:1,content:'```python\nprint("unfinished',thinking:'',modelId:'m',modelName:'Model'},onRunCode:async()=>({}),onDraftChange:noop,onApprovalChange:noop,onModelChange:noop,onSend:noop,onAddAttachments:noop,onRemoveAttachment:noop}));
  const buttons=html.match(/<button\b[^>]*aria-label="Run code"[^>]*>/g);assert.equal(buttons.length,2);assert.doesNotMatch(buttons[0],/disabled/);assert.match(buttons[1],/disabled/);
 });
+
+test('numeric web citations show a link icon while preserving named links and URLs', async () => {
+ const html = await render('See [1](https://example.org/report), [12](https://example.org/other) and [VnExpress](https://vnexpress.net).');
+ assert.equal(html.match(/class="chat-citation-link"/g)?.length, 2);
+ assert.equal(html.match(/icon--link/g)?.length, 2);
+ assert.match(html, /href="https:\/\/example\.org\/report"/);
+ assert.match(html, /aria-label="Open citation 12: https:\/\/example\.org\/other"/);
+ assert.match(html, />VnExpress<\/a>/);
+ assert.doesNotMatch(html, />1<\/a>/);
+});

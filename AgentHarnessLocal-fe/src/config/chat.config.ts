@@ -49,6 +49,7 @@ export interface ChatMessage {
   interrupted?:boolean;
   requestId?:string;
   streamSequence?:number;
+  activityMs?:number;
   thinkingMs?:number;
   thinking?:string;
 }

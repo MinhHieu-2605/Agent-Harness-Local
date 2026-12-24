@@ -145,17 +145,22 @@ impl ChatRuntime {
         active.partial.sequence+=1;
         Some(partial_snapshot(active))
     }
-    pub fn start_step(&self, owner: &str, id: &str, request: &str, activity_start: usize) {
-        let Ok(mut jobs) = self.jobs.lock() else { return };
-        let Some(active) = jobs.get_mut(id).filter(|a| {
+    pub fn start_step(&self, owner: &str, id: &str, request: &str, step: ModelStep) -> Option<ChatPartial> {
+        let mut jobs = self.jobs.lock().ok()?;
+        let active = jobs.get_mut(id).filter(|a| {
             a.job.owner == owner && a.job.request_id == request && a.sender.is_some()
-        }) else { return };
+        })?;
         stop_thinking(active);
-        active.partial.model_steps.push(ModelStep::new(activity_start));
+        let show_reminder = step.web_reminder.is_some();
+        active.partial.model_steps.push(step);
         active.emitted = None;
+        // Send the instruction before any response token, even if the model stalls.
+        if !show_reminder { return None; }
+        active.partial.sequence += 1;
+        Some(partial_snapshot(active))
     }
 
-    pub fn finish_step(&self, owner: &str, id: &str, request: &str, ms: Option<u64>) -> Option<ChatPartial> {
+    pub fn finish_step(&self, owner: &str, id: &str, request: &str, ms: Option<u64>, trace: Option<serde_json::Value>) -> Option<ChatPartial> {
         let mut jobs = self.jobs.lock().ok()?;
         let active = jobs.get_mut(id).filter(|a| {
             a.job.owner == owner && a.job.request_id == request && a.sender.is_some()
@@ -163,6 +168,7 @@ impl ChatRuntime {
         let step = active.partial.model_steps.last_mut()?;
         step.stop();
         step.thinking_ms = ms;
+        step.colab_trace = trace;
         active.partial.sequence += 1;
         Some(partial_snapshot(active))
     }

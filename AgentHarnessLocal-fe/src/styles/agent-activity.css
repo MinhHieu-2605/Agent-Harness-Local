@@ -40,7 +40,8 @@
 }
 .agent-web-log-heading strong { color: var(--color-text); font-weight: 600; }
 .agent-web-log-block > .agent-activity-source {
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
   border-radius: 0 0 var(--radius-small) var(--radius-small);
 }
 .agent-diff {padding:var(--space-2) 0;}
@@ -113,15 +114,58 @@
 
 
 .agent-web-sources {
-  margin-block: var(--space-2);
-  padding-inline-start: var(--space-dialog);
-  overflow-wrap: anywhere;
+  container-type: inline-size;
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3);
+  margin: 0;
+  list-style: none;
+  font-size: var(--font-caption);
 }
-.agent-web-sources a, .agent-web-source-link { color: var(--color-accent-text); text-decoration: underline; }
+.agent-raw-tool + .agent-web-sources { border-top: var(--size-border) solid var(--color-border); }
+.agent-web-sources > li { min-width: 0; }
 .agent-web-source-link {
   padding: 0; border: 0; background: transparent; text-align: start;
   max-width: 100%; overflow-wrap: anywhere; cursor: pointer;
+  color: var(--color-accent-text); text-decoration: underline;
 }
+.agent-web-sources :is(a, .agent-web-source-link) {
+  display: grid;
+  grid-template-columns: 11em minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-2);
+  width: 100%;
+  color: var(--color-accent-text);
+  font: inherit;
+  text-decoration: none;
+}
+.agent-source-host {
+  overflow-wrap: anywhere;
+  color: var(--color-secondary);
+}
+.agent-source-title {
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.agent-web-sources .icon {
+  grid-column: -2;
+  align-self: center;
+  width: var(--size-icon-small);
+  height: var(--size-icon-small);
+  margin-inline-start: auto;
+  color: var(--color-secondary);
+}
+@container (max-width: 30rem) {
+  .agent-web-sources :is(a, .agent-web-source-link) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: var(--space-1);
+  }
+  .agent-source-title { grid-row: 2; }
+  .agent-web-sources .icon { grid-row: 1; }
+}
+.agent-web-sources :is(a, button):hover :is(.agent-source-host, .icon) { color: var(--color-accent-text); }
 
 .agent-task-intent {
   display: flex;
@@ -188,6 +232,34 @@
 .agent-tool-context > .icon {flex:none;width:var(--size-icon-small);height:1lh;}
 .agent-tool-context > .icon, .agent-prompt-document > summary > .icon {color:var(--color-secondary);}
 
+/* Thu gọn theo lượt, giữ nguyên cách mở từng nhật ký bên trong. */
+.chat-activity-summary { min-width: 0; margin-block: var(--space-2) var(--space-3); }
+.chat-activity-summary > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  width: fit-content;
+  max-width: 100%;
+  min-height: var(--size-chat-row);
+  padding: calc(var(--space-2) / 2) var(--space-3);
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--radius-small);
+  background: var(--color-sidebar);
+  color: var(--color-secondary);
+  font-size: var(--font-caption);
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+.chat-activity-summary > summary::-webkit-details-marker { display: none; }
+.chat-activity-summary > summary:is(:hover, :focus-visible) { background: var(--color-hover); color: var(--color-text); }
+.chat-activity-summary > summary > .icon { width: var(--size-icon-small); height: var(--size-icon-small); flex: none; }
+.chat-activity-summary > summary > .icon--sparkles { color: var(--color-accent-text); }
+.chat-activity-summary > summary > span { font-weight: 500; color: var(--color-text); }
+.chat-activity-summary > summary > time { font-variant-numeric: tabular-nums; }
+.chat-activity-summary[open] > summary > .agent-activity-chevron { transform: rotate(90deg); }
+
 /* Each log has its own disclosure. */
 .chat-model-step {
   display: grid;
@@ -235,6 +307,20 @@
   flex-wrap: wrap;
 }
 
+.web-reminder > summary > .icon--refresh { color: var(--color-accent-text); }
+.web-reminder > summary > span { min-inline-size: auto; }
+.web-reminder > summary > strong { font-weight: 500; overflow-wrap: anywhere; }
+.web-reminder > summary > code { margin-inline-start: auto; color: var(--color-secondary); }
+.web-reminder > .agent-raw-field > pre { padding-block-start: calc(var(--space-2) / 2); }
+.colab-delivery > summary > strong { font-weight: 500; overflow-wrap: anywhere; }
+.web-reminder .agent-activity-metadata { flex-wrap: wrap; gap: var(--space-2); }
+.colab-delivery .agent-activity-source,
+.web-reminder .agent-activity-source {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .agent-raw-tool { border: 0; }
 .agent-raw-tool > summary > .agent-raw-status { margin-inline-start: auto; }
 .agent-raw-field, .agent-raw-tool > .agent-activity-result {
@@ -249,3 +335,13 @@
 .agent-raw-field > pre { padding-block-start: var(--space-1); }
 .agent-raw-tool .agent-activity-source { white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-raw-tool > .agent-activity-result:empty { display: none; }
+
+.agent-web-log-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-web-log-prev > .icon { transform: rotate(180deg); }

@@ -37,19 +37,20 @@
 
     <tool_selection>
       Chọn nhánh theo việc người dùng yêu cầu. Nếu chỉ viết lại hoặc dịch văn bản có sẵn, không cần tra cứu.
-      <catalog branch="code" file="tools/code-tool-index.md">Đọc, sửa file dự án hoặc chạy lệnh.</catalog>
-      <catalog branch="web" file="tools/web-tool-index.md">Dùng khi cần dữ liệu mới hoặc người dùng yêu cầu nguồn hay xác minh, kể cả ở lượt tiếp theo.</catalog>
+      <catalog branch="code" file="code/code-tool-index.md">Đọc, sửa file dự án hoặc chạy lệnh.</catalog>
+      <catalog branch="web" file="web/web-tool-index.md">Dùng khi cần dữ liệu mới hoặc người dùng yêu cầu nguồn hay xác minh, kể cả ở lượt tiếp theo.</catalog>
       Có thể dùng cả hai nhánh.
     </tool_selection>
 
     <tool_loading>
-      Chọn công cụ trong danh mục. Gọi read_tool_guide với cùng nhánh và đúng tên công cụ. Đọc document.content trước khi dùng công cụ. Dùng lại hướng dẫn đã đọc trong lượt.
+      Để tra cứu, gọi read_tool_catalog với {"branch":"web"} và làm theo quy trình trong web-tool-index.md. Gọi read_tool_guide trước lần đầu dùng mỗi công cụ. Dùng lại tài liệu đã đọc trong lượt.
       <catalog_request>
         <purpose>Gửi branch để lấy danh sách công cụ.</purpose>
         <call_format><command name="read_tool_catalog"><argument name="branch" type="string" required="true" values="code web"/><argument name="verification" type="string" required="false" values="recheck independent"/></command></call_format>
         <response_format>
           <field name="status">succeeded, already_read hoặc error.</field>
           <field name="document" when="succeeded">name, path và content của index nhánh.</field>
+          <field name="skillCatalog" when="web succeeded">Dùng read_skill với section khi cần hướng dẫn cho một bước.</field>
           <field name="webProgress" when="web succeeded">Thông tin tác vụ tạm trong danh mục web.</field>
           <field name="code" when="error">Mã lỗi.</field>
           <field name="invalid_fields" when="error">Các trường liên quan.</field>
@@ -99,3 +100,5 @@
 
 </query_analysis>
 ```
+
+[Quy trình tra cứu web](web/web-tool-index.md)

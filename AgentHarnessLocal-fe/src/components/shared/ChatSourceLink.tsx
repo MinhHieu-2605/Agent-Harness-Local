@@ -3,12 +3,15 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { useTranslation } from '../../effects/useTranslation.effect';
 
+import { Icon } from '../ui/Icon';
+
 interface ChatSourceLinkProps {
   href?: string;
   children: ReactNode;
+  numericCitationIcon?: boolean;
 }
 
-export function ChatSourceLink({ href, children }: ChatSourceLinkProps) {
+export function ChatSourceLink({ href, children, numericCitationIcon }: ChatSourceLinkProps) {
   const t = useTranslation();
   const [error, setError] = useState('');
   const openSource = typeof window === 'undefined' ? undefined : window.desktop?.openBrowserSource;
@@ -24,11 +27,20 @@ export function ChatSourceLink({ href, children }: ChatSourceLinkProps) {
   }
 
   if (!href || !/^(https?:\/\/|mailto:)/i.test(href)) return <span>{children}</span>;
-  if (!openSource || !/^https?:\/\//i.test(href)) {
-    return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+  const isWebLink = /^https?:\/\//i.test(href);
+  const isCitation = numericCitationIcon && isWebLink &&
+    typeof children === 'string' && /^\d+$/.test(children.trim());
+  const label = isCitation ? `${t('Open citation')} ${children}: ${href}` : undefined;
+  const content = isCitation ? <Icon name="link" /> : children;
+  const citationClass = isCitation ? ' chat-citation-link' : '';
+
+  if (!openSource || !isWebLink) {
+    return <a href={href} target="_blank" rel="noopener noreferrer" className={isCitation ? 'chat-citation-link' : undefined}
+      aria-label={label} data-tooltip={isCitation ? href : undefined}>{content}</a>;
   }
   return <>
-    <button type="button" className="agent-web-source-link" onClick={() => void handleOpen()}>{children}</button>
+    <button type="button" className={`agent-web-source-link${citationClass}`} aria-label={label}
+      data-tooltip={isCitation ? href : undefined} onClick={() => void handleOpen()}>{content}</button>
     {error && <span className="ui-field-error" role="alert">{t(error)}</span>}
   </>;
 }

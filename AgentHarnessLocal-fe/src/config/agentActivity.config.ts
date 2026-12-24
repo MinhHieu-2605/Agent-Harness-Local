@@ -3,7 +3,7 @@ export const AGENT_TOOL_PRESENTATION = {
  list_files:{label:'List files',icon:'folder'},read_file:{label:'Read file',icon:'file'},search_files:{label:'Search files',icon:'search'},
  create_directory:{label:'Create folder',icon:'folder-plus'},write_file:{label:'Write file',icon:'edit'},copy_file:{label:'Copy file',icon:'copy'},delete_file:{label:'Delete file',icon:'trash'},run_command:{label:'Run command',icon:'terminal'},
  web_api:{label:'Read API or feed',icon:'file-json'},web_browser:{label:'Render web page',icon:'web-layout'},
- web_inspect:{label:'Inspect web page',icon:'file-markdown'},web_search:{label:'Search the web',icon:'search'},web_fetch:{label:'Read web source',icon:'file-markdown'},
+ web_inspect:{label:'Inspect web page',icon:'file-markdown'},web_search:{label:'Search the web',icon:'search'},web_fetch:{label:'Read web source',icon:'web-fetch'},
  record_intent:{label:'Task goal',icon:'info'},code_mode_fallback:{label:'Continue with standard tools',icon:'branch'},code_mode:{label:'Code Mode',icon:'terminal'},replace_text:{label:'Replace text',icon:'edit'},edit_file:{label:'Edit file',icon:'edit'},
 } as const;
 export const AGENT_STATUS_PRESENTATION = {

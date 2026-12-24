@@ -66,12 +66,36 @@ pub struct PromptDocument {
     pub activity_id: Option<String>,
 }
 
+// Only the newly appended web instruction, never the rest of the system message.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "reason", content = "instruction", rename_all = "snake_case")]
+pub enum WebReminder {
+    Route(String),
+    ContinueRead(String),
+    MissingSource(String),
+    InvalidCitation(String),
+}
+
+impl WebReminder {
+    pub fn instruction(&self) -> &str {
+        match self {
+            Self::Route(text) | Self::ContinueRead(text) | Self::MissingSource(text) | Self::InvalidCitation(text) => text,
+        }
+    }
+}
+
 // Each actual model attempt owns the activities from its start until the
 // next boundary. The job's activity list is append-only, including retries.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelStep {
     pub activity_start: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_reminder: Option<WebReminder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_retry: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colab_trace: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub thinking: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

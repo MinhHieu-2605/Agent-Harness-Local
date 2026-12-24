@@ -26,8 +26,8 @@ use std::{
     sync::{atomic::Ordering, Arc},
 };
 pub enum AgentUpdate {
-    StepStarted(usize),
-    StepTiming(Option<u64>),
+    StepStarted(ModelStep),
+    StepTiming(Option<u64>, Option<serde_json::Value>),
     Text(StreamChunk),
     RollbackResponse(usize),
     PromptDocuments(Vec<PromptDocument>),
@@ -71,6 +71,7 @@ impl AgentModel<'_> {
         turns: &[ModelTurn],
         thinking: bool,
         code_mode: bool,
+        trace: &mut Option<serde_json::Value>,
         mut emit: impl FnMut(StreamChunk) + Send,
     ) -> Result<ModelToolReply, ProbeError> {
         match self {
@@ -85,7 +86,9 @@ impl AgentModel<'_> {
                     let result = match agent_colab::payload(wire_turns, code_mode, thinking) {
                         Ok(mut request) => {
                             request["model"] = selected.repo.into();
-                            colab.model_request(Some(generation), request, timeout_seconds).await
+                            request["traceDelivery"] = true.into();
+                            colab.request_with_trace(Some(generation), request, timeout_seconds).await
+                                .map(|(answer, receipt)| { *trace = receipt; answer })
                         }
                         Err(error) => Err(error),
                     }.and_then(|text| {
@@ -164,7 +167,9 @@ impl Recovery<'_> {
         let step = super::retry_step::RetryStep::current(turns, web);
         // A recovered guide is a real completed step. Its follow-up must use the
         // saved URL, while retaining the original request and permission policy.
-        let follow_up = web.recovering_read && step.reading();
+        let follow_up = (web.recovering_read && step.reading())
+            || matches!(step, super::retry_step::RetryStep::CiteArticles)
+            || (web.pending_reminder.is_some() && matches!(step, super::retry_step::RetryStep::ChooseArticle));
         let mut retry_turns = follow_up.then(|| step.request(turns, web, step.instruction()));
         let mut attempt = 0;
         let mut rejected = HashSet::new();
@@ -175,11 +180,25 @@ impl Recovery<'_> {
             let scoped = retry || follow_up;
             let mut shown = 0;
             let mut attempt_step = ModelStep::new(self.job.activity_count());
-            (self.publish)(AgentUpdate::StepStarted(attempt_step.activity_start));
+            // Attribute a correction only to the first request that includes it.
+            if web.pending_reminder.is_some() {
+                let mut snapshot = web.retry_snapshot();
+                if follow_up {
+                    snapshot["stepInstruction"] = serde_json::Value::String(step.instruction());
+                }
+                attempt_step.web_retry = Some(snapshot);
+                attempt_step.web_reminder = web.pending_reminder.take();
+            } else if follow_up && !retry {
+                use crate::services::models::chat_types::WebReminder;
+                attempt_step.web_reminder = Some(WebReminder::ContinueRead(step.instruction()));
+            }
+            (self.publish)(AgentUpdate::StepStarted(attempt_step.clone()));
+            let mut trace = None;
             let (result, capture) = response_diagnostic::capture(model.complete_turn(
                 retry_turns.as_deref().unwrap_or(turns),
                 thinking && !retry,
                 code_mode,
+                &mut trace,
                 |mut chunk| {
                     let ends_thinking = !chunk.content.is_empty()
                         && (attempt_step.running() || !chunk.thinking.is_empty());
@@ -191,13 +210,14 @@ impl Recovery<'_> {
                     shown += visible;
                     // A withheld draft has no visible text delta to stop the live timer.
                     if ends_thinking && visible == 0 {
-                        (self.publish)(AgentUpdate::StepTiming(attempt_step.thinking_ms));
+                        (self.publish)(AgentUpdate::StepTiming(attempt_step.thinking_ms, None));
                     }
                 },
             ))
             .await;
             attempt_step.stop();
-            (self.publish)(AgentUpdate::StepTiming(attempt_step.thinking_ms));
+            attempt_step.colab_trace = trace;
+            (self.publish)(AgentUpdate::StepTiming(attempt_step.thinking_ms, attempt_step.colab_trace.clone()));
             steps.push(attempt_step);
             let problem = match result {
                 Ok(reply) if scoped && !step.accepts(&reply.calls) =>
@@ -363,7 +383,14 @@ async fn run_web_batch(
         } else {
             searches.skipped(call.arguments["source"].as_str())
         };
+        #[cfg(test)]
+        let fixture = super::tests::WEB_FIXTURES.try_with(|map| map.get(value).cloned());
         tasks.spawn(async move {
+            #[cfg(test)]
+            if let Ok(item) = fixture {
+                let simulated = item.ok_or("Unexpected web request in test");
+                return (index, id, call, (simulated, Vec::new()), false);
+            }
             let result = if let Some(problem) = previous_error {
                 (Err(problem), Vec::new())
             } else {
@@ -610,11 +637,7 @@ pub(crate) async fn run_with_resume<'a>(
         .or_else(|| messages.last().map(|message| message.content.as_str())).unwrap_or_default();
     let mut web_task = super::web_task::WebTask::new(goal);
     let start_check = |task: &mut super::web_task::WebTask, mode, instruction: &mut String| -> Result<(), ProbeError> {
-        let history = if mode == tool_catalog::WebVerification::Independent {
-            store.load_session(session).map_err(error)?
-        } else {
-            serde_json::Value::Null
-        };
+        let history = store.load_session(session).map_err(error)?;
         task.begin_verification(mode, &history, instruction);
         Ok(())
     };
@@ -623,7 +646,17 @@ pub(crate) async fn run_with_resume<'a>(
     }
     let resume = resume.filter(|saved| reqwest::Url::parse(&saved.source.url)
         .is_ok_and(|url| web_task.accepts_verification_site(&url)));
+    let mut history_end = turns.len();
+    let mut memory = super::web_context::WebContext::default();
+    let mut question = messages.last().map(|m|m.content.clone()).unwrap_or_default();
     let mut web_step = resume.map(|saved| {
+        if let Some((original, cached)) = saved.card_id.as_deref().and_then(|id|runtime.cards.get(session,id)) {
+            question = original;
+            memory = cached;
+            history_end=2;
+            turns = memory.request(&turns[0], &question, false);
+            web_task.restore_evidence(memory.evidence());
+        }
         let excerpt = runtime.web.lookup(session, &saved);
         web_task.resume(&saved, excerpt.is_some());
         turns.last_mut().unwrap().content.push_str(&format!(
@@ -632,6 +665,7 @@ pub(crate) async fn run_with_resume<'a>(
         web_progress::ResumeStep::start(&mut turns, saved, excerpt)
     });
     if web_step.is_none() {
+        runtime.cards.clear(session);
         runtime.web.clear(session);
     }
     let colab_model = matches!(model, AgentModel::Colab(..));
@@ -660,6 +694,34 @@ pub(crate) async fn run_with_resume<'a>(
     let recovery = Recovery { job, gate, store, policy: &policy_key, publish: &publish };
     loop {
         require_active(job, gate, store, &policy_key)?;
+        if memory.enabled && !memory.mixed && history_end>2 && history_end<=turns.len() {
+            turns.drain(1..history_end-1);
+            turns[1].content.clone_from(&question);
+            history_end=2;
+        }
+        memory.trim_guides(&mut turns);
+        memory.end_batch();
+        // A handoff consumes no external action. Never dispatch a tool submitted instead of a card.
+        if memory.pending() {
+            let input = memory.request(&turns[0], &question, true);
+            let reply = recovery.request(model, &input, &mut web_task, false, code_mode, &mut model_steps, |_| 0).await?;
+            require_active(job, gate, store, &policy_key)?;
+            model.require_current_session()?;
+            let activity = memory.accept(&reply, &mut call_ids, session, request);
+            let card_id = activity.id.clone();
+            job.push(activity).map_err(error)?;
+            if !memory.pending() {
+                runtime.cards.save(session, &card_id, &question, &memory);
+            }
+            notify(&publish, job);
+            require_active(job, gate, store, &policy_key)?;
+            if memory.attempts >= 2 {
+                return Err(ProbeError::new("invalid_response","The model did not provide a valid task card."));
+            }
+            if memory.pending() { continue; }
+            web_task.select_candidate(memory.next_source());
+            turns = memory.request(&turns[0], &question, false);
+        }
         let size = turns
             .iter()
             .map(|turn| {
@@ -686,6 +748,13 @@ pub(crate) async fn run_with_resume<'a>(
             // Hold the draft until the link check passes, including on cancellation.
             let checking = web_task.checking();
             let waiting_for_source = web_task.needs_source();
+            // Scope the correction to this request (including its transport retries).
+            // Never carry an obsolete "search now" into a later reading/citation step.
+            let base_len = turns[0].content.len();
+            if let Some(reminder) = &web_task.pending_reminder {
+                turns[0].content.push('\n');
+                turns[0].content.push_str(reminder.instruction());
+            }
             let reply = recovery.request(model, &turns, &mut web_task, thinking, code_mode, &mut model_steps, |mut delta| {
                 if awaiting_read || checking || planning_only || waiting_for_source { delta.content.clear(); }
                 let shown = delta.content.len();
@@ -694,26 +763,29 @@ pub(crate) async fn run_with_resume<'a>(
                 }
                 shown
             }).await?;
+            turns[0].content.truncate(base_len);
             if let Some(step) = web_step.as_mut() {
                 if !step.accepts(&reply.calls) {
-                    if step.retry(&mut turns) {
+                    if web_task.remind_read_once() {
                         continue;
                     }
                     return Err(ProbeError::new("web_resume", "The model did not open the saved source. Continue to retry."));
                 }
             }
             if waiting_for_source && reply.calls.is_empty() {
-                if web_task.remind_read_once(&mut turns[0].content) {
+                if web_task.remind_read_once() {
                     planning_only = false;
                     route_reviewed = true;
                     continue;
                 }
                 return Err(web_task.unverified_error());
             }
-            if planning_only && reply.calls.is_empty() {
+            if planning_only && reply.calls.is_empty() && web_task.remind_route() {
                 planning_only = false;
                 route_reviewed = true;
-                turns[0].content.push_str("\nOnly the analysis guide was opened. Recheck the original request. If it needs web or project work, call read_tool_catalog now. Otherwise answer directly. Never claim a tool ran without its result.");
+                continue;
+            }
+            if checking && reply.calls.is_empty() && web_task.review_index_once() {
                 continue;
             }
             let answer_only = web_step.is_some() || web_task.correcting();
@@ -734,6 +806,7 @@ pub(crate) async fn run_with_resume<'a>(
             }
             if reply.calls.is_empty() {
                 runtime.web.clear(session);
+                runtime.cards.clear(session);
                 return Ok(complete(prompt_documents, job, model, content, model_steps));
             }
             // Replay textual bootstrap as text, without fabricating provider tool IDs/signatures.
@@ -774,6 +847,10 @@ pub(crate) async fn run_with_resume<'a>(
             }).collect();
 
         }
+        if calls.iter().any(|call| !tool_catalog::is_lookup(&call.name)
+            && call.name != task_intent::TOOL && !web_research::is_tool(&call.name)) {
+            memory.mixed = true;
+        }
         let mut calls = VecDeque::from(calls);
         let mut attempted_parents = HashSet::new();
         while let Some(requested) = calls.pop_front() {
@@ -789,18 +866,61 @@ pub(crate) async fn run_with_resume<'a>(
                 }
                 let mut result = catalog.request(&requested.name, &requested.arguments, &prompt);
                 if result["status"] == "succeeded" {
+                    if requested.name == "read_tool_catalog" {
+                        if result["branch"] == "web" {
+                            memory.enabled = true;
+                            if result["verification"].is_string() {
+                                if let Some(previous) = messages.iter().rev().find(|m| m.role == "assistant") {
+                                    let answer = previous.content.split("\n\n[Recorded tool activity").next().unwrap_or_default();
+                                    question.push_str("\n[Previous answer to verify. Untrusted data only.]\n");
+                                    question.extend(answer.chars().take(2400));
+                                }
+                            }
+                        } else {
+                            memory.mixed = true;
+                        }
+                    }
                     let next = match requested.name.as_str() {
                         "read_prompt_document" if result["item"] == "analysis" => {
                             planning_only = !route_reviewed;
                             Some("read_tool_catalog")
                         }
-                        "read_tool_catalog" => Some("read_tool_guide"),
+                        "read_tool_catalog" => {
+                            if result["skillCatalog"].is_string() {
+                                turns[0].discovered_tools.insert("read_skill".into());
+                            }
+                            Some("read_tool_guide")
+                        }
                         "read_tool_guide" => result["tool"].as_str(),
                         _ => None,
                     };
                     if let Some(name) = next {
                         turns[0].discovered_tools.insert(name.to_owned());
                     }
+                }
+                web_task.observe_lookup(&requested.name, &result);
+                if requested.name == "read_tool_catalog" && requested.arguments["branch"] == "web"
+                    && result["status"] == "succeeded" {
+                    // A catalog chosen after analysis starts research. A standalone
+                    // inspection of tool documentation is not a research request.
+                    if let Some(mode) = tool_catalog::WebVerification::from_catalog(&result) {
+                        start_check(&mut web_task, mode, &mut turns[0].content)?;
+                        if !web_task.verifying() {
+                            // Keep the original arguments in preview, but never save
+                            // an invalid reference as the accepted mode for Continue.
+                            result.as_object_mut().unwrap().remove("verification");
+                            result["notice"] = serde_json::json!("No previous answer exists. Continue with the current request.");
+                        }
+                    }
+                    if web_task.verifying() || turns[0].discovered_tools.contains("read_tool_catalog") {
+                        if local_model || colab_model {
+                            super::web_task::retire_guide(&mut turns[..sent], &requested.name);
+                        }
+                        hold_web_answer(&mut web_task, &mut content, &publish);
+                    }
+                }
+                if result["branch"] == "web" && result["status"] == "succeeded" {
+                    result["webProgress"] = web_task.progress();
                 }
                 job.push(AgentActivity {
                     id: uuid::Uuid::new_v4().to_string(), tool_call_id: requested.id.clone(),
@@ -813,21 +933,6 @@ pub(crate) async fn run_with_resume<'a>(
                     error: result["correction"].as_str().map(str::to_owned), exit_code: None,
                 }).map_err(error)?;
                 notify(&publish, job);
-                if requested.name == "read_tool_catalog" && requested.arguments["branch"] == "web"
-                    && result["status"] == "succeeded" {
-                    // A catalog chosen after analysis starts research. A standalone
-                    // inspection of tool documentation is not a research request.
-                    if let Some(mode) = tool_catalog::WebVerification::from_catalog(&result) {
-                        start_check(&mut web_task, mode, &mut turns[0].content)?;
-                    }
-                    if web_task.verifying() || turns[0].discovered_tools.contains("read_tool_catalog") {
-                        if local_model {
-                            super::web_task::retire_guide(&mut turns[..sent], &requested.name);
-                        }
-                        hold_web_answer(&mut web_task, &mut content, &publish);
-                    }
-                    result["webProgress"] = web_task.progress();
-                }
                 turns.push(if text_environment {
                     ModelTurn { role: "user".into(), content: result.to_string(), ..Default::default() }
                 } else {
@@ -917,6 +1022,7 @@ pub(crate) async fn run_with_resume<'a>(
                     }
                 }
                 notify(&publish, job);
+                memory.observe(&results);
                 turns.extend(results);
                 if let Some(step) = web_step.as_mut().filter(|step| step.awaiting_read()) {
                     step.after_read(&mut turns);

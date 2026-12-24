@@ -37,19 +37,20 @@
 
     <tool_selection>
       Choose by the requested task. Rewriting or translating supplied text alone needs no lookup.
-      <catalog branch="code" file="tools/code-tool-index.md">Read or change project files, or run commands.</catalog>
-      <catalog branch="web" file="tools/web-tool-index.md">Use for current facts and requests to cite or verify a claim, including follow-ups.</catalog>
+      <catalog branch="code" file="code/code-tool-index.md">Read or change project files, or run commands.</catalog>
+      <catalog branch="web" file="web/web-tool-index.md">Use for current facts and requests to cite or verify a claim, including follow-ups.</catalog>
       Use both when needed.
     </tool_selection>
 
     <tool_loading>
-      Choose a tool from the catalog. Call read_tool_guide with the same branch and exact tool name. Read document.content before calling the tool. Reuse guides already read this turn.
+      For research, call read_tool_catalog with {"branch":"web"} and follow web-tool-index.md. Call read_tool_guide before first using each tool. Reuse documents already read this turn.
       <catalog_request>
         <purpose>Send branch to list available tools.</purpose>
         <call_format><command name="read_tool_catalog"><argument name="branch" type="string" required="true" values="code web"/><argument name="verification" type="string" required="false" values="recheck independent"/></command></call_format>
         <response_format>
           <field name="status">succeeded, already_read, or error.</field>
           <field name="document" when="succeeded">name, path, and content of the branch index.</field>
+          <field name="skillCatalog" when="web succeeded">Use read_skill with a section when a step needs guidance.</field>
           <field name="webProgress" when="web succeeded">Temporary task data for the web catalog.</field>
           <field name="code" when="error">Error code.</field>
           <field name="invalid_fields" when="error">Affected fields.</field>
@@ -99,3 +100,5 @@
 
 </query_analysis>
 ```
+
+[Web research workflow](web/web-tool-index.md)

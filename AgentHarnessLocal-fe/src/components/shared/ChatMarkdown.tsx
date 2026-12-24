@@ -15,7 +15,7 @@ function MarkdownPre({node}:{node?:Element}){const actions=useContext(CodeAction
 const COMPONENTS:Components={
  pre:MarkdownPre,
  code:({children})=><code className="chat-inline-code">{children}</code>,
- a:({href,children})=><ChatSourceLink href={href}>{children}</ChatSourceLink>,
+ a:({href,children})=><ChatSourceLink href={href} numericCitationIcon>{children}</ChatSourceLink>,
  img:({alt})=><span>{alt}</span>,
  table:({children})=><div className="chat-markdown-table"><table>{children}</table></div>,
 };

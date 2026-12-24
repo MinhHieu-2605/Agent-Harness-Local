@@ -390,7 +390,65 @@ return 'APEX_COLAB_ANSWER:' + base64.b64encode(answer).decode()
             kernel["_apex_pool"].shutdown()
 
 
+async def delivery_receipt():
+    """Exercise the actual template/generation wrapper with a local tokenizer double."""
+    import hashlib
+    from types import SimpleNamespace
+    from contextlib import nullcontext
+    spec = spec_from_file_location("apex_delivery", BRIDGE)
+    bridge = module_from_spec(spec)
+    spec.loader.exec_module(bridge)
+    request = {
+        "model": "Qwen/Qwen3-1.7B", "thinking": False, "traceDelivery": True,
+        "messages": [{"role": "system", "content": "Mở tài liệu · test"}, {"role": "user", "content": 'private text "web_search"' }],
+        "tools": [{"type": "function", "function": {"name": "web_search"}}],
+        "inputTokens": 1024, "outputTokens": 8,
+    }
+
+    class Inputs(dict):
+        def to(self, _device):
+            return self
+
+    class Tokenizer:
+        def __init__(self, strip):
+            self.strip = strip
+
+        def apply_chat_template(self, messages, tools, **kwargs):
+            if self.strip:
+                return messages[-1]["content"]
+            return messages[0]["content"] + json.dumps(tools)
+
+        def __call__(self, *args, **kwargs):
+            return Inputs(input_ids=SimpleNamespace(shape=[1, 10]))
+
+        def decode(self, ids, **kwargs):
+            assert len(ids) == 2
+            return "unchanged answer"
+
+    model = SimpleNamespace(device="cuda", config=SimpleNamespace(_name_or_path=request["model"]),
+                            generate=lambda **kwargs: [list(range(12))])
+    for strip in [False, True]:
+        kernel = {"_ApexStopAfterTool": lambda *args: None}
+        exec(next(cell for cell in bridge.runtime_cells() if "def _apex_generate" in cell), kernel)
+        async def run_cell(_client, code):
+            payload = base64.b64encode(json.dumps(request).encode()).decode()
+            assert payload in code
+            return kernel["_apex_generate"](model, Tokenizer(strip), None, payload)
+        receipt = {}
+        with patch.object(bridge, "run_cell", run_cell), patch.dict(sys.modules, {
+            "torch": SimpleNamespace(inference_mode=nullcontext),
+            "transformers": SimpleNamespace(StoppingCriteriaList=list),
+        }):
+            assert await bridge.model_request(None, request, receipt) == ("ready", "unchanged answer")
+        assert receipt["digest"] == hashlib.sha256(json.dumps(request, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+        assert receipt["systemInTemplate"] == (not strip)
+        assert receipt["toolNamesInTemplate"] == int(not strip)
+        assert receipt["inputTokens"] == 10 and receipt["outputTokens"] == 2
+        assert "private text" not in str(receipt) and "unchanged answer" not in str(receipt)
+
+
 async def main():
+    await delivery_receipt()
     await parallel_agents()
     await no_deadline_past_120_seconds()
     await smoke(NOTEBOOK, test_model=True)

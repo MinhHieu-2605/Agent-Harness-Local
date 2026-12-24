@@ -1,4 +1,5 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Phản hồi lỗi là văn bản, không phân tích Markdown hoặc liên kết ===
+import { ChatActivityDetails } from './ChatActivityDetails';
 import type { AgentActivity } from '../../config/chatApi.config';
 import { diagnosticCode } from '../../core/utils/modelHttpError.util';
 import { useTranslation } from '../../effects/useTranslation.effect';
@@ -38,7 +39,7 @@ export function ModelDiagnostic({activity, collapsed = false}: {activity: AgentA
 
   // === [TẦNG 10 - HIỂN THỊ]: Tách thông tin lỗi và dữ liệu từ nhà cung cấp ===
   return <div className="model-diagnostic">
-    <details className="agent-prompt-document agent-activity-main" open={!collapsed}>
+    <ChatActivityDetails className="agent-prompt-document agent-activity-main" open={!collapsed}>
       <summary className="model-diagnostic-summary">
         <Icon name="chevron" />
         <span className="model-diagnostic-heading">
@@ -54,8 +55,8 @@ export function ModelDiagnostic({activity, collapsed = false}: {activity: AgentA
         </span>
       </summary>
       <pre className="agent-activity-source agent-activity-context" tabIndex={0}><code>{metadata}</code></pre>
-    </details>
-    <details className="agent-prompt-document ui-result-branch model-raw-response" open={!collapsed}>
+    </ChatActivityDetails>
+    <ChatActivityDetails className="agent-prompt-document ui-result-branch model-raw-response" open={!collapsed}>
       <summary>
         <Icon name="chevron" />
         <span>{t('Raw response')}</span>
@@ -64,6 +65,6 @@ export function ModelDiagnostic({activity, collapsed = false}: {activity: AgentA
       {activity.output
         ? <pre className="agent-activity-source" tabIndex={0} aria-label={t('Raw response')}><code>{activity.output}</code></pre>
         : <div className="agent-activity-metadata">{t('No response body received.')}</div>}
-    </details>
+    </ChatActivityDetails>
   </div>;
 }

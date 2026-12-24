@@ -68,3 +68,14 @@
 .chat-code-result>footer.is-error {color:var(--color-danger);}
 
 .chat-code-preparing {display:flex;align-items:center;gap:var(--space-control-icon);color:var(--color-secondary);font-size:var(--font-caption);margin-block:var(--space-2);}
+
+.chat-markdown .chat-citation-link {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.chat-citation-link .icon {
+  width: var(--size-icon-small);
+  height: var(--size-icon-small);
+}

@@ -31,6 +31,7 @@ pub(crate) fn source(name: &str, data: &Value) -> Option<WebSource> {
 #[derive(Debug)]
 pub(crate) struct WebResume {
     pub message_id: String,
+    pub card_id: Option<String>,
     pub goal: String,
     pub query: Option<String>,
     pub source: WebSource,
@@ -42,7 +43,8 @@ pub(crate) struct WebResume {
 // A new question, a failed search or unrelated actions invalidate the pending read.
 pub(crate) fn checkpoint(session: &str, attempts: &[Value]) -> Option<WebResume> {
     let message_id = attempts.last()?["id"].as_str()?.to_owned();
-    let mut saved = None;
+    let mut saved: Option<WebResume> = None;
+    let mut candidates = Vec::new();
     let mut query = None;
     let mut verification = None;
     for row in attempts {
@@ -62,6 +64,21 @@ pub(crate) fn checkpoint(session: &str, attempts: &[Value]) -> Option<WebResume>
                     .and_then(|s| serde_json::from_str::<Value>(s).ok())
                     .filter(|data| data["operation"] == name && data["status"] == "succeeded")
                     .and_then(|data| tool_catalog::WebVerification::from_catalog(&data));
+            }
+            if name == super::working_memory::WRITE && item["status"] == "succeeded" {
+                if item["sessionId"] != session || item["requestId"] != row["requestId"].as_str()? {
+                    return None;
+                }
+                if let Some(checkpoint) = &mut saved {
+                    checkpoint.card_id = Some(item["id"].as_str()?.to_owned());
+                    if checkpoint.read_id.is_none() {
+                        // Never assume the first hit if the agent picked a different source.
+                        let selection: WebSource = serde_json::from_value(item["preview"]["webSource"].clone()).ok()?;
+                        if !candidates.contains(&selection.url) { return None; }
+                        checkpoint.source = selection;
+                    }
+                }
+                continue;
             }
             if tool_catalog::is_lookup(name) || matches!(name, "model_diagnostic" | "record_intent")
             {
@@ -94,7 +111,12 @@ pub(crate) fn checkpoint(session: &str, attempts: &[Value]) -> Option<WebResume>
             {
                 return None;
             }
+            if name == "web_search" {
+                candidates = item["output"].as_str()?.lines().filter_map(web_research::browser_page_url)
+                    .map(|url|url.to_string()).collect();
+            }
             saved = Some(WebResume {
+                card_id: None,
                 message_id: message_id.clone(),
                 goal: String::new(),
                 query: query.clone(),
@@ -162,7 +184,6 @@ const READ_STEP: &str = "\nResuming web research. Search is done. Call web_fetch
 pub(super) struct ResumeStep {
     url: String,
     reading: bool,
-    retry_used: bool,
 }
 
 impl ResumeStep {
@@ -171,7 +192,6 @@ impl ResumeStep {
         let mut step = Self {
             url,
             reading: excerpt.is_none(),
-            retry_used: false,
         };
         if let Some(excerpt) = excerpt {
             let mut evidence = serde_json::json!(excerpt);
@@ -199,19 +219,6 @@ impl ResumeStep {
     pub fn accepts(&self, calls: &[ToolCall]) -> bool {
         !self.reading
             || matches!(calls, [call] if call.name == "web_fetch" && call.arguments["url"] == self.url)
-    }
-
-    pub fn retry(&mut self, turns: &mut [ModelTurn]) -> bool {
-        if self.retry_used {
-            return false;
-        }
-        self.retry_used = true;
-        turns
-            .last_mut()
-            .unwrap()
-            .content
-            .push_str("\nCall only web_fetch now. Copy the URL exactly. No other call or text.");
-        true
     }
 
     pub fn after_read(&mut self, turns: &mut [ModelTurn]) {
@@ -330,8 +337,12 @@ mod tests {
         assert!(!step.accepts(&[call("web_fetch", "https://example.org/article?id=11")]));
         assert!(!step.accepts(&[call("web_search", URL)]));
         assert!(!step.accepts(&[call("web_fetch", URL), call("web_fetch", URL)]));
-        assert!(step.retry(&mut turns));
-        assert!(!step.retry(&mut turns));
+        let mut task = super::super::web_task::WebTask::new("Continue");
+        task.resume(&checkpoint("s", &[stopped()]).unwrap(), false);
+        assert_eq!(task.progress()["next"], "web_fetch");
+        assert!(task.remind_read_once());
+        assert_eq!(task.retry_snapshot()["stage"], "web_fetch");
+        assert!(!task.remind_read_once());
         step.after_read(&mut turns);
         assert!(!turns[0].content.contains(READ_STEP));
         assert!(turns[0].content.contains("exact returned URL"));

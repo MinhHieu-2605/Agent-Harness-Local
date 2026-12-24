@@ -53,12 +53,14 @@ fn files(row: &Value) -> impl Iterator<Item = &Value> {
 }
 
 fn history_bytes(row: &Value) -> usize {
+    let finished = chat_history::finished_research(row);
     let content = row["content"].as_str().map_or(0, str::len);
     let activity = row
         .get("activities")
         .and_then(Value::as_array)
         .into_iter().flatten()
-        .filter(|item| !matches!(item["preview"]["name"].as_str(),Some("tool_catalog"|"get_environment"|"read_mode"|"read_tool_catalog"|"read_tool_guide"|"model_diagnostic")))
+        .filter(|item| chat_history::replay(item, finished))
+        .filter(|item| !matches!(item["preview"]["name"].as_str(),Some("tool_catalog"|"get_environment"|"read_mode"|"read_tool_catalog"|"read_skill"|"read_tool_guide"|"model_diagnostic"|"update_memory")))
         .map(|item| item.to_string().len() + 1)
         .sum::<usize>();
     let attachments = files(row)
@@ -98,11 +100,13 @@ fn cutoff(rows: &[Value], covered: usize, latest_user: usize, trigger_bytes: usi
 }
 
 fn summary_row(row: &Value) -> String {
+    let finished = chat_history::finished_research(row);
     let activities: Vec<_> = row["activities"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|item| !matches!(item["preview"]["name"].as_str(),Some("tool_catalog"|"get_environment"|"read_mode"|"read_tool_catalog"|"read_tool_guide"|"model_diagnostic")))
+        .filter(|item| chat_history::replay(item, finished))
+        .filter(|item| !matches!(item["preview"]["name"].as_str(),Some("tool_catalog"|"get_environment"|"read_mode"|"read_tool_catalog"|"read_skill"|"read_tool_guide"|"model_diagnostic"|"update_memory")))
         .take(4)
         .map(|item| {
             json!({
@@ -174,7 +178,7 @@ fn compact_interrupted_attempts(rows: &mut Vec<Value>, first: usize, regeneratin
         row["activities"].as_array().into_iter().flatten().rev()
     }) {
         let name = activity["preview"]["name"].as_str().unwrap_or_default();
-        if matches!(name,"tool_catalog"|"get_environment"|"read_mode"|"read_tool_catalog"|"read_tool_guide"|"model_diagnostic") { continue; }
+        if matches!(name,"tool_catalog"|"get_environment"|"read_mode"|"read_tool_catalog"|"read_skill"|"read_tool_guide"|"model_diagnostic"|"update_memory") { continue; }
         let path = activity["preview"]["path"].as_str().unwrap_or_default();
         let status = activity["status"].as_str().unwrap_or_default();
         let target = activity["preview"]["command"].as_str()

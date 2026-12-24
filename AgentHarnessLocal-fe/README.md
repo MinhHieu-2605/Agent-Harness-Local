@@ -153,7 +153,7 @@ Mở **Thư viện** từ thanh điều hướng. Cột trái có **Tất cả s
 
 Bấm thẻ để đọc quy tắc cốt lõi, hướng dẫn và mẫu mã trong **một tài liệu Markdown cuộn liền**. Giao diện chuyển các thẻ cấu trúc như `<core_rules>` thành đề mục đọc được và giữ nguyên các khối mã. Nút quay lại trên tiêu đề đưa về danh sách đang duyệt.
 
-Kho nằm tại `AgentHarnessLocal-library/skills/` bên trong Frontend. [Mục lục tổng](AgentHarnessLocal-library/skills/layer-1/skill-catalog.md) dẫn tới từng nhóm. Bốn tầng gồm mục lục, `SKILL.md`, hướng dẫn và mẫu mã. Khi build, Frontend đọc các file Markdown ở tầng 2–4 và đóng gói chúng cùng giao diện. Phiên bản hiện tại hỗ trợ người dùng duyệt và đọc skill. Tự nạp vào phiên Agent, gọi công cụ đọc skill và đồng bộ nguồn Git vẫn là phần tích hợp tiếp theo.
+Kho nằm tại `AgentHarnessLocal-library/` bên trong Frontend. [Mục lục tổng](AgentHarnessLocal-library/skills/layer-1/skill-catalog.md) dẫn tới từng nhóm. Bốn tầng gồm mục lục, khai báo, hướng dẫn và ví dụ. Web Research khai báo trực tiếp trong [web-tool-index.md](AgentHarnessLocal-library/system-prompts/web/web-tool-index.md). Hướng dẫn và ví dụ web nằm trong [web/skills/](AgentHarnessLocal-library/system-prompts/web/skills/). Các nhóm khác dùng `SKILL.md` trong `skills/layer-2/`. Khi build, Frontend đọc các file Markdown ở tầng 2–4 và đóng gói chúng cùng giao diện. Sau khi mở danh mục web, Agent có thể gọi `read_skill` với `skill` và `section` để đọc hướng dẫn hoặc ví dụ của Web Research.
 
 ## Icon theo loại tệp
 

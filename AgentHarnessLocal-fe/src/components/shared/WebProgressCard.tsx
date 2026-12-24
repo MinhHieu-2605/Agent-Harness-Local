@@ -1,3 +1,4 @@
+import { ChatActivityDetails } from './ChatActivityDetails';
 import { useMemo } from 'react';
 import { Icon } from '../ui/Icon';
 import type { WebCardState } from '../../core/utils/webProgress.util';
@@ -51,8 +52,8 @@ export function WebProgressCard({ goal, steps, streaming, paused, content }: Pro
     nextStep,
     error: failed ? latest.error : undefined,
   };
-  return <details className="web-progress" data-web-stage={stage} aria-label={t('Web research')}>
-    <summary><Icon name="chevron"/><Icon name="web-layout"/>{t('Web research')}</summary>
+  return <ChatActivityDetails className="web-progress" data-web-stage={stage} aria-label={t('Web research')}>
+    <summary><Icon name="chevron"/><Icon name="language"/>{t('Web research')}</summary>
     <pre className="agent-activity-source web-progress-json" tabIndex={0}><code>{JSON.stringify(log, null, 2)}</code></pre>
-  </details>;
+  </ChatActivityDetails>;
 }

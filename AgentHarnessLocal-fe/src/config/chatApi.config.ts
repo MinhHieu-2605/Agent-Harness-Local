@@ -30,6 +30,26 @@ export interface PromptDocument {
 // Offsets refer to the full, append-only activity list, including diagnostics.
 export interface ModelStep {
   activityStart: number;
+  webReminder?: {
+    reason: 'route' | 'continue_read' | 'missing_source' | 'invalid_citation';
+    instruction: string;
+  };
+  webRetry?: {
+    stage: string;
+    attempt: number;
+    limit: number;
+    stepInstruction?: string;
+    totalAttempt: number;
+    totalLimit: number;
+    progress: Record<string, unknown>;
+  };
+  colabTrace?: {
+    status: 'matched' | 'mismatch' | 'unconfirmed';
+    sent: Record<string, unknown>;
+    received: Record<string, unknown>;
+    template: Record<string, unknown>;
+    generation: Record<string, unknown>;
+  };
   thinking?: string;
   thinkingMs?: number;
 }
