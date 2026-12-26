@@ -1,4 +1,5 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Log gốc và trạng thái thực thi ở chân thẻ ===
+import { MemoryCodeView } from './MemoryCodeView';
 import { WebLogBlock } from './WebLogBlock';
 import { ChatActivityDetails } from './ChatActivityDetails';
 import type { AgentActivity } from '../../config/chatApi.config';
@@ -66,8 +67,15 @@ export function AgentActivityResult({ activity, raw = false }: { activity: Agent
   const presentation = Object.hasOwn(AGENT_STATUS_PRESENTATION, status)
     ? AGENT_STATUS_PRESENTATION[status as keyof typeof AGENT_STATUS_PRESENTATION]
     : { label: status, icon: 'warning' as const };
+  const tool = activity.preview.name;
+  const memoryKind = tool === 'update_memory' ? 'execution'
+    : ['save_memory', 'search_memory', 'read_memory'].includes(tool) ? 'store' : undefined;
+  const memoryFlow = status === 'succeeded' && memoryKind
+    ? (tool === 'read_memory' || tool === 'search_memory' ? 'input' : 'output')
+    : undefined;
   return <div className="agent-activity-result" aria-label={t('Output')}>
-    {sources.length > 0 ? <WebSourceLinks activity={activity} sources={sources}/> : output && <pre className="agent-activity-source" tabIndex={0}><code>{!raw && activity.preview.name === 'code_mode_fallback' ? t(output) : output}</code></pre>}
+    {sources.length > 0 ? <WebSourceLinks activity={activity} sources={sources}/>
+      : output && (memoryKind ? <MemoryCodeView source={output} kind={memoryKind} flow={memoryFlow}/> : <pre className="agent-activity-source" tabIndex={0}><code>{!raw && activity.preview.name === 'code_mode_fallback' ? t(output) : output}</code></pre>)}
     {!trace && hasData && payload.length > 0 && <ChatActivityDetails className="agent-prompt-document ui-result-branch model-raw-response">
       <summary><Icon name="chevron" /><span>{t('Tool response')}</span></summary>
       <pre className="agent-activity-source" tabIndex={0}><code>{payload.join('\n\n')}</code></pre>

@@ -46,7 +46,7 @@ export function useAppearanceEffect(preferences: AppearancePreferences) {
     return ()=>{disposed=true;stop?.();system.removeEventListener('change',refresh);window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);window.clearInterval(timer);clearPalette();};
   },[preferences]);
 
-  const { uiFont, uiFontSize, diffAddColor, diffRemoveColor, xmlTagColor } = preferences;
+  const { uiFont, uiFontSize, diffAddColor, diffRemoveColor, xmlTagColor, memoryCardColor, memoryStoreCardColor, memoryBeforeColor, memoryAfterColor, executionBeforeColor, executionAfterColor, memoryOverlay, executionMemoryOverlay } = preferences;
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.uiFont = uiFont;
@@ -61,10 +61,31 @@ export function useAppearanceEffect(preferences: AppearancePreferences) {
     if (diffAddColor) style.setProperty('--custom-diff-add', diffAddColor);
     if (diffRemoveColor) style.setProperty('--custom-diff-remove', diffRemoveColor);
     if (xmlTagColor) style.setProperty('--custom-xml-tag', xmlTagColor);
+    if (memoryCardColor) style.setProperty('--custom-memory-card', memoryCardColor);
+    if (memoryStoreCardColor) style.setProperty('--custom-memory-store-card', memoryStoreCardColor);
+    if (memoryBeforeColor) style.setProperty('--custom-memory-before', memoryBeforeColor);
+    if (memoryAfterColor) style.setProperty('--custom-memory-after', memoryAfterColor);
+    if (executionBeforeColor) style.setProperty('--custom-execution-before', executionBeforeColor);
+    if (executionAfterColor) style.setProperty('--custom-execution-after', executionAfterColor);
     return () => {
       style.removeProperty('--custom-diff-add');
       style.removeProperty('--custom-diff-remove');
       style.removeProperty('--custom-xml-tag');
+      style.removeProperty('--custom-memory-card');
+      style.removeProperty('--custom-memory-store-card');
+      style.removeProperty('--custom-memory-before');
+      style.removeProperty('--custom-memory-after');
+      style.removeProperty('--custom-execution-before');
+      style.removeProperty('--custom-execution-after');
     };
-  }, [diffAddColor, diffRemoveColor, xmlTagColor]);
+  }, [diffAddColor, diffRemoveColor, xmlTagColor, memoryCardColor, memoryStoreCardColor, memoryBeforeColor, memoryAfterColor, executionBeforeColor, executionAfterColor]);
+  useEffect(() => {
+    const root = document.documentElement;
+    root.toggleAttribute('data-memory-overlay', memoryOverlay);
+    root.toggleAttribute('data-execution-memory-overlay', executionMemoryOverlay);
+    return () => {
+      root.removeAttribute('data-memory-overlay');
+      root.removeAttribute('data-execution-memory-overlay');
+    };
+  }, [memoryOverlay, executionMemoryOverlay]);
 }

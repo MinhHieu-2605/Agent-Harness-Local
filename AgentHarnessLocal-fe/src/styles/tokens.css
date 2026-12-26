@@ -27,6 +27,12 @@
   --size-content-preview: min(320px, 40vh);
   --space-result-indent: var(--space-control-inline);
   --size-agent-gutter: 4ch;
+  --color-memory-store: #4E9FF2;
+  --color-memory-execution: #E6A84B;
+  --color-memory-store-before: #F1CB69;
+  --color-memory-store-after: #B88BE9;
+  --color-memory-execution-before: #FF817A;
+  --color-memory-execution-after: #96DBCE;
   --color-diff-add-mark: var(--custom-diff-add, var(--color-code-number));
   --color-diff-remove-mark: var(--custom-diff-remove, var(--color-danger));
   --color-diff-add-bg: color-mix(in srgb, var(--color-diff-add-mark) 9%, transparent);
@@ -209,6 +215,8 @@
   --color-theme-preview-dark-ink: #F0E9F7;
 }
 :root[data-theme="light"] {
+  --color-memory-store: #205D9E;
+  --color-memory-execution: #7D4D00;
   --color-terminal-black: #312640;
   --color-terminal-red: #A52C31;
   --color-terminal-green: #29663B;

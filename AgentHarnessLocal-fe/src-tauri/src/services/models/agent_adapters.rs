@@ -97,7 +97,7 @@ pub(super) fn definitions(code_mode: bool) -> Vec<Value> {
         let strict = !matches!(name, "read_file" | "edit_file" | "web_fetch" | "web_search");
         json!({"name":name,"description":description,"strict":strict,"parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
     });
-    script.into_iter().chain(native).chain(std::iter::once(crate::services::task_intent::definition())).chain(tool_catalog::definitions()).collect()
+    script.into_iter().chain(native).chain(std::iter::once(crate::services::task_intent::definition())).chain(tool_catalog::definitions()).chain(crate::services::history_memory::definitions()).collect()
 }
 // Validate again after assembly: streaming syntax is not an execution authority.
 pub fn validate_calls(calls: &[ToolCall]) -> Result<(), ProbeError> {

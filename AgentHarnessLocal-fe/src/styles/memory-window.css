@@ -25,7 +25,23 @@
   background: var(--color-active-bg);
 }
 .memory-window-raw {
+  background: var(--color-bg);
   border-block-start: var(--size-border) solid var(--color-border);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.memory-window-raw[data-memory-kind="store"] { --memory-key-color: var(--custom-memory-store-card, var(--color-memory-store)); }
+.memory-window-raw[data-memory-kind="execution"] { --memory-key-color: var(--custom-memory-card, var(--color-memory-execution)); }
+.memory-window-raw[data-memory-kind] .hljs-attr { color: var(--memory-key-color); }
+.memory-window-raw[data-memory-kind] .hljs-string { color: var(--color-code-attribute); }
+
+[data-memory-kind="store"][data-memory-flow="input"] { --memory-flow-color: var(--custom-memory-before, var(--color-memory-store-before)); }
+[data-memory-kind="store"][data-memory-flow="output"] { --memory-flow-color: var(--custom-memory-after, var(--color-memory-store-after)); }
+[data-memory-kind="execution"][data-memory-flow="input"] { --memory-flow-color: var(--custom-execution-before, var(--color-memory-execution-before)); }
+[data-memory-kind="execution"][data-memory-flow="output"] { --memory-flow-color: var(--custom-execution-after, var(--color-memory-execution-after)); }
+[data-memory-flow="input"] { --memory-flow-opacity: 22%; }
+[data-memory-flow="output"] { --memory-flow-opacity: 34%; }
+:root[data-memory-overlay] .memory-window-raw[data-memory-kind="store"][data-memory-flow],
+:root[data-execution-memory-overlay] .memory-window-raw[data-memory-kind="execution"][data-memory-flow] {
+  background: color-mix(in srgb, var(--memory-flow-color) var(--memory-flow-opacity), var(--color-bg));
 }

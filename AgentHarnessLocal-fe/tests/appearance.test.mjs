@@ -57,13 +57,25 @@ test('Language menu uses app popover styling and marks the selected language',as
 
 test('Diff colors accept only HEX RGB and fall back independently to the theme', async () => {
  const {normalizeAppearance} = await server.ssrLoadModule('/src/core/utils/appearance.util.ts');
- const preferences = normalizeAppearance({diffAddColor:'#216BC8', diffRemoveColor:'var(--color-danger)', xmlTagColor:'#09A0BC'});
+ const preferences = normalizeAppearance({diffAddColor:'#216BC8', diffRemoveColor:'var(--color-danger)', xmlTagColor:'#09A0BC', memoryCardColor:'#7351CD', memoryStoreCardColor:'#216BC8'});
  assert.equal(preferences.diffAddColor, '#216bc8');
  assert.equal(preferences.diffRemoveColor, null);
  assert.equal(normalizeAppearance({}).diffAddColor, null);
  assert.equal(preferences.xmlTagColor, '#09a0bc');
  assert.equal(normalizeAppearance({}).xmlTagColor, null);
  assert.equal(normalizeAppearance({xmlTagColor:'red'}).xmlTagColor, null);
+ assert.equal(preferences.memoryCardColor, '#7351cd');
+ assert.equal(normalizeAppearance({}).memoryCardColor, null);
+ assert.equal(normalizeAppearance({memoryCardColor:'red'}).memoryCardColor, null);
+ assert.equal(preferences.memoryStoreCardColor, '#216bc8');
+ assert.equal(normalizeAppearance({memoryCardColor:'#7351cd'}).memoryStoreCardColor, null);
+ assert.equal(normalizeAppearance({memoryStoreCardColor:'red'}).memoryStoreCardColor, null);
+ const defaults = normalizeAppearance({});
+ assert.equal(defaults.memoryOverlay, true);
+ assert.equal(defaults.executionMemoryOverlay, true);
+ const overlay = normalizeAppearance({memoryOverlay:false, executionMemoryOverlay:true});
+ assert.equal(overlay.memoryOverlay, false);
+ assert.equal(overlay.executionMemoryOverlay, true);
 });
 
 test('Custom UI colors validate independently by mode and preserve readable text', async () => {
@@ -88,7 +100,7 @@ test('Personalization renders both color controls, reset, and the shared diff pr
  const {renderToStaticMarkup} = await import('react-dom/server');
  const {PersonalizationSettings} = await server.ssrLoadModule('/src/components/shared/PersonalizationSettings.tsx');
  const html = renderToStaticMarkup(createElement(PersonalizationSettings, {
-  colors:{diffAddColor:'#216bc8', diffRemoveColor:null, xmlTagColor:'#09a0bc', lightPalette:null, darkPalette:null},ready:true,error:'',onChange:()=>{},
+  colors:{diffAddColor:'#216bc8', diffRemoveColor:null, xmlTagColor:'#09a0bc', memoryCardColor:'#7351cd', memoryStoreCardColor:'#216bc8', memoryBeforeColor:'#112233', memoryAfterColor:'#aabbcc', memoryStoreJsonFormat:'raw', executionMemoryJsonFormat:'pretty', memoryOverlay:true, executionMemoryOverlay:false, executionBeforeColor:'#123abc', executionAfterColor:'#ab123c', lightPalette:null, darkPalette:null},ready:true,error:'',onChange:()=>{},
  }));
  assert.doesNotMatch(html, /<input[^>]*type="color"/);
  assert.match(html, /<button[^>]*class="diff-color-swatch"[^>]*aria-haspopup="dialog"[^>]*aria-label="Choose color for added lines"/);
@@ -96,7 +108,31 @@ test('Personalization renders both color controls, reset, and the shared diff pr
  assert.match(html, /Reset diff colors/);
  assert.match(html, /Choose color for XML tags/);
  assert.match(html, /aria-label="Hex color for XML tags"[^>]*value="#09a0bc"/);
- assert.match(html, /class="xml-color-section"[^>]*>.*class="xml-color-controls".*class="xml-color-preview".*class="xml-color-actions".*Reset XML color/s);
+ assert.match(html, /class="single-color-section"[^>]*>.*class="single-color-controls".*class="single-color-preview".*class="single-color-actions".*Reset XML color/s);
+ assert.doesNotMatch(html, /XML preview|Xem trước XML/);
+ assert.match(html, /Memory flow overlay/);
+ const choices = [...html.matchAll(/class="ui-input option-menu-trigger"[^>]+aria-label="(?:Memory flow overlay|JSON display)"[^>]*><span>([^<]+)<\/span>/g)];
+ assert.deepEqual(choices.map(([, choice]) => choice), ['Show overlay', 'Original JSON', 'Hide overlay', 'Formatted JSON']);
+ assert.match(html, /aria-label="Hex color for before overlay"[^>]*value="#123abc"/);
+ assert.match(html, /aria-label="Hex color for after overlay"[^>]*value="#ab123c"/);
+ assert.match(html, /aria-label="Hex color for before overlay"[^>]*value="#112233"/);
+ assert.match(html, /aria-label="Hex color for after overlay"[^>]*value="#aabbcc"/);
+ assert.match(html, /Memory store card color<\/legend>.*?Hex color for before overlay.*?Hex color for after overlay.*?memory-display-controls.*?single-color-preview.*?single-color-actions.*?Reset card color/s);
+ assert.match(html, /Execution memory card color<\/legend>/);
+ assert.match(html, /aria-label="Hex color for memory store cards"[^>]*value="#216bc8"/);
+ assert.match(html, /aria-label="Hex color for execution memory cards"[^>]*value="#7351cd"/);
+ for (const kind of ['store', 'execution']) {
+  assert.match(html, new RegExp(`Memory before<\/figcaption><pre[^>]+data-memory-kind="${kind}" data-memory-flow="input"`));
+  assert.match(html, new RegExp(`Memory after<\/figcaption><pre[^>]+data-memory-kind="${kind}" data-memory-flow="output"`));
+ }
+ assert.doesNotMatch(html, /(?:Step|Bước) [12]|<details class="memory-window-card"/);
+ const samples = [...html.matchAll(/<pre[^>]+(?:agent-xml-source|data-memory-kind)[^>]*><code>([\s\S]*?)<\/code>/g)];
+ assert.deepEqual(samples.map(([, sample]) => sample.split('\n').length), [5, 5, 5, 5, 5]);
+ for (const [, sample] of samples.slice(1)) {
+  assert.ok(sample.split('\n').every(line => line.includes('class="hljs-attr"') && line.includes(':')));
+  assert.match(sample, /class="hljs-string"/);
+ }
+ assert.doesNotMatch(html, /Theo giao diện|Theme default/);
  assert.match(html, /class="hljs-name">runtime_environment<\/span>/);
  assert.match(html, /class="hljs-attr">name<\/span>/);
  assert.match(html, /Choose background color/);
@@ -107,4 +143,12 @@ test('Personalization renders both color controls, reset, and the shared diff pr
  assert.match(html, /Apply colors/);
  assert.match(html, /agent-diff-remove/);
  assert.match(html, /agent-diff-add/);
+});
+
+test('Memory JSON formatting preserves tokens and leaves incomplete JSON untouched', async () => {
+ const {formatMemoryJson} = await server.ssrLoadModule('/src/core/utils/memoryJson.util.ts');
+ const source = '{"n":9007199254740993,"n":1,"note":"x, { } :","refs":[]}';
+ const expected = '{\n  "n": 9007199254740993,\n  "n": 1,\n  "note": "x, { } :",\n  "refs": []\n}';
+ assert.equal(formatMemoryJson(source), expected);
+ assert.equal(formatMemoryJson('{unfinished'), '{unfinished');
 });

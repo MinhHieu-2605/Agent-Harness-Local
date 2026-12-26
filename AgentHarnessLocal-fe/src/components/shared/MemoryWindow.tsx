@@ -3,6 +3,7 @@ import type { AgentActivity, ChatPartial } from '../../config/chatApi.config';
 import type { ChatSession } from '../../config/chat.config';
 import { useTranslation } from '../../effects/useTranslation.effect';
 import { Icon } from '../ui/Icon';
+import { MemoryCodeView } from './MemoryCodeView';
 
 interface MemorySnapshot {
   step: number;
@@ -30,6 +31,13 @@ export function MemoryWindowToggle({ isOpen, onToggle }: { isOpen: boolean; onTo
     aria-label={label} aria-expanded={isOpen} aria-controls="memory-window" data-tooltip={label}>
     <Icon name="memory" />
   </button>;
+}
+
+function WorkingMemoryCard({ heading, output, latest }: { heading: string; output: string; latest: boolean }) {
+  return <details className="memory-window-card" data-latest={latest} open={latest}>
+    <summary><Icon name="chevron" /><span>{heading}</span></summary>
+    <MemoryCodeView source={output} kind="execution" flow={latest ? 'output' : 'input'} />
+  </details>;
 }
 
 interface MemoryWindowProps {
@@ -71,10 +79,7 @@ export function MemoryWindow({ session, partial, resizeHandle, onClose }: Memory
         <p>{t('No memory card for this turn yet.')}</p>
       </div>}
       {recent.map(([id, { step, output }], index) => (
-        <details key={id} className="memory-window-card" data-latest={index === 0} open={index === 0}>
-          <summary><Icon name="chevron" /><span>{t('Step')} {step}</span></summary>
-          <pre className="agent-activity-source memory-window-raw" tabIndex={0}><code>{output}</code></pre>
-        </details>
+        <WorkingMemoryCard key={id} heading={`${t('Step')} ${step}`} output={output} latest={index === 0} />
       ))}
     </div>
   </aside>;

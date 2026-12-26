@@ -12,6 +12,7 @@ pub(super) fn is_lookup(name: &str) -> bool {
     matches!(
         name,
         "check_environment" | "read_prompt_document" | "read_tool_catalog" | "read_tool_guide" | "read_skill" | "update_memory"
+            | super::history_memory::SEARCH | super::history_memory::READ | super::history_memory::SAVE
     )
 }
 

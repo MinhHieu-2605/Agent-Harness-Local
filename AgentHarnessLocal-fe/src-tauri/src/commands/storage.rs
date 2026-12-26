@@ -152,11 +152,22 @@ pub(super) async fn storage_save_state(
             "uiFontSize",
             "modelCatalog",
             "defaultApprovalMode",
+            "historyMemoryMode",
             "allowBackgroundRunning",
             "sshBackground",
             "diffAddColor",
             "diffRemoveColor",
             "xmlTagColor",
+            "memoryCardColor",
+            "memoryStoreCardColor",
+            "memoryBeforeColor",
+            "memoryAfterColor",
+            "memoryOverlay",
+            "executionMemoryOverlay",
+            "memoryStoreJsonFormat",
+            "executionMemoryJsonFormat",
+            "executionBeforeColor",
+            "executionAfterColor",
         ]
         .iter()
         .any(|key| settings.get(*key).is_some())

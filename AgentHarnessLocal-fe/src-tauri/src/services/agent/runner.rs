@@ -6,7 +6,7 @@ use super::{
 use crate::{
     config::*,
     services::{
-        agent_tools, task_intent, tool_catalog, web_research,
+        agent_tools, history_memory, task_intent, tool_catalog, web_research,
         agent_types::{AgentActivity, ModelToolReply, ModelTurn, ToolCall, ToolPreview, WebLogText, WebTrace},
         colab_mcp::{self, ColabMcp},
         models::{
@@ -587,6 +587,7 @@ pub async fn run<'a>(
     run_with_resume(store, gate, runtime, owner, session, request, model, messages, thinking, publish, None).await
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_with_resume<'a>(
     store: &Store,
@@ -599,6 +600,24 @@ pub(crate) async fn run_with_resume<'a>(
     messages: &[ChatTurn],
     thinking: bool,
     publish: Publisher,
+    resume: Option<WebResume>,
+) -> Result<ChatReply, ProbeError> {
+    run_chat(store, gate, runtime, owner, session, request, model, messages, thinking, publish, false, resume).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_chat<'a>(
+    store: &Store,
+    gate: &PermissionGate,
+    runtime: &AgentRuntime,
+    owner: &str,
+    session: &str,
+    request: &str,
+    model: impl Into<AgentModel<'a>>,
+    messages: &[ChatTurn],
+    thinking: bool,
+    publish: Publisher,
+    history_store: bool,
     resume: Option<WebResume>,
 ) -> Result<ChatReply, ProbeError> {
     let mut catalog = tool_catalog::CatalogSession::default();
@@ -618,13 +637,20 @@ pub(crate) async fn run_with_resume<'a>(
     let mut prompt = tool_catalog::TurnPrompt::new(policy_key.mode, policy_key.project_id.is_some(), title.as_deref(), code_mode)
         .ok_or_else(|| ProbeError::new("prompt_document", "Apex could not load system-root.md."))?;
     let mut prompt_documents = prompt.snapshot();
-    let instruction = prompt.instruction();
+    let mut instruction = prompt.instruction();
+    let mut discovered_tools: HashSet<String> = tool_catalog::INITIAL_LOOKUPS.map(str::to_owned).into();
+    if history_store {
+        instruction.push_str(history_memory::GUIDE);
+        discovered_tools.extend([history_memory::SEARCH, history_memory::READ, history_memory::SAVE].map(str::to_owned));
+    }
+    let mut stored_history = None;
+    let mut saved_history_title = false;
     publish(AgentUpdate::PromptDocuments(prompt_documents.clone()));
     let mut turns = vec![ModelTurn {
         role: "system".into(),
         content: instruction,
         project_selected: Some(prompt.project_available()),
-        discovered_tools: tool_catalog::INITIAL_LOOKUPS.map(str::to_owned).into(),
+        discovered_tools,
         ..Default::default()
     }];
     turns.extend(messages.iter().map(|turn| ModelTurn {
@@ -869,7 +895,9 @@ pub(crate) async fn run_with_resume<'a>(
         let mut calls = VecDeque::from(calls);
         let mut attempted_parents = HashSet::new();
         while let Some(requested) = calls.pop_front() {
-            if !matches!(requested.name.as_str(), "read_prompt_document" | "check_environment") {
+            if !matches!(requested.name.as_str(), "read_prompt_document" | "check_environment"
+                | history_memory::SEARCH | history_memory::READ | history_memory::SAVE)
+            {
                 planning_only = false;
                 route_reviewed = true;
             }
@@ -879,7 +907,21 @@ pub(crate) async fn run_with_resume<'a>(
                 if !call_ids.insert(requested.id.clone()) {
                     return Err(error("Duplicate tool call ID"));
                 }
-                let mut result = catalog.request(&requested.name, &requested.arguments, &prompt);
+                let mut result = if matches!(requested.name.as_str(), history_memory::SEARCH | history_memory::READ | history_memory::SAVE) {
+                    if !history_store {
+                        serde_json::json!({"status":"error","correction":"History store is unavailable in the current mode."})
+                    } else if requested.name == history_memory::SAVE {
+                        history_memory::save_title(&requested.arguments, &mut saved_history_title)
+                    } else {
+                        let history = match &mut stored_history {
+                            Some(saved) => saved,
+                            slot @ None => slot.insert(store.load_session(session).map_err(error)?),
+                        };
+                        history_memory::request(&requested.name, &requested.arguments, history)
+                    }
+                } else {
+                    catalog.request(&requested.name, &requested.arguments, &prompt)
+                };
                 if result["status"] == "succeeded" {
                     if requested.name == "read_tool_catalog" {
                         if result["branch"] == "web" {
@@ -1547,6 +1589,9 @@ pub(crate) async fn run_with_resume<'a>(
                     catalog.reset_mode();
                     prompt_documents.push(prompt.fallback(&activity_id));
                     turns[0].content = prompt.instruction();
+                    if history_store {
+                        turns[0].content.push_str(history_memory::GUIDE);
+                    }
                     publish(AgentUpdate::PromptDocuments(prompt_documents.clone()));
                     outcome = result.to_string();
                 }

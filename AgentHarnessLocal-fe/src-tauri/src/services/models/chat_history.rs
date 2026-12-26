@@ -25,7 +25,7 @@ pub(super) fn finished_research(row: &Value) -> bool {
 
 pub(super) fn replay(activity:&Value, finished:bool) -> bool {
     let name=activity["preview"]["name"].as_str().unwrap_or_default();
-    !matches!(name,"model_diagnostic"|"update_memory")
+    !matches!(name,"model_diagnostic"|"update_memory"|"search_memory"|"read_memory"|"save_memory")
         && !(finished && (crate::services::web_research::is_tool(name)
             || crate::services::tool_catalog::is_lookup(name)))
 }

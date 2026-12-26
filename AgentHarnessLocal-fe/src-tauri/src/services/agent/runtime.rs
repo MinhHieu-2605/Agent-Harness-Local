@@ -293,6 +293,13 @@ impl AgentJob {
             items.push(activity);
             return Ok(());
         }
+        if super::super::history_memory::is_recorded(&activity.preview.name) {
+            if activity.status == "running" {
+                activity.preview.started_at = Some(chrono::Utc::now().timestamp_millis());
+            } else if activity.status != "pending" {
+                activity.preview.finished_at = Some(chrono::Utc::now().timestamp_millis());
+            }
+        }
         let used = items.iter_mut().filter(|a| a.preview.name != "model_diagnostic")
             .try_fold(2usize, |total, item| activity_budget_size(item)
                 .map(|size| total.saturating_add(size).saturating_add(1)))?;
@@ -329,6 +336,13 @@ impl AgentJob {
                     status
                 }
                 .into();
+                if super::super::history_memory::is_recorded(&item.preview.name) {
+                    if item.status == "running" {
+                        item.preview.started_at.get_or_insert_with(|| chrono::Utc::now().timestamp_millis());
+                    } else if item.status != "pending" {
+                        item.preview.finished_at.get_or_insert_with(|| chrono::Utc::now().timestamp_millis());
+                    }
+                }
                 if let Some(output) = output {
                     let mut end = output.len().min(AGENT_TOOL_OUTPUT_BYTES);
                     while !output.is_char_boundary(end) {
@@ -365,6 +379,7 @@ impl AgentJob {
         if let Ok(mut items) = self.activities.lock() {
             if let Some(item) = items.iter_mut().find(|item| item.id == id && item.status == "running") {
                 item.status = "succeeded".into();
+                item.preview.finished_at = Some(chrono::Utc::now().timestamp_millis());
                 item.preview.web_source = source;
                 item.preview.web_excerpt = excerpt;
                 item.output = summary[..summary.floor_char_boundary(summary.len().min(AGENT_TOOL_OUTPUT_BYTES))].into();
@@ -412,6 +427,7 @@ impl AgentJob {
                 .filter(|item| matches!(item.status.as_str(), "pending" | "running"))
             {
                 item.status = "cancelled".into();
+                item.preview.finished_at = Some(chrono::Utc::now().timestamp_millis());
             }
         }
     }

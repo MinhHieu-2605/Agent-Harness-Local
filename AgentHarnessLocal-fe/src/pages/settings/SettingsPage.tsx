@@ -7,6 +7,7 @@ import { useOptionalModelSetting } from '../../core/hooks/useOptionalModelSettin
 import { useColabModelConnection } from '../../core/hooks/useColabConnection.hook';
 import { useModelCatalog } from '../../core/hooks/useModelCatalog.hook';
 import { getSettingsSection } from '../../core/utils/settings.util';
+import { HistoryMemorySettings } from '../../components/shared/HistoryMemorySettings';
 import { AppearanceSettings } from '../../components/shared/AppearanceSettings';
 import { ModelsSettings } from '../../components/shared/ModelsSettings';
 import { PermissionsSettings } from '../../components/shared/PermissionsSettings';
@@ -33,7 +34,7 @@ export function SettingsPage() {
     {section.id === 'general' && <div className="general-settings">
       <div className="general-setting-row">
         <span id="background-running-label">{t('Allow background running')}</span>
-        <button type="button" className="background-running-switch" role="switch"
+        <button type="button" className="settings-switch" role="switch"
           aria-checked={preferences.allowBackgroundRunning} aria-labelledby="background-running-label"
           disabled={!ready} onClick={() => updateBackgroundRunning(!preferences.allowBackgroundRunning)} />
       </div>
@@ -41,6 +42,7 @@ export function SettingsPage() {
         ready={ready} onChange={updateSshBackground} />
       {error && <p className="ui-field-error" role="alert">{t(error)}</p>}
     </div>}
+    {section.id === 'storage' && <div className="general-settings"><HistoryMemorySettings /></div>}
     {section.id === 'appearance' && <AppearanceSettings key={`${ready}-${preferences.dayStart}-${preferences.nightStart}`} preferences={preferences} ready={ready} error={error} onChange={updateAppearance} />}
     {section.id === 'personalization' && <PersonalizationSettings colors={preferences} ready={ready} error={error} onChange={updateAppearance} />}
     {section.id === 'permissions' && <PermissionsSettings value={preferences.defaultApprovalMode} ready={ready} error={error} onChange={updateDefaultApprovalMode} />}

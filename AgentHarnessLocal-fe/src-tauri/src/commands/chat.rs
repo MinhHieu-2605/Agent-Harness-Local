@@ -142,14 +142,14 @@ pub(super) async fn chat_generate(
             ChatTarget::Endpoint(endpoint) => AgentModel::Endpoint(endpoint, timeout_seconds),
             ChatTarget::Colab(generation, selected) => AgentModel::Colab(&colab, *generation, selected.view(), timeout_seconds),
         };
-        let chat_compaction::PreparedChat { parent, turns, web_resume } = chat_compaction::prepare(
+        let chat_compaction::PreparedChat { parent, turns, web_resume, history_store } = chat_compaction::prepare(
             &state.store, &source_session, model, regenerate_message_id.as_deref(),
         ).await?;
         app.state::<ChatRuntime>()
             .set_parent(&owner, &source_session, &request_id, parent)?;
         let gate = app.state::<crate::services::permissions::PermissionGate>();
         let runtime = app.state::<crate::services::agent::runtime::AgentRuntime>();
-        crate::services::agent::run_with_resume(
+        crate::services::agent::run_chat(
             &state.store,
             &gate,
             &runtime,
@@ -160,6 +160,7 @@ pub(super) async fn chat_generate(
             &turns,
             thinking,
             updates,
+            history_store,
             web_resume.filter(|saved| Some(&saved.message_id) == resume_message_id.as_ref()),
         )
         .await

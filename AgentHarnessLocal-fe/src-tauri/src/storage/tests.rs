@@ -155,13 +155,16 @@ fn partial_state_saves_merge_selections_and_settings() {
     assert_eq!(state["activeProjectId"], "p-1");
 }
 #[test]
-fn custom_code_colors_persist_and_can_return_to_theme_defaults() {
+fn personalization_colors_persist_and_can_return_to_theme_defaults() {
     let temp = Temp::new();
     let store = temp.store();
-    store.save_state(json!({"settings":{"diffAddColor":"#216BC8","diffRemoveColor":"#D51BC0","xmlTagColor":"#09A0BC"}})).unwrap();
+    store.save_state(json!({"settings":{"diffAddColor":"#216BC8","diffRemoveColor":"#D51BC0","xmlTagColor":"#09A0BC","memoryCardColor":"#7351CD","memoryStoreCardColor":"#216BC8","memoryBeforeColor":"#112233","memoryAfterColor":"#AABBCC","memoryOverlay":true}})).unwrap();
     assert!(store.save_state(json!({"settings":{"diffAddColor":"red"}})).is_err());
     assert!(store.save_state(json!({"settings":{"diffRemoveColor":"#00ff0080"}})).is_err());
     assert!(store.save_state(json!({"settings":{"xmlTagColor":"red"}})).is_err());
+    assert!(store.save_state(json!({"settings":{"memoryCardColor":"red"}})).is_err());
+    assert!(store.save_state(json!({"settings":{"memoryStoreCardColor":"red"}})).is_err());
+    assert!(store.save_state(json!({"settings":{"memoryOverlay":"true"}})).is_err());
     drop(store);
 
     let store = temp.store();
@@ -171,10 +174,40 @@ fn custom_code_colors_persist_and_can_return_to_theme_defaults() {
     assert!(settings["diffAddColor"].is_null());
     assert_eq!(settings["diffRemoveColor"], "#D51BC0");
     assert_eq!(settings["xmlTagColor"], "#09A0BC");
+    assert_eq!(settings["memoryCardColor"], "#7351CD");
     store.save_state(json!({"settings":{"xmlTagColor":null}})).unwrap();
     let settings = &store.bootstrap().unwrap()["settings"];
     assert!(settings["xmlTagColor"].is_null());
+    assert_eq!(settings["memoryCardColor"], "#7351CD");
     assert_eq!(settings["diffRemoveColor"], "#D51BC0");
+    store.save_state(json!({"settings":{"memoryCardColor":null}})).unwrap();
+    let settings = &store.bootstrap().unwrap()["settings"];
+    assert!(settings["memoryCardColor"].is_null());
+    assert_eq!(settings["memoryStoreCardColor"], "#216BC8");
+    assert_eq!(settings["memoryBeforeColor"], "#112233");
+    assert_eq!(settings["memoryAfterColor"], "#AABBCC");
+    assert!(store.save_state(json!({"settings":{"memoryBeforeColor":"red"}})).is_err());
+    store.save_state(json!({"settings":{"memoryAfterColor":null}})).unwrap();
+    let settings = &store.bootstrap().unwrap()["settings"];
+    assert_eq!(settings["memoryBeforeColor"], "#112233");
+    assert!(settings["memoryAfterColor"].is_null());
+    assert_eq!(settings["memoryOverlay"], true);
+    store.save_state(json!({"settings":{"memoryOverlay":false}})).unwrap();
+    assert_eq!(store.bootstrap().unwrap()["settings"]["memoryOverlay"], false);
+    store.save_state(json!({"settings":{"executionMemoryOverlay":true,"executionBeforeColor":"#216BC8","executionAfterColor":"#D51BC0"}})).unwrap();
+    assert!(store.save_state(json!({"settings":{"executionMemoryOverlay":"true"}})).is_err());
+    assert!(store.save_state(json!({"settings":{"executionAfterColor":"red"}})).is_err());
+    let settings = &store.bootstrap().unwrap()["settings"];
+    assert_eq!(settings["memoryOverlay"], false);
+    assert_eq!(settings["executionMemoryOverlay"], true);
+    assert_eq!(settings["memoryBeforeColor"], "#112233");
+    assert_eq!(settings["executionBeforeColor"], "#216BC8");
+    assert_eq!(settings["executionAfterColor"], "#D51BC0");
+    store.save_state(json!({"settings":{"memoryStoreJsonFormat":"pretty","executionMemoryJsonFormat":"raw"}})).unwrap();
+    assert!(store.save_state(json!({"settings":{"executionMemoryJsonFormat":"invalid"}})).is_err());
+    let settings = &store.bootstrap().unwrap()["settings"];
+    assert_eq!(settings["memoryStoreJsonFormat"], "pretty");
+    assert_eq!(settings["executionMemoryJsonFormat"], "raw");
 }
 
 #[test]

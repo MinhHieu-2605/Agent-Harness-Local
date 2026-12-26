@@ -20,4 +20,5 @@ pub mod agent_tools;
 
 mod task_intent;
 mod tool_catalog;
+mod history_memory;
 mod web_research;

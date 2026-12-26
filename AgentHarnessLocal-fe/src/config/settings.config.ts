@@ -39,13 +39,31 @@ export const APPROVAL_POLICY_ROWS = [
 ] as const satisfies readonly ({ action: string } & Record<ApprovalMode, 'Allowed' | 'Approval required' | 'Blocked'>)[];
 
 export const DIFF_COLOR_FIELDS = [
-  {key:'diffAddColor', label:'Added lines', inputLabel:'Hex color for added lines', pickerLabel:'Choose color for added lines'},
-  {key:'diffRemoveColor', label:'Removed lines', inputLabel:'Hex color for removed lines', pickerLabel:'Choose color for removed lines'},
+  {key:'diffAddColor', label:'Added lines', inputLabel:'Hex color for added lines', pickerLabel:'Choose color for added lines', defaultToken:'--color-code-number'},
+  {key:'diffRemoveColor', label:'Removed lines', inputLabel:'Hex color for removed lines', pickerLabel:'Choose color for removed lines', defaultToken:'--color-danger'},
 ] as const;
 
 export const XML_COLOR_FIELD = {
-  key: 'xmlTagColor', label: 'XML tag color', inputLabel: 'Hex color for XML tags', pickerLabel: 'Choose color for XML tags',
+  key: 'xmlTagColor', label: 'XML tag color', inputLabel: 'Hex color for XML tags', pickerLabel: 'Choose color for XML tags', defaultToken: '--color-code-type',
 } as const;
+
+export const EXECUTION_MEMORY_COLOR_FIELD = {
+  key: 'memoryCardColor', label: 'JSON key color', inputLabel: 'Hex color for execution memory cards', pickerLabel: 'Choose execution memory card color', defaultToken: '--color-memory-execution',
+} as const;
+
+export const MEMORY_STORE_COLOR_FIELD = {
+  key: 'memoryStoreCardColor', label: 'JSON key color', inputLabel: 'Hex color for memory store cards', pickerLabel: 'Choose memory store card color', defaultToken: '--color-memory-store',
+} as const;
+
+export const MEMORY_OVERLAY_COLOR_FIELDS = [
+  {key:'memoryBeforeColor', label:'Memory before', inputLabel:'Hex color for before overlay', pickerLabel:'Choose before overlay color', defaultToken:'--color-memory-store-before'},
+  {key:'memoryAfterColor', label:'Memory after', inputLabel:'Hex color for after overlay', pickerLabel:'Choose after overlay color', defaultToken:'--color-memory-store-after'},
+] as const;
+
+export const EXECUTION_OVERLAY_COLOR_FIELDS = [
+  {...MEMORY_OVERLAY_COLOR_FIELDS[0], key:'executionBeforeColor', defaultToken:'--color-memory-execution-before'},
+  {...MEMORY_OVERLAY_COLOR_FIELDS[1], key:'executionAfterColor', defaultToken:'--color-memory-execution-after'},
+] as const;
 
 export const DIFF_COLOR_PALETTE = [
   '#90bdf5', '#96dbce', '#b5cea8', '#f1cb69', '#ff817a', '#e999df',

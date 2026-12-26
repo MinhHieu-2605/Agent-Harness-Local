@@ -161,6 +161,14 @@ impl Store {
             .map_err(error)?
             .flatten())
     }
+    pub(crate) fn uses_history_store(&self) -> Result<bool, String> {
+        Ok(self.lock()?.query_row(
+            "SELECT json_extract(data, '$.settings.historyMemoryMode') = 'store' FROM app_state WHERE id=1",
+            [],
+            |row| row.get::<_, Option<bool>>(0),
+        ).optional().map_err(error)?.flatten().unwrap_or(false))
+    }
+
     pub(crate) fn tool_call_limit(&self) -> Result<Option<u32>, String> {
         Ok(self.lock()?.query_row(
             "SELECT json_extract(data, '$.settings.toolCallLimit') FROM app_state WHERE id=1",
@@ -272,6 +280,21 @@ impl Store {
             }) {
                 return Err("Invalid model wait time".into());
             }
+            if ["memoryOverlay", "executionMemoryOverlay"].iter().any(|key| {
+                settings.get(*key).is_some_and(|value| !value.is_boolean())
+            }) {
+                return Err("Invalid memory overlay preference".into());
+            }
+            if ["memoryStoreJsonFormat", "executionMemoryJsonFormat"].iter().any(|key| {
+                settings.get(*key).is_some_and(|value| !matches!(value.as_str(), Some("raw" | "pretty")))
+            }) {
+                return Err("Invalid memory JSON format".into());
+            }
+            if settings.get("historyMemoryMode").is_some_and(|value| {
+                !matches!(value.as_str(), Some("traditional" | "store"))
+            }) {
+                return Err("Invalid history memory mode".into());
+            }
             if settings.get("toolCallLimit").is_some_and(|value| {
                 !value.is_null() && !value.as_u64().is_some_and(|n| n > 0 && u32::try_from(n).is_ok())
             }) {
@@ -298,7 +321,7 @@ impl Store {
                 }
             }
         }
-        for key in ["diffAddColor", "diffRemoveColor", "xmlTagColor"] {
+        for key in ["diffAddColor", "diffRemoveColor", "xmlTagColor", "memoryCardColor", "memoryStoreCardColor", "memoryBeforeColor", "memoryAfterColor", "executionBeforeColor", "executionAfterColor"] {
             if let Some(value) = state.get("settings").and_then(|settings| settings.get(key)) {
                 if !value.is_null() && !valid_hex_color(value) {
                     return Err("Invalid code color".into());

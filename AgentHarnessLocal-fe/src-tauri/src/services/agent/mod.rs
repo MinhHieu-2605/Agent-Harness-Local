@@ -7,6 +7,8 @@ mod web_task;
 pub(crate) mod web_progress;
 pub mod runtime;
 pub use runner::{AgentModel, AgentUpdate, Publisher};
+pub(crate) use runner::run_chat;
+#[cfg(test)]
 pub(crate) use runner::run_with_resume;
 #[cfg(test)]
 pub use runner::run;

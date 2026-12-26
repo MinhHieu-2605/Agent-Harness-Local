@@ -4323,3 +4323,56 @@ async fn working_card_recheck_uses_prior_claim_and_new_evidence_only() {
         1
     );
 }
+
+#[tokio::test]
+async fn history_store_sends_only_the_current_turn_until_the_agent_requests_a_card() {
+    use crate::services::models::chat_compaction;
+
+    let fixture = Fixture::new();
+    fixture.store.save_session(json!({"id":"s","revision":2,"approvalMode":"ask","messages":[
+        {"id":"old","role":"user","content":"Check the project build","createdAt":1797750860000_i64},
+        {"id":"reply","role":"assistant","content":"Previous final response","thinking":"PRIVATE",
+         "activities":[
+            {"id":"saved","preview":{"name":"save_memory"},"status":"succeeded","output":"{\"title\":\"Earlier build check\"}"},
+            {"id":"other","preview":{"name":"read_file","path":"untouched.rs"},"output":"OTHER_FILE_BODY","status":"succeeded"},
+            {"id":"test","preview":{"name":"run_command","command":"cargo test","startedAt":1797750861000_i64},
+             "status":"succeeded","output":"12 TESTS PASSED","exitCode":0}
+         ]},
+        {"id":"new","role":"user","content":"Which test did we run?"}
+    ]})).unwrap();
+    let (endpoint, requests) = server(vec![
+        tool("search_memory", json!({})),
+        tool("read_memory", json!({"card_id":"old"})),
+        tool("read_memory", json!({"card_id":"old","section_id":"executions"})),
+        tool("read_memory", json!({"card_id":"old","section_id":"executions","item_id":"test"})),
+        tool("save_memory", json!({"title":"Recall the build test"})),
+        json!({"message":{"role":"assistant","content":"We ran cargo test."},"done":true}),
+    ]);
+
+    let traditional = chat_compaction::prepare(&fixture.store, "s", &endpoint, None).await.unwrap();
+    assert!(!traditional.history_store);
+    assert_eq!(traditional.turns[1].role, "assistant");
+    fixture.store.save_state(json!({"settings":{"historyMemoryMode":"store"}})).unwrap();
+    let store = chat_compaction::prepare(&fixture.store, "s", &endpoint, None).await.unwrap();
+    assert!(store.history_store);
+    assert_eq!(store.turns.len(), 1);
+
+    let result = super::run_chat(
+        &fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "s", "history-test", &endpoint, &store.turns, false,
+        port().0, store.history_store, None,
+    ).await.unwrap();
+    let wire = requests.join().unwrap();
+    assert!(offered(&wire[0], "search_memory"));
+    assert!(!wire[0].to_string().contains("Check the project build"));
+    assert!(wire[1].to_string().contains("Earlier build check"));
+    assert!(!wire[1].to_string().contains("12 TESTS PASSED"));
+    assert!(!wire[2].to_string().contains("cargo test"));
+    assert!(wire[3].to_string().contains("cargo test"));
+    assert!(!wire[3].to_string().contains("12 TESTS PASSED"));
+    assert!(wire[4].to_string().contains("12 TESTS PASSED"));
+    assert!(wire.iter().all(|body| !body.to_string().contains("PRIVATE") && !body.to_string().contains("OTHER_FILE_BODY")));
+    assert_eq!(result.content, "We ran cargo test.");
+    assert!(result.activities.iter().any(|item| item.preview.name == "save_memory"
+        && item.status == "succeeded" && item.output.contains("Recall the build test")));
+}

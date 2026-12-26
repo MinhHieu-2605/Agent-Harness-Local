@@ -18,7 +18,7 @@ export interface WebTrace {
   responses: { url: string; status: number; contentType?: string | null; body?: WebLogText | null }[];
   result?: WebLogText | null;
 }
-export interface AgentActivity {id:string;toolCallId:string;sessionId:string;requestId:string;status:string;preview:{name:string;path?:string;sourcePath?:string;diff?:string;command?:string;requestSource?:string;requestSourceTruncated?:boolean;shell?:string;workingDirectory?:string;query?:string;webSource?:{url:string;title:string};webExcerpt?:{text:string;truncated:boolean;sectionId?:string|null;focusMatched?:boolean|null};webTrace?:WebTrace;steps?:CodeModeStep[];};output:string;error?:string;exitCode?:number;}
+export interface AgentActivity {id:string;toolCallId:string;sessionId:string;requestId:string;status:string;preview:{name:string;startedAt?:number;finishedAt?:number;path?:string;sourcePath?:string;diff?:string;command?:string;requestSource?:string;requestSourceTruncated?:boolean;shell?:string;workingDirectory?:string;query?:string;webSource?:{url:string;title:string};webExcerpt?:{text:string;truncated:boolean;sectionId?:string|null;focusMatched?:boolean|null};webTrace?:WebTrace;steps?:CodeModeStep[];};output:string;error?:string;exitCode?:number;}
 export interface PromptDocument {
   path: string;
   output: string;

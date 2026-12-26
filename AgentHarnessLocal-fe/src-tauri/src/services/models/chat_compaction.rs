@@ -18,6 +18,7 @@ use std::collections::HashSet;
 pub(crate) struct PreparedChat {
     pub turns: Vec<ChatTurn>,
     pub parent: String,
+    pub history_store: bool,
     pub web_resume: Option<crate::services::agent::web_progress::WebResume>,
 }
 
@@ -262,6 +263,21 @@ pub(crate) async fn prepare<'a>(
         ));
     }
 
+    let history_store = store.uses_history_store().map_err(|_| failed())?;
+    if history_store {
+        // The current request and its interrupted attempts are execution context.
+        // Older turns are reachable only through the selected memory tool.
+        session["messages"].as_array_mut().unwrap().drain(..latest_user);
+        compact_interrupted_attempts(
+            session["messages"].as_array_mut().unwrap(), 1, regenerate.is_some(),
+        );
+        if let Some(object) = session.as_object_mut() {
+            object.remove("codeRuns");
+        }
+        let turns = chat_history::for_generation(&session, regenerate)?;
+        return Ok(PreparedChat { turns, parent, web_resume, history_store });
+    }
+
     let mut summary = store
         .load_chat_summary(id)
         .map_err(|_| failed())?
@@ -320,7 +336,7 @@ pub(crate) async fn prepare<'a>(
             code_mode: false,
         });
     }
-    Ok(PreparedChat { turns, parent, web_resume })
+    Ok(PreparedChat { turns, parent, web_resume, history_store })
 }
 
 // Gộp nhiều lượt cũ trong từng request hữu hạn và nối tiếp từ bản tóm tắt gần nhất.

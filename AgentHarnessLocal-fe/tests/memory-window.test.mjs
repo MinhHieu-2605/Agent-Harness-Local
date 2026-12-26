@@ -37,8 +37,11 @@ test('memory panel shows completed and live cards for the latest turn only', () 
   });
   assert.match(html, /id="memory-window"/);
   assert.match(html, /<details[^>]*data-latest="true" open=""><summary>.*?<span>Step 2<\/span>/);
+  assert.match(html, /data-latest="true".*?data-memory-flow="output"/s);
+  assert.match(html, /data-latest="false".*?data-memory-flow="input"/s);
   assert.match(html, /<details[^>]*data-latest="false"><summary>.*?<span>Step 1<\/span>/);
-  assert.match(html, /<code>\{&quot;step&quot;:2,  &quot;card&quot;:/);
+  assert.match(html, /class="hljs-attr">&quot;step&quot;<\/span>/);
+  assert.match(html.replace(/<[^>]+>/g, ''), /\{&quot;step&quot;:2,  &quot;card&quot;:/);
   assert.match(html, /Read &lt;report&gt;/);
   assert.doesNotMatch(html, /<dl>|<dt>/);
   assert.equal(html.match(/Found the source/g)?.length, 1);
