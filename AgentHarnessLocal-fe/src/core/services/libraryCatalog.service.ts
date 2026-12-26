@@ -1,5 +1,5 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Đọc bản tài liệu đi cùng bản build Frontend ===
-import webIndex from '../../../AgentHarnessLocal-library/system-prompts/web/web-tool-index.md?raw';
+import webResearch from '../../../AgentHarnessLocal-library/system-prompts/tools/web-research.md?raw';
 import { LIBRARY_SKILL_TITLES } from '../../config/library.config';
 
 const skillFiles = import.meta.glob('../../../AgentHarnessLocal-library/skills/layer-2/*/*/SKILL.md', {
@@ -10,8 +10,8 @@ const resourceFiles = import.meta.glob('../../../AgentHarnessLocal-library/skill
 }) as Record<string, string>;
 
 const webResources = import.meta.glob<string>([
-  '../../../AgentHarnessLocal-library/system-prompts/web/skills/**/*.md',
-  '!../../../AgentHarnessLocal-library/system-prompts/web/skills/web-skills.md',
+  '../../../AgentHarnessLocal-library/skills/web-research/**/*.md',
+  '!../../../AgentHarnessLocal-library/skills/web-research/web-skills.md',
 ], { eager: true, query: '?raw', import: 'default' });
 
 // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Chuẩn bị Markdown đọc liền từ các tầng của skill ===
@@ -66,11 +66,11 @@ export const librarySkills = Object.entries(skillFiles).map(([path, content]) =>
 });
 
 // Web Research uses the same embedded XML for the model and the library.
-const webBlock = webIndex.match(/```xml\s+([\s\S]*?)```/);
+const webBlock = webResearch.match(/```xml\s+([\s\S]*?)```/);
 if (webBlock) {
-  const skill = webBlock[1].match(/<skill\b([^>]*)>([\s\S]*?)<\/skill>/);
-  const name = skill?.[1].match(/\bname="([^"]+)"/)?.[1];
-  const description = skill?.[2].match(/<scope>([^<]+)<\/scope>/)?.[1].trim();
+  const guide = webBlock[1].match(/<web_research\b([^>]*)>([\s\S]*?)<\/web_research>/);
+  const name = guide?.[1].match(/\bname="([^"]+)"/)?.[1];
+  const description = guide?.[2].match(/<scope>([^<]+)<\/scope>/)?.[1].trim();
   if (name && description) {
     const resources = Object.entries(webResources)
       .sort(([a], [b]) => a.split('/').length - b.split('/').length || a.localeCompare(b))

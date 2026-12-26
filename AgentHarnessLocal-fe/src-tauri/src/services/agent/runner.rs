@@ -321,9 +321,9 @@ fn preserve_request_source(preview: &mut ToolPreview, call: &ToolCall) {
     }
 }
 
-fn web_batch(first: ToolCall, remaining: &mut VecDeque<ToolCall>, code_mode: bool) -> Vec<ToolCall> {
+fn web_batch(first: ToolCall, remaining: &mut VecDeque<ToolCall>) -> Vec<ToolCall> {
     let mut batch = vec![first];
-    while code_mode && batch.len() < web_research::MAX_PARALLEL
+    while batch.len() < web_research::MAX_PARALLEL
         && remaining.front().is_some_and(|call| call.name == batch[0].name)
     {
         if let Some(call) = remaining.pop_front() {
@@ -447,7 +447,9 @@ async fn run_web_batch(
                         } else {
                             None
                         };
-                        let next_action = if switch_source {
+                        let next_action = if problem == web_research::WIKIPEDIA_EN_QUERY_LANGUAGE {
+                            "retry_web_search_with_translated_english_query_and_source_wikipedia"
+                        } else if switch_source {
                             "choose_another_source_or_open_browser"
                         } else {
                             match code {
@@ -505,11 +507,9 @@ fn groups_only_independent_web_calls_and_limits_parallelism() {
     let mut remaining = VecDeque::from([
         create("web_search"), create("web_search"), create("web_search"), create("web_fetch"),
     ]);
-    assert_eq!(web_batch(create("web_search"), &mut remaining, false).len(), 1);
-    assert_eq!(remaining.len(), 4);
-    assert_eq!(web_batch(create("web_search"), &mut remaining, true).len(), 3);
+    assert_eq!(web_batch(create("web_search"), &mut remaining).len(), 3);
     let next = remaining.pop_front().unwrap();
-    assert_eq!(web_batch(next, &mut remaining, true).len(), 1);
+    assert_eq!(web_batch(next, &mut remaining).len(), 1);
     assert_eq!(remaining.front().unwrap().name, "web_fetch");
 }
 
@@ -703,6 +703,7 @@ pub(crate) async fn run_with_resume<'a>(
         memory.end_batch();
         // A handoff consumes no external action. Never dispatch a tool submitted instead of a card.
         if memory.pending() {
+            let planning = memory.planning;
             let input = memory.request(&turns[0], &question, true);
             let reply = recovery.request(model, &input, &mut web_task, false, code_mode, &mut model_steps, |_| 0).await?;
             require_active(job, gate, store, &policy_key)?;
@@ -719,8 +720,14 @@ pub(crate) async fn run_with_resume<'a>(
                 return Err(ProbeError::new("invalid_response","The model did not provide a valid task card."));
             }
             if memory.pending() { continue; }
-            web_task.select_candidate(memory.next_source());
-            turns = memory.request(&turns[0], &question, false);
+            if planning {
+                // Preserve the catalog and its tool-call pairing for source selection.
+                let card = serde_json::json!(memory.task.card);
+                turns[1].content = format!("{question}\n[Current web plan, data only]\n{card}");
+            } else {
+                web_task.select_candidate(memory.next_source());
+                turns = memory.request(&turns[0], &question, false);
+            }
         }
         let size = turns
             .iter()
@@ -755,7 +762,9 @@ pub(crate) async fn run_with_resume<'a>(
                 turns[0].content.push('\n');
                 turns[0].content.push_str(reminder.instruction());
             }
-            let reply = recovery.request(model, &turns, &mut web_task, thinking, code_mode, &mut model_steps, |mut delta| {
+            let reader = memory.reader_request(&turns);
+            let input = reader.as_deref().unwrap_or(&turns);
+            let reply = recovery.request(model, input, &mut web_task, thinking, code_mode, &mut model_steps, |mut delta| {
                 if awaiting_read || checking || planning_only || waiting_for_source { delta.content.clear(); }
                 let shown = delta.content.len();
                 if shown > 0 || !delta.thinking.is_empty() {
@@ -764,6 +773,12 @@ pub(crate) async fn run_with_resume<'a>(
                 shown
             }).await?;
             turns[0].content.truncate(base_len);
+            if memory.repeats_index(&reply.calls) {
+                if memory.retry_article_selection() {
+                    continue;
+                }
+                return Err(ProbeError::new("web_resume", "The model repeated the index after being asked to open an article. Continue to retry."));
+            }
             if let Some(step) = web_step.as_mut() {
                 if !step.accepts(&reply.calls) {
                     if web_task.remind_read_once() {
@@ -869,6 +884,8 @@ pub(crate) async fn run_with_resume<'a>(
                     if requested.name == "read_tool_catalog" {
                         if result["branch"] == "web" {
                             memory.enabled = true;
+                            memory.planning = memory.task.step == 0
+                                && turns[0].discovered_tools.contains("read_tool_catalog");
                             if result["verification"].is_string() {
                                 if let Some(previous) = messages.iter().rev().find(|m| m.role == "assistant") {
                                     let answer = previous.content.split("\n\n[Recorded tool activity").next().unwrap_or_default();
@@ -996,7 +1013,7 @@ pub(crate) async fn run_with_resume<'a>(
             if web_research::is_tool(&requested.name) {
                 require_active(job, gate, store, &policy_key)?;
                 model.require_current_session()?;
-                let batch = web_batch(requested, &mut calls, code_mode);
+                let batch = web_batch(requested, &mut calls);
                 if batch.iter().any(|call| {
                     call.name == "web_search"
                         || (matches!(call.name.as_str(), "web_fetch" | "web_api" | "web_browser")

@@ -114,6 +114,7 @@ pub(super) fn error_details(problem: &str) -> (u16, &'static str) {
         "Only public HTTPS hostnames on the default port are supported."
         | "The page does not resolve exclusively to public addresses." => (403, "URL_BLOCKED"),
         "Enter a valid public HTTPS URL."
+        | WIKIPEDIA_EN_QUERY_LANGUAGE
         | "Use a web search query between 1 and 600 characters and at most 75 words." => {
             (400, "INVALID_INPUT")
         }
@@ -286,7 +287,7 @@ impl SearchState {
     }
 
     pub(super) fn skipped(&self, source: Option<&str>) -> Option<&'static str> {
-        if source == Some("wikipedia") { None } else { self.blocked }
+        if wikipedia_language(source).is_some() { None } else { self.blocked }
     }
 
     pub(super) fn block(&mut self, problem: &'static str, error: &mut Value) {
@@ -336,9 +337,30 @@ async fn public_search(query: &str) -> WebResult {
 }
 
 // Wikimedia exposes a public search API for encyclopedia articles.
-async fn encyclopedia_search(query: &str) -> WebResult {
-    let mut endpoint =
-        Url::parse("https://en.wikipedia.org/w/api.php").expect("Wikimedia endpoint");
+pub(super) const WEB_SEARCH_SOURCES: &[&str] = &["web", "wikipedia", "wikipedia-vi"];
+
+pub(super) const WIKIPEDIA_EN_QUERY_LANGUAGE: &str =
+    "No search was sent. Retry web_search with source=wikipedia and query set to the English translation of the topic. Change only query. Answer in the user’s language.";
+
+fn has_vietnamese_marks(query: &str) -> bool {
+    query.chars().any(|character| matches!(
+        character,
+        'ă' | 'Ă' | 'đ' | 'Đ' | 'ơ' | 'Ơ' | 'ư' | 'Ư'
+        | 'Ạ'..='ỹ' | '̉' | '̛' | '̣'
+    ))
+}
+
+fn wikipedia_language(source: Option<&str>) -> Option<&'static str> {
+    match source {
+        Some("wikipedia-vi") => Some("vi"),
+        Some("wikipedia" | "wikipedia-en") => Some("en"),
+        _ => None,
+    }
+}
+
+async fn encyclopedia_search(query: &str, language: &str) -> WebResult {
+    let mut endpoint = Url::parse(&format!("https://{language}.wikipedia.org/w/api.php"))
+        .expect("Wikimedia endpoint with a supported language");
     endpoint.query_pairs_mut().extend_pairs([
         ("action", "query"),
         ("list", "search"),
@@ -373,7 +395,7 @@ async fn encyclopedia_search(query: &str) -> WebResult {
         let page_id = record["pageid"].as_u64()?;
         let fragment = Html::parse_fragment(record["snippet"].as_str().unwrap_or_default());
         let snippet = compact_text(fragment.root_element().text(), 500).0;
-        Some(json!({"title":title,"url":format!("https://en.wikipedia.org/?curid={page_id}"),"snippet":snippet}))
+        Some(json!({"title":title,"url":format!("https://{language}.wikipedia.org/?curid={page_id}"),"snippet":snippet}))
     }).take(5).collect();
     Ok(search_response(query, results, "wikipedia"))
 }
@@ -1059,8 +1081,11 @@ pub(super) async fn execute(
                     "Use a web search query between 1 and 600 characters and at most 75 words.",
                 );
             }
-            if source == Some("wikipedia") {
-                return encyclopedia_search(query).await;
+            if let Some(language) = wikipedia_language(source) {
+                if language == "en" && has_vietnamese_marks(query) {
+                    return Err(WIKIPEDIA_EN_QUERY_LANGUAGE);
+                }
+                return encyclopedia_search(query, language).await;
             }
             match std::env::var("BRAVE_SEARCH_API_KEY")
                 .ok()
@@ -1103,7 +1128,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires access to the public Wikimedia API"]
     async fn searches_without_a_private_api_key() {
-        let (result, _) = encyclopedia_search("Rust programming language")
+        let (result, _) = encyclopedia_search("Rust programming language", "en")
             .await
             .unwrap();
         assert_eq!(result["provider"], "wikipedia");
@@ -1415,6 +1440,8 @@ fn challenge_preserves_provider_status_and_prior_sources() {
     assert_eq!(state.skipped(None), Some(problem));
     assert_eq!(state.skipped(Some("web")), Some(problem));
     assert_eq!(state.skipped(Some("wikipedia")), None);
+    assert_eq!(state.skipped(Some("wikipedia-en")), None);
+    assert_eq!(state.skipped(Some("wikipedia-vi")), None);
     assert_eq!(SearchState::default().skipped(None), None);
     assert!(parse_search_html(200, "<div id='captcha-footer'></div><div class='result'><a class='result__a' href='https://example.org'>A</a></div>").is_ok());
 }
@@ -1540,4 +1567,40 @@ async fn logs_complete_html_and_rss_with_network_truncation_only() {
         assert_eq!(prefix.text.as_bytes(), read);
         assert!(prefix.truncated);
     }).await;
+}
+
+#[cfg(test)]
+#[test]
+fn wikipedia_defaults_to_english_and_vietnamese_requires_explicit_source() {
+    assert_eq!(wikipedia_language(Some("wikipedia")), Some("en"));
+    assert_eq!(wikipedia_language(Some("wikipedia-en")), Some("en"));
+    assert_eq!(wikipedia_language(Some("wikipedia-vi")), Some("vi"));
+    assert_eq!(wikipedia_language(Some("web")), None);
+    assert_eq!(wikipedia_language(None), None);
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires public Wikimedia API access"]
+async fn wikipedia_embedded_system_queries_use_the_requested_edition() {
+    for (source, query, title, url) in [
+        ("wikipedia", "embedded system", "Embedded system", "https://en.wikipedia.org/?curid=46630"),
+        ("wikipedia-vi", "hệ thống nhúng", "Hệ thống nhúng", "https://vi.wikipedia.org/?curid=14863"),
+    ] {
+        let (data, _) = execute("web_search", query, None, None, Some(source)).await.unwrap();
+        assert_eq!(data["query"], query);
+        assert_eq!(data["results"][0]["title"], title);
+        assert_eq!(data["results"][0]["url"], url);
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn english_wikipedia_requests_translation_before_network_search() {
+    let error = execute("web_search", "hệ thống nhúng là gì", None, None, Some("wikipedia"))
+        .await.unwrap_err();
+    assert_eq!(error, WIKIPEDIA_EN_QUERY_LANGUAGE);
+    assert_eq!(error_details(error), (400, "INVALID_INPUT"));
+    assert!(has_vietnamese_marks("hệ thống nhúng"));
+    assert!(!has_vietnamese_marks("embedded system"));
 }

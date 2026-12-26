@@ -1,25 +1,27 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Xem trước bằng khung diff đang dùng trong chat ===
 import {useId, useState} from 'react';
-import type {DiffColors, PalettePreferences} from '../../config/appearance.config';
-import {DEFAULT_DIFF_COLORS} from '../../config/appearance.config';
-import {DIFF_COLOR_FIELDS, DIFF_COLOR_PREVIEW} from '../../config/settings.config';
+import type {CodeColors, PalettePreferences} from '../../config/appearance.config';
+import {DEFAULT_DIFF_COLORS, DEFAULT_XML_COLORS} from '../../config/appearance.config';
+import {DIFF_COLOR_FIELDS, DIFF_COLOR_PREVIEW, XML_COLOR_FIELD} from '../../config/settings.config';
 import {normalizeHexInput} from '../../core/utils/appearance.util';
 import {parseAgentDiff} from '../../core/utils/agentDiff.util';
 import {useTranslation} from '../../effects/useTranslation.effect';
 import {AgentDiffView} from './AgentDiffView';
 import {DiffColorDialog} from './DiffColorDialog';
 import {ThemePaletteSettings} from './ThemePaletteSettings';
+import {XmlCodeView} from './XmlCodeView';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: null trả về màu theo giao diện ===
 interface Props {
-  colors: DiffColors & PalettePreferences;
+  colors: CodeColors & PalettePreferences;
   ready: boolean;
   error: string;
-  onChange: (patch: Partial<DiffColors & PalettePreferences>) => void;
+  onChange: (patch: Partial<CodeColors & PalettePreferences>) => void;
 }
-type Field = (typeof DIFF_COLOR_FIELDS)[number];
-type Draft = Partial<Record<keyof DiffColors, string>>;
+type Field = (typeof DIFF_COLOR_FIELDS)[number] | typeof XML_COLOR_FIELD;
+type Draft = Partial<Record<keyof CodeColors, string>>;
 const PREVIEW = parseAgentDiff(DIFF_COLOR_PREVIEW);
+const XML_PREVIEW = '<runtime_environment>\n  <mode name="code">enabled</mode>\n</runtime_environment>';
 
 export function PersonalizationSettings({colors, ready, error, onChange}: Props) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Cho phép sửa HEX từng ký tự ===
@@ -29,12 +31,12 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
   const [activeField, setActiveField] = useState<Field | null>(null);
 
   // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Chỉ lưu HEX hợp lệ hoặc giá trị mặc định ===
-  function changeColor(key: keyof DiffColors, value: string | null) {
+  function changeColor(key: keyof CodeColors, value: string | null) {
     setDraft(current => ({...current, [key]: undefined}));
     if (colors[key] !== value) onChange({[key]: value});
   }
 
-  function commitHex(key: keyof DiffColors) {
+  function commitHex(key: keyof CodeColors) {
     const value = draft[key]?.trim();
     if (value === undefined) return;
     const hex = normalizeHexInput(value);
@@ -47,9 +49,13 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
     setActiveField(null);
   }
 
-  function resetColors() {
-    setDraft({});
-    onChange(DEFAULT_DIFF_COLORS);
+  function resetColors(fields: Partial<CodeColors>) {
+    setDraft(current => {
+      const next = {...current};
+      for (const key of Object.keys(fields) as (keyof CodeColors)[]) delete next[key];
+      return next;
+    });
+    onChange(fields);
   }
 
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Hai màu độc lập và bản xem trước cùng token với chat ===
@@ -79,14 +85,30 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
     <fieldset className="appearance-fieldset" disabled={!ready}>
       <legend>{t('Code change colors')}</legend>
       <div className="diff-color-fields">{DIFF_COLOR_FIELDS.map(renderField)}</div>
-      <button type="button" className="ui-button diff-color-reset" onClick={resetColors}
-        disabled={!colors.diffAddColor && !colors.diffRemoveColor && !Object.values(draft).some(value => value !== undefined)}>
+      <button type="button" className="ui-button diff-color-reset" onClick={() => resetColors(DEFAULT_DIFF_COLORS)}
+        disabled={!colors.diffAddColor && !colors.diffRemoveColor && !DIFF_COLOR_FIELDS.some(({key}) => draft[key] !== undefined)}>
         {t('Reset diff colors')}
       </button>
     </fieldset>
     <section className="diff-color-preview" aria-labelledby={`${id}-preview`}>
       <h2 id={`${id}-preview`}>{t('Preview changes')}</h2>
       <AgentDiffView source={DIFF_COLOR_PREVIEW} parsed={PREVIEW} filename="example.ts" />
+    </section>
+    <section className="xml-color-section" aria-labelledby={`${id}-xml-colors`}>
+      <fieldset className="appearance-fieldset" disabled={!ready}>
+        <legend id={`${id}-xml-colors`}>{t('XML syntax colors')}</legend>
+        <div className="xml-color-controls">{renderField(XML_COLOR_FIELD)}</div>
+        <section className="xml-color-preview" aria-labelledby={`${id}-xml-preview`}>
+          <h2 id={`${id}-xml-preview`}>{t('XML preview')}</h2>
+          <XmlCodeView source={XML_PREVIEW} />
+        </section>
+        <div className="xml-color-actions">
+          <button type="button" className="ui-button" onClick={() => resetColors(DEFAULT_XML_COLORS)}
+            disabled={!colors.xmlTagColor && draft.xmlTagColor === undefined}>
+            {t('Reset XML color')}
+          </button>
+        </div>
+      </fieldset>
     </section>
     {activeField && <DiffColorDialog key={activeField.key} field={activeField} value={colors[activeField.key]}
       onClose={() => setActiveField(null)} onSave={savePickerColor} />}

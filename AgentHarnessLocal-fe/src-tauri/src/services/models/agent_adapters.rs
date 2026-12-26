@@ -46,6 +46,12 @@ pub(super) fn turn_definitions(turns: &[ModelTurn], code_mode: bool) -> Vec<Valu
     }
     let mut tools = definitions(code_mode);
     tools.retain(|tool| tool["name"].as_str().is_some_and(|name| root.discovered_tools.contains(name)));
+    if root.planning_web_task {
+        if let Some(tool) = tools.iter_mut().find(|tool| tool["name"] == "update_memory") {
+            tool["parameters"]["required"] = json!(["summary", "plan", "expected_output", "next_action", "refs"]);
+            tool["description"] = json!("Write the initial plan and expected_output before the first lookup. Use empty refs.");
+        }
+    }
     if turns.first().and_then(|turn| turn.project_selected) == Some(false) {
         tools.retain(|tool| tool["name"].as_str().is_some_and(|name|
             tool_catalog::is_lookup(name) || crate::services::web_research::is_tool(name)
@@ -67,7 +73,7 @@ pub(super) fn definitions(code_mode: bool) -> Vec<Value> {
      ("create_directory", "Create a project directory whose parent already exists, subject to the current approval mode", vec!["path"]),
      ("delete_file", "Delete a regular project file, subject to the current approval mode", vec!["path"]),
      ("run_command", "Run a command in an offline project copy, subject to the current approval mode", vec!["command", "shell"]),
-     ("web_search", "Find public sources. Titles and snippets are leads, not evidence. For facts, read each relevant source with web_fetch, web_api for structured data or web_browser for dynamic pages. Check each requested item, data date and units. Use source web or wikipedia. Group independent searches in Code Mode.", vec!["query"]),
+     ("web_search", "Find public sources. For an encyclopedia topic, use source=wikipedia and put only the English topic name in query. Example: for “bộ nhớ ảo là gì”, use query “virtual memory”. Titles and snippets are leads, not evidence. For facts, read each relevant source with web_fetch, web_api for structured data or web_browser for dynamic pages. Check each requested item, data date and units. Use source web or wikipedia. Group independent searches in Code Mode.", vec!["query"]),
      ("web_api", "GET public HTTPS JSON, RSS or Atom. Use a current quote endpoint for live prices. Include currency, timestamp and source.", vec!["url"]),
      ("web_browser", "Render a public HTTPS page with JavaScript in an isolated browser when static content is insufficient. No login or challenge bypass.", vec!["url"]),
      ("web_inspect", "Read the title and headings of a selected public web page. Use the heading ids to select a section for web_fetch.", vec!["url"]),
@@ -82,7 +88,8 @@ pub(super) fn definitions(code_mode: bool) -> Vec<Value> {
         } else if name == "edit_file" {
             properties.insert("replace_all".into(), json!({"type":"boolean"}));
         } else if name == "web_search" {
-            properties.insert("source".into(), json!({"type":"string","enum":["web","wikipedia"]}));
+            properties.insert("query".into(), json!({"type":"string","description":"Search terms. For source=wikipedia, translate the topic to English before calling."}));
+            properties.insert("source".into(), json!({"type":"string","enum":crate::services::web_research::WEB_SEARCH_SOURCES, "description":"For Wikipedia, translate the topic into English and search once with wikipedia. Use wikipedia-vi only if the user requests Vietnamese Wikipedia. Reply in the user’s language."}));
         } else if name == "web_fetch" {
             properties.insert("focus".into(), json!({"type":"string","maxLength":160}));
             properties.insert("section_id".into(), json!({"type":"string","maxLength":200}));
@@ -142,7 +149,7 @@ pub fn validate_calls(calls: &[ToolCall]) -> Result<(), ProbeError> {
                 match (call.name.as_str(), key.as_str()) {
                     ("read_file", "offset" | "limit") => !value.as_u64().is_some_and(|n| n > 0 && usize::try_from(n).is_ok()),
                     ("edit_file", "replace_all") => !value.is_boolean(),
-                    ("web_search", "source") => !matches!(value.as_str(), Some("web" | "wikipedia")),
+                    ("web_search", "source") => !value.as_str().is_some_and(|source| crate::services::web_research::WEB_SEARCH_SOURCES.contains(&source) || source == "wikipedia-en"),
                     ("web_fetch", "focus") => !value.as_str().is_some_and(|term| term.chars().count() <= 160),
                     ("web_fetch", "section_id") => !value.as_str().is_some_and(|id| !id.is_empty() && id.chars().count() <= 200),
                     _ => true,

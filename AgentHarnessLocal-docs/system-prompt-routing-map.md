@@ -24,24 +24,24 @@ Model dùng ngôn ngữ người dùng yêu cầu hoặc ngôn ngữ chính tron
 | [modes/approval/ask.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/modes/approval/ask.md) | `query-analysis.md` qua `item=approval` | Quay lại bước đang cần quyết định quyền | `check_environment({})` nếu chưa rõ quyền |
 | [modes/approval/assisted.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/modes/approval/assisted.md) | `query-analysis.md` qua `item=approval` | Quay lại bước đang cần quyết định quyền | `check_environment({})` nếu chưa rõ quyền |
 | [modes/approval/full.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/modes/approval/full.md) | `query-analysis.md` qua `item=approval` | Quay lại bước đang cần quyết định quyền | `check_environment({})` nếu chưa rõ quyền |
-| [code/code-tool-index.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/code/code-tool-index.md) | `query-analysis.md` qua `branch=code` | 11 guide được liệt kê trong index | `read_tool_guide(branch=code, tool=tên)` trong index |
-| [code/tools/list-files.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/code/tools/list-files.md) | `code/code-tool-index.md` qua `tool=list_files` | Schema và kết quả thực thi công cụ | `list_files` với tham số trong guide |
-| [code/tools/search-files.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/code/tools/search-files.md) | `code/code-tool-index.md` qua `tool=search_files` | Schema và kết quả thực thi công cụ | `search_files` với tham số trong guide |
-| [code/tools/read-file.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/code/tools/read-file.md) | `code/code-tool-index.md` qua `tool=read_file` | Schema và kết quả thực thi công cụ | `read_file` với tham số trong guide |
-| [code/tools/create-directory.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/code/tools/create-directory.md) | `code/code-tool-index.md` qua `tool=create_directory` | Schema và kết quả thực thi công cụ | `create_directory` với tham số trong guide |
-| [code/tools/write-file.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/code/tools/write-file.md) | `code/code-tool-index.md` qua `tool=write_file` | Schema và kết quả thực thi công cụ | `write_file` với tham số trong guide |
-| [code/tools/edit-file.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/code/tools/edit-file.md) | `code/code-tool-index.md` qua `tool=edit_file` | Schema và kết quả thực thi công cụ | `edit_file` với tham số trong guide |
-| [code/tools/copy-file.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/code/tools/copy-file.md) | `code/code-tool-index.md` qua `tool=copy_file` | Schema và kết quả thực thi công cụ | `copy_file` với tham số trong guide |
-| [code/tools/delete-file.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/code/tools/delete-file.md) | `code/code-tool-index.md` qua `tool=delete_file` | Schema và kết quả thực thi công cụ | `delete_file` với tham số trong guide |
-| [code/tools/run-command.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/code/tools/run-command.md) | `code/code-tool-index.md` qua `tool=run_command` | Schema và kết quả thực thi công cụ | `run_command` với tham số trong guide |
-| [code/tools/code-mode.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/code/tools/code-mode.md) | `code/code-tool-index.md` qua `tool=code_mode` | Schema và kết quả thực thi công cụ | `code_mode` với tham số trong guide |
-| [code/tools/record-intent.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/code/tools/record-intent.md) | `code/code-tool-index.md` qua `tool=record_intent` | Schema và kết quả thực thi công cụ | `record_intent` với tham số trong guide |
-| [web/web-tool-index.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/web/web-tool-index.md) | `query-analysis.md` qua `branch=web` | [Quy trình, hướng dẫn công cụ và kỹ năng](#web-research-skill) | `read_tool_guide(branch=web, tool)` hoặc `read_skill(skill, section)` |
-| [web/tools/web-search.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/web/tools/web-search.md) | `web/web-tool-index.md` qua `tool=web_search` | Schema và kết quả thực thi công cụ | `web_search` với tham số trong guide |
-| [web/tools/web-inspect.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/web/tools/web-inspect.md) | `web/web-tool-index.md` qua `tool=web_inspect` | Schema và kết quả thực thi công cụ | `web_inspect` với tham số trong guide |
-| [web/tools/web-fetch.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/web/tools/web-fetch.md) | `web/web-tool-index.md` qua `tool=web_fetch` | Schema và kết quả thực thi công cụ | `web_fetch` với tham số trong guide |
-| [web/tools/web-api.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/web/tools/web-api.md) | `web/web-tool-index.md` qua `tool=web_api` | Schema và kết quả thực thi công cụ | `web_api` với tham số trong guide |
-| [web/tools/web-browser.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/web/tools/web-browser.md) | `web/web-tool-index.md` qua `tool=web_browser` | Schema và kết quả thực thi công cụ | `web_browser` với tham số trong guide |
+| [tools/code-tool-index.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/code-tool-index.md) | `query-analysis.md` qua `branch=code` | 11 guide được liệt kê trong index | `read_tool_guide(branch=code, tool=tên)` trong index |
+| [tools/code/list-files.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/code/list-files.md) | `tools/code-tool-index.md` qua `tool=list_files` | Schema và kết quả thực thi công cụ | `list_files` với tham số trong guide |
+| [tools/code/search-files.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/code/search-files.md) | `tools/code-tool-index.md` qua `tool=search_files` | Schema và kết quả thực thi công cụ | `search_files` với tham số trong guide |
+| [tools/code/read-file.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/code/read-file.md) | `tools/code-tool-index.md` qua `tool=read_file` | Schema và kết quả thực thi công cụ | `read_file` với tham số trong guide |
+| [tools/code/create-directory.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/code/create-directory.md) | `tools/code-tool-index.md` qua `tool=create_directory` | Schema và kết quả thực thi công cụ | `create_directory` với tham số trong guide |
+| [tools/code/write-file.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/code/write-file.md) | `tools/code-tool-index.md` qua `tool=write_file` | Schema và kết quả thực thi công cụ | `write_file` với tham số trong guide |
+| [tools/code/edit-file.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/code/edit-file.md) | `tools/code-tool-index.md` qua `tool=edit_file` | Schema và kết quả thực thi công cụ | `edit_file` với tham số trong guide |
+| [tools/code/copy-file.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/code/copy-file.md) | `tools/code-tool-index.md` qua `tool=copy_file` | Schema và kết quả thực thi công cụ | `copy_file` với tham số trong guide |
+| [tools/code/delete-file.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/code/delete-file.md) | `tools/code-tool-index.md` qua `tool=delete_file` | Schema và kết quả thực thi công cụ | `delete_file` với tham số trong guide |
+| [tools/code/run-command.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/code/run-command.md) | `tools/code-tool-index.md` qua `tool=run_command` | Schema và kết quả thực thi công cụ | `run_command` với tham số trong guide |
+| [tools/code/code-mode.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/code/code-mode.md) | `tools/code-tool-index.md` qua `tool=code_mode` | Schema và kết quả thực thi công cụ | `code_mode` với tham số trong guide |
+| [tools/code/record-intent.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/code/record-intent.md) | `tools/code-tool-index.md` qua `tool=record_intent` | Schema và kết quả thực thi công cụ | `record_intent` với tham số trong guide |
+| [tools/web-tool-index.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/web-tool-index.md) | `query-analysis.md` qua `branch=web` | [Quy trình, hướng dẫn công cụ và kỹ năng](#web-research-skill) | `read_tool_guide(branch=web, tool)` hoặc `read_skill(skill, section)` |
+| [tools/web/web-search.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/web/web-search.md) | `tools/web-tool-index.md` qua `tool=web_search` | Schema và kết quả thực thi công cụ | `web_search` với tham số trong guide |
+| [tools/web/web-inspect.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/web/web-inspect.md) | `tools/web-tool-index.md` qua `tool=web_inspect` | Schema và kết quả thực thi công cụ | `web_inspect` với tham số trong guide |
+| [tools/web/web-fetch.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/web/web-fetch.md) | `tools/web-tool-index.md` qua `tool=web_fetch` | Schema và kết quả thực thi công cụ | `web_fetch` với tham số trong guide |
+| [tools/web/web-api.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/web/web-api.md) | `tools/web-tool-index.md` qua `tool=web_api` | Schema và kết quả thực thi công cụ | `web_api` với tham số trong guide |
+| [tools/web/web-browser.md](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/tools/web/web-browser.md) | `tools/web-tool-index.md` qua `tool=web_browser` | Schema và kết quả thực thi công cụ | `web_browser` với tham số trong guide |
 
 FE ghi root và môi trường dưới **Apex tự nạp**. Tài liệu do model yêu cầu xuất hiện dưới **Model gọi**, kèm lệnh, tham số và kết quả.
 
@@ -136,48 +136,27 @@ Dùng endpoint Ollama thử nghiệm trong biến `APEX_QWEN_TEST_BASE_URL` và 
 4. Với công cụ trực tiếp, tìm `read_tool_catalog(branch=code)`, `read_tool_guide` và lệnh thực thi. `list_files` cho biết cấu trúc thư mục. Để xác nhận đã đọc nội dung, kiểm tra đường dẫn và kết quả `read_file` hoặc thao tác đọc tương ứng trong `code_mode`.
 5. Đối chiếu nhận xét với các tệp đã đọc và kiểm tra ngôn ngữ trả lời.
 
-## Web Research Skill
-
-Trong VS Code, mở [danh mục tiếng Việt](../system-prompts-vie/web/web-tool-index.md) hoặc [danh mục tiếng Anh](../system-prompts-en/web/web-tool-index.md). Mỗi bản có một cây thư mục duy nhất cho từng nhánh.
+## Tài liệu nghiệp vụ tra cứu web
 
 ```text
-├── code/
-│   ├── code-tool-index.md
-│   └── tools/
+system-prompts-{en,vie}/tools/
+├── web-tool-index.md
+├── web-research.md
 └── web/
-    ├── web-tool-index.md
-    ├── tools/
-    └── skills/
-        ├── web-skills.md
-        ├── ... (6 hướng dẫn)
-        └── examples/news.md
+skills/web-research/
+├── en/
+└── vie/
 ```
 
-Từ [query-analysis.md](../system-prompts-vie/query-analysis.md), model gọi `read_tool_catalog({"branch":"web"})`. [web-tool-index.md](../system-prompts-vie/web/web-tool-index.md) chứa quy trình tra cứu và các nhánh để chọn theo yêu cầu. Bốn lớp là cách sắp xếp tài liệu. Model có thể mở thẳng một hướng dẫn hoặc ví dụ sau khi nhận danh mục.
+Sau khi đọc [query-analysis.md](../system-prompts-vie/query-analysis.md), model chọn nhánh web khi cần tra cứu. `read_tool_catalog({"branch":"web"})` trả [danh mục công cụ](../system-prompts-vie/tools/web-tool-index.md) và [tài liệu nghiệp vụ](../system-prompts-vie/tools/web-research.md) trong `researchGuide`. AI chọn công cụ rồi gọi `read_tool_guide` để mở tài liệu con.
 
-```text
-web-tool-index.md
-├── read_tool_guide(branch="web", tool="web_search") → tools/web-search.md → web_search
-├── read_tool_guide(branch="web", tool="web_fetch")  → tools/web-fetch.md  → web_fetch
-├── read_skill(skill="web-research", section="verification") → skills/verification.md
-└── read_skill(skill="web-research", section="news") → skills/examples/news.md
-```
+Các hướng dẫn bổ trợ đã đăng ký vẫn mở được bằng `read_skill`.
 
-| Lớp | Tài liệu tiếng Việt | Cách mở |
-| --- | --- | --- |
-| 1 | [Danh mục](../system-prompts-vie/web/skills/web-skills.md) | `read_tool_catalog({"branch":"web"})` |
-| 2 | [Khai báo và quy trình](../system-prompts-vie/web/web-tool-index.md) | Trả về cùng danh mục web, trong `document.content` |
-| 3 | [Tìm kiếm](../system-prompts-vie/web/skills/search-strategy.md), [chọn nguồn](../system-prompts-vie/web/skills/source-selection.md), [đọc nội dung](../system-prompts-vie/web/skills/content-extraction.md), [kiểm chứng](../system-prompts-vie/web/skills/verification.md), [trích dẫn](../system-prompts-vie/web/skills/citation.md), [xử lý lỗi](../system-prompts-vie/web/skills/error-recovery.md) | Đọc trực tiếp theo tên tệp bỏ đuôi `.md`, ví dụ `read_skill({"skill":"web-research","section":"verification"})` |
-| 4 | [Ví dụ tin tức](../system-prompts-vie/web/skills/examples/news.md) | `read_skill({"skill":"web-research","section":"news"})` |
+| Tài liệu | Lệnh mở khi cần |
+| --- | --- |
+| [Quy trình](../skills/web-research/vie/workflow.md) | `read_skill({"skill":"web-research","section":"workflow"})` |
+| [Lĩnh vực](../skills/web-research/vie/domains.md) | `read_skill({"skill":"web-research","section":"domains"})` |
+| [Ca mẫu](../skills/web-research/vie/examples.md) | `read_skill({"skill":"web-research","section":"examples"})` |
+| [Cách đọc Wikipedia](../skills/web-research/vie/sources/wikipedia.md) | `read_skill({"skill":"web-sources","section":"wikipedia"})` |
 
-`skillCatalog` đi kèm danh mục web. Model đọc khai báo `web-research` ngay trong `web-tool-index.md`. Khi cần hướng dẫn, model truyền cả `skill` và `section` cho `read_skill`. Thiếu `section`, BE trả `INVALID_ARGUMENT` kèm hướng dẫn sửa. Trước khi dùng một công cụ lần đầu trong lượt, model vẫn cần đọc hướng dẫn của công cụ đó. Đọc kỹ năng không cấp quyền thực thi và không được tính là đã đọc nguồn.
-
-Bản chạy dùng XML nhúng từ [danh mục web](../AgentHarnessLocal-fe/AgentHarnessLocal-library/system-prompts/web/web-tool-index.md). Có thể xem cùng sơ đồ trong [bản tiếng Anh](../system-prompts-en/web/web-tool-index.md) và [bản tiếng Việt](../system-prompts-vie/web/web-tool-index.md). Kiểm tra cấu trúc và liên kết bằng `python3 AgentHarnessLocal-fe/tests/web-skill-xml.py` ở thư mục gốc.
-
-Nhật ký ghi từng lệnh và XML đã trả cho model. `webProgress.skill` và `sections` chỉ xuất hiện sau khi đọc thành công. Lặp lại trong lượt trả `already_read`. Lượt mới có trạng thái độc lập.
-
-Khi model đã mở danh mục web và tìm nguồn, trang danh sách có liên kết bài viết được ghi vào `indexUrls`. Nếu mới đọc trang danh sách, `choose_article` đề nghị model chọn `articles[].url` và mở bài bằng `web_fetch`. Apex không tự chọn liên kết. Nếu model định kết thúc ngay, Apex nhắc một lần để model xem lại mục tiêu. Model vẫn có thể tóm tắt chính trang danh sách nếu người dùng yêu cầu. Khi đã đọc bài riêng, `citationLinks` ưu tiên URL của các bài đó.
-
-Khi đọc bài, `web_fetch.publishedAt` lấy ngày đăng do trang khai báo trong `article:published_time` hoặc `datePublished` ở phần `head`. Nếu thiếu ngày hợp lệ, trường này bằng `null`. Model đối chiếu ngày đăng, thời điểm sự kiện và khoảng thời gian người dùng hỏi. Trích đoạn dùng cho model bỏ các thẻ tin liên quan có tiêu đề liên kết ngắn nằm trong bài. Nhật ký HTML gốc vẫn giữ các thẻ đó.
-
-Khi sửa trích dẫn sau khi mở bài từ một trang danh sách, bản gửi lại giữ câu hỏi, nội dung các bài và liên kết tương ứng. Kết quả tìm kiếm và trang danh sách chỉ giữ trạng thái hoàn thành. Kiểm tra URL cho biết model có dẫn trang đã mở. Model vẫn cần đối chiếu từng nhận định với nội dung bài.
+Mỗi lệnh trả đúng một tệp. Với yêu cầu đơn giản, model có thể đọc hướng dẫn công cụ rồi tra trực tiếp. Đọc skill không cấp quyền thực thi và không được tính là bằng chứng web. Bản chạy dùng [danh mục nhúng](../AgentHarnessLocal-fe/AgentHarnessLocal-library/skills/web-research/web-skills.md).

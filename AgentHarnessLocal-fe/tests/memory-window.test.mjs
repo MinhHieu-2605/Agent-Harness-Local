@@ -31,12 +31,16 @@ test('memory panel shows completed and live cards for the latest turn only', () 
   const earlier = activity('a', 'Previous question card');
   const saved = activity('b', 'Found the source');
   const live = activity('c', 'Read <report>', 2);
+  live.output = live.output.replace(',"card"', ',  "card"');
   const html = render([user, reply(earlier), user, reply(saved)], {
     sessionId: 'current', activities: [saved, live],
   });
   assert.match(html, /id="memory-window"/);
-  assert.match(html, /<details[^>]* open=""><summary>Step 2/);
+  assert.match(html, /<details[^>]*data-latest="true" open=""><summary>.*?<span>Step 2<\/span>/);
+  assert.match(html, /<details[^>]*data-latest="false"><summary>.*?<span>Step 1<\/span>/);
+  assert.match(html, /<code>\{&quot;step&quot;:2,  &quot;card&quot;:/);
   assert.match(html, /Read &lt;report&gt;/);
+  assert.doesNotMatch(html, /<dl>|<dt>/);
   assert.equal(html.match(/Found the source/g)?.length, 1);
   assert.match(html, /https:\/\/example\.org\/report/);
   assert.doesNotMatch(html, /Previous question card/);

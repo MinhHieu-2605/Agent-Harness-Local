@@ -4,6 +4,7 @@ import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createServer} from 'vite';
 let server;
+const withoutSyntax = html => html.replace(/<pre[^>]*\bagent-xml-source\b[^>]*>[\s\S]*?<\/pre>/g, block => block.replace(/<\/?span(?: [^>]*)?>/g, ""));
 before(async()=>{server=await createServer({server:{middlewareMode:true,ws:false,hmr:false},appType:'custom'});});
 after(async()=>server?.close());
 const activity=(overrides={})=>({id:'operation',toolCallId:'tool',sessionId:'s',requestId:'r',status:'pending',preview:{name:'write_file',path:'src/file.ts',diff:'--- before\n+++ after\n@@ -1,1 +1,1 @@\n-old\n+<script>alert(1)</script>'},output:'',...overrides});
@@ -353,8 +354,9 @@ test('raw prompt documents distinguish automatic loads from catalog calls and es
   const html=renderToStaticMarkup(createElement(ChatMessageItem,{message,streaming}));
   assert.match(html,/Apex[^<]*<\/span>.*query-analysis\.md/s);
   assert.match(html,/Model[^<]*<\/span>.*tool_catalog.*web\/tools\/web-fetch\.md/s);
-  assert.ok(html.includes('&lt;system_prompt&gt;\n  raw &amp; text\n&lt;/system_prompt&gt;'));
-  assert.ok(html.includes('&lt;script&gt;unsafe&lt;/script&gt;\n&lt;/tool_guide&gt;'));
+  assert.ok(withoutSyntax(html).includes('&lt;system_prompt&gt;\n  raw &amp; text\n&lt;/system_prompt&gt;'));
+  assert.ok(withoutSyntax(html).includes('&lt;script&gt;unsafe&lt;/script&gt;\n&lt;/tool_guide&gt;'));
+  assert.match(html, /class="hljs-name">system_prompt<\/span>/);
   assert.doesNotMatch(html,/<script>/);
   assert.equal((html.match(/<details class="agent-prompt-document"/g)??[]).length,2);
  }
@@ -384,8 +386,8 @@ test('Vietnamese labels leave raw XML intact and show Standard Mode after the ac
  ]};
  const html=renderToStaticMarkup(createElement(UiLanguageContext.Provider,{value:'vi'},createElement(ChatMessageItem,{message})));
  assert.match(html,/Apex tự nạp.*modes\/code-mode.md.*Model gọi.*tool_catalog.*code_mode_fallback.*modes\/standard-mode.md/s);
- assert.ok(html.includes('&lt;mode&gt;Tool activity&lt;/mode&gt;'));
- assert.ok(html.includes('&lt;tool_guide&gt;Task goal&lt;/tool_guide&gt;'));
+ assert.ok(withoutSyntax(html).includes('&lt;mode&gt;Tool activity&lt;/mode&gt;'));
+ assert.ok(withoutSyntax(html).includes('&lt;tool_guide&gt;Task goal&lt;/tool_guide&gt;'));
 });
 
 test('environment lookup logs raw JSON from the model and Apex without a fake document path',async()=>{
@@ -581,7 +583,7 @@ test('runtime and prompt stay separate from model read_mode in live and saved ch
   const html=renderToStaticMarkup(createElement(ChatMessageItem,{message,streaming}));
   assert.equal((html.match(/<details class="agent-prompt-document"/g)??[]).length,3);
   assert.match(html,/Apex[^<]*<\/span>.*query-analysis\.md.*icon--settings.*Apex[^<]*<\/span>.*runtime_environment.*Model[^<]*<\/span>.*read_mode/s);
-  assert.ok(html.includes(raw.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')));
+  assert.ok(withoutSyntax(html).includes(raw.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')));
  }
 });
 
@@ -676,13 +678,13 @@ test('Web task cards use the user request and observed steps, including before s
  const {ChatWindow}=await server.ssrLoadModule('/src/components/shared/ChatWindow.tsx');
  const {webProgressByMessage}=await server.ssrLoadModule('/src/core/utils/webProgress.util.ts');
  const user={role:'user',id:'user',content:'Check the guide'};
- const catalog=activity({status:'succeeded',preview:{name:'read_tool_catalog',path:'web/web-tool-index.md'}});
+ const catalog=activity({status:'succeeded',preview:{name:'read_tool_catalog',path:'tools/web-tool-index.md'}});
  const plan={id:'plan',role:'assistant',content:'',thinking:'fixture-marker',interrupted:true,activities:[catalog]};
  const url='https://example.org/report';
  const read=activity({id:'read',status:'succeeded',preview:{name:'web_fetch',query:url,webSource:{url,title:'Report'}}});
  const paused={id:'read-message',role:'assistant',content:'',interrupted:true,activities:[read]};
  const render=messages=>renderToStaticMarkup(createElement(ChatWindow,{session:{...session(),messages},models:[],onContinue:()=>{}}));
- const legacy={...catalog,preview:{...catalog.preview,path:'tools/web-tool-index.md'}};
+ const legacy={...catalog,preview:{...catalog.preview,path:'web/web-tool-index.md'}};
  assert.match(render([user,{...plan,activities:[legacy]}]),/data-web-stage="planning"/);
  const planned=render([user,plan]);
  assert.match(planned,/data-web-stage="planning"/);
@@ -997,7 +999,7 @@ test('step logs show the exact routing instruction, retry snapshot and Colab rec
  const rows=html.split(/data-model-step="\d+"/);
  assert.equal(rows.length,6);
  assert.match(rows[1],/Xem lại yêu cầu.*Thử lại 1\/1.*Open &lt;guide&gt; &amp; keep spacing.*Bộ nhớ tạm khi thử lại.*totalAttempt/s);
- assert.match(rows[2],/BE → Colab.*Đã đối chiếu dữ liệu.*web_search.*outputTokens/s);
+ assert.match(rows[2],/BE → Colab.*Đã xác nhận payload Colab.*web_search.*outputTokens/s);
  assert.match(rows[3],/Chưa có xác nhận/);
  assert.match(rows[4],/Dữ liệu chưa khớp/);
  assert.match(rows[5],/Đọc URL đã lưu.*Lệnh BE gửi cho model ở bước này.*Call web_fetch on the saved URL\./s);

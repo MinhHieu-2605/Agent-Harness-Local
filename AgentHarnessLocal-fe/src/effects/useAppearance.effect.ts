@@ -46,7 +46,7 @@ export function useAppearanceEffect(preferences: AppearancePreferences) {
     return ()=>{disposed=true;stop?.();system.removeEventListener('change',refresh);window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);window.clearInterval(timer);clearPalette();};
   },[preferences]);
 
-  const { uiFont, uiFontSize, diffAddColor, diffRemoveColor } = preferences;
+  const { uiFont, uiFontSize, diffAddColor, diffRemoveColor, xmlTagColor } = preferences;
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.uiFont = uiFont;
@@ -60,9 +60,11 @@ export function useAppearanceEffect(preferences: AppearancePreferences) {
     const style = document.documentElement.style;
     if (diffAddColor) style.setProperty('--custom-diff-add', diffAddColor);
     if (diffRemoveColor) style.setProperty('--custom-diff-remove', diffRemoveColor);
+    if (xmlTagColor) style.setProperty('--custom-xml-tag', xmlTagColor);
     return () => {
       style.removeProperty('--custom-diff-add');
       style.removeProperty('--custom-diff-remove');
+      style.removeProperty('--custom-xml-tag');
     };
-  }, [diffAddColor, diffRemoveColor]);
+  }, [diffAddColor, diffRemoveColor, xmlTagColor]);
 }

@@ -43,6 +43,10 @@ export const DIFF_COLOR_FIELDS = [
   {key:'diffRemoveColor', label:'Removed lines', inputLabel:'Hex color for removed lines', pickerLabel:'Choose color for removed lines'},
 ] as const;
 
+export const XML_COLOR_FIELD = {
+  key: 'xmlTagColor', label: 'XML tag color', inputLabel: 'Hex color for XML tags', pickerLabel: 'Choose color for XML tags',
+} as const;
+
 export const DIFF_COLOR_PALETTE = [
   '#90bdf5', '#96dbce', '#b5cea8', '#f1cb69', '#ff817a', '#e999df',
   '#5a9de6', '#54b8aa', '#70b87b', '#f7a95b', '#ec6868', '#b88be9',

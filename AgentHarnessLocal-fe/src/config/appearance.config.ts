@@ -15,6 +15,9 @@ export type UiFont = typeof UI_FONT_OPTIONS[number]['value'];
 export type UiFontSize = typeof UI_FONT_SIZE_OPTIONS[number];
 export interface DiffColors {diffAddColor: string | null; diffRemoveColor: string | null;}
 export const DEFAULT_DIFF_COLORS: DiffColors = {diffAddColor:null, diffRemoveColor:null};
+export interface XmlColors {xmlTagColor: string | null}
+export type CodeColors = DiffColors & XmlColors;
+export const DEFAULT_XML_COLORS: XmlColors = {xmlTagColor: null};
 export type PaletteMode = 'light' | 'dark';
 export interface ThemePalette { background: string; primary: string; accent: string; }
 export interface PalettePreferences {lightPalette: ThemePalette | null; darkPalette: ThemePalette | null;}
@@ -23,8 +26,8 @@ export const DEFAULT_PALETTES: Record<PaletteMode, ThemePalette> = {
   light: {background: '#f7f3fa', primary: '#7351cd', accent: '#e17acb'},
   dark: {background: '#201d2b', primary: '#7351cd', accent: '#e17acb'},
 };
-export interface AppearancePreferences extends DiffColors, PalettePreferences { theme: ThemeMode; language: UiLanguage; dayStart: string; nightStart: string; frameRate: FrameRate; motion:UiMotion; uiFont: UiFont; uiFontSize: UiFontSize; }
-export const DEFAULT_APPEARANCE: AppearancePreferences = { ...DEFAULT_DIFF_COLORS, lightPalette: null, darkPalette: null, theme: 'dark', language: 'en', dayStart: '07:00', nightStart: '19:00', frameRate:60, motion:'full', uiFont: 'inter', uiFontSize: 14 };
+export interface AppearancePreferences extends CodeColors, PalettePreferences { theme: ThemeMode; language: UiLanguage; dayStart: string; nightStart: string; frameRate: FrameRate; motion:UiMotion; uiFont: UiFont; uiFontSize: UiFontSize; }
+export const DEFAULT_APPEARANCE: AppearancePreferences = { ...DEFAULT_DIFF_COLORS, ...DEFAULT_XML_COLORS, lightPalette: null, darkPalette: null, theme: 'dark', language: 'en', dayStart: '07:00', nightStart: '19:00', frameRate:60, motion:'full', uiFont: 'inter', uiFontSize: 14 };
 export const THEME_OPTIONS = [{value:'light',label:'Light'},{value:'dark',label:'Dark'},{value:'system',label:'System'},{value:'scheduled',label:'Scheduled'}] as const;
 export const LANGUAGE_OPTIONS = [{value:'en',label:'English'},{value:'vi',label:'Tiếng Việt'}] as const;
 export const APPEARANCE_STORAGE_KEY = 'apex-local:appearance';

@@ -13,6 +13,7 @@ pub struct ModelTurn {
     // Internal per-request metadata, never inferred from model or document text.
     pub(crate) discovered_tools: std::collections::HashSet<String>,
     pub(crate) project_selected: Option<bool>,
+    pub(crate) planning_web_task: bool,
     pub role: String,
     pub content: String,
     pub tool_calls: Vec<ToolCall>,

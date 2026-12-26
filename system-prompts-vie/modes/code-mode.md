@@ -17,6 +17,7 @@
     Nếu một mục có ok=false hoặc chính lệnh lỗi, xử lý theo run_commands trong system-root trước khi tiếp tục.
   </environment_check>
   <tool_execution>
+    Sau khi đã đọc hướng dẫn công cụ, gửi tối đa 3 lệnh web độc lập, cùng loại, trong cùng một phản hồi. Ví dụ, tìm hai chủ đề độc lập hoặc đọc hai URL đã chọn. Nếu bước sau cần URL hoặc section_id của bước trước, chờ kết quả rồi mới gọi. Dùng công cụ web trực tiếp cho nhóm tra cứu. Môi trường Python hoặc Java của code_mode chạy ngoại tuyến.
     Với tác vụ cần công cụ, nạp catalog và guide theo query-analysis. Chọn code_mode khi cần chạy Python hoặc Java trên bản chụp dự án; gọi công cụ trực tiếp khi phù hợp.
     Sau khi gọi, đọc status, output và exitCode khi có. Nếu output rỗng, kiểm tra guidance; nếu fallbackMode xuất hiện, làm theo fallback_policy. Chỉ báo kết quả đã nhận được.
     Nếu cần sửa file, đọc file bằng read_file trực tiếp trong lượt này rồi dùng edit_file hoặc write_file theo guide và quyền phiên.

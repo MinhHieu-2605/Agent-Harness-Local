@@ -23,6 +23,7 @@
     Nếu chưa chọn dự án và tác vụ cần dự án, yêu cầu người dùng chọn dự án.
   </project_work>
   <web_work>
+    Sau khi đã đọc hướng dẫn công cụ, gửi tối đa 3 lệnh web độc lập, cùng loại, trong cùng một phản hồi. Ví dụ, tìm hai chủ đề độc lập hoặc đọc hai URL đã chọn. Nếu bước sau cần URL hoặc section_id của bước trước, chờ kết quả rồi mới gọi.
     Dùng công cụ web khi cần thông tin công khai. Đọc nguồn liên quan để kiểm chứng; tiêu đề và đoạn trích tìm kiếm chỉ giúp chọn nguồn.
     Không đưa dữ liệu riêng tư hoặc URL nội bộ vào công cụ web. Ghi nguồn đã đọc và nêu phần chưa xác minh khi thiếu bằng chứng.
   </web_work>

@@ -147,6 +147,7 @@
   border-radius:var(--radius-medium);background:var(--color-diff-add-mark);cursor:pointer;
 }
 .diff-color-swatch[data-color-key="diffRemoveColor"] {background:var(--color-diff-remove-mark);}
+.diff-color-swatch[data-color-key="xmlTagColor"] {background:var(--custom-xml-tag,var(--color-code-type));}
 .diff-color-swatch:focus-visible {outline:var(--size-focus) solid var(--color-focus);outline-offset:var(--size-focus-offset);}
 .diff-color-hex {font-family:var(--font-code);}
 .diff-color-hex[aria-invalid="true"] {border-color:var(--color-danger);}
@@ -154,6 +155,44 @@
 .diff-color-preview h2 {font-size:var(--font-body);font-weight:500;margin-bottom:var(--space-2);}
 .diff-color-preview .agent-diff {border:var(--size-border) solid var(--color-border);border-radius:var(--radius-dialog);}
 
+
+.xml-color-section {
+  border-block: var(--size-border) solid var(--color-border);
+  padding-block: var(--space-4);
+}
+.xml-color-controls {
+  margin-top: var(--space-2);
+  --xml-color-input-size: calc(var(--size-chat-row) + 4px);
+}
+.xml-color-controls .diff-color-field,
+.xml-color-controls .diff-color-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.xml-color-controls label {margin-inline-end: var(--space-2);}
+.xml-color-controls small {flex-basis: 100%;}
+.xml-color-controls .diff-color-swatch {
+  flex-basis: var(--xml-color-input-size);
+  height: var(--xml-color-input-size);
+}
+.xml-color-controls .ui-input {
+  width: min(10rem, 100%);
+  height: var(--xml-color-input-size);
+  font-size: var(--font-code-size);
+}
+.xml-color-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-3);
+}
+.xml-color-preview {margin-top:var(--space-3);}
+.xml-color-preview h2 {font-size:var(--font-body);font-weight:500;margin-bottom:var(--space-2);}
+.xml-color-preview .agent-xml-source {
+  border:var(--size-border) solid var(--color-border);
+  border-radius:var(--radius-dialog);
+  background:var(--color-bg);
+}
 
 /* Bảng màu trong dialog dùng nền, khoảng cách và focus của Apex Local. */
 .diff-palette {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--space-2);}

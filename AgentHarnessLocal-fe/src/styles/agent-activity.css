@@ -7,6 +7,8 @@
 .agent-activity-metadata {margin:0;padding:var(--space-2) var(--space-3);color:var(--color-secondary);font-size:var(--font-caption);}
 .agent-activity-source {max-block-size:var(--size-content-preview);max-width:100%;margin:0;padding:var(--space-3);overflow:auto;white-space:pre;font:var(--font-code-size)/var(--line-height-code) var(--font-code);tab-size:2;scrollbar-width:thin;}
 .agent-activity-source code {font:inherit;}
+.agent-xml-source .hljs-tag,
+.agent-xml-source .hljs-tag .hljs-name {color:var(--custom-xml-tag,var(--color-code-type));}
 .agent-web-excerpt {white-space:pre-wrap;overflow-wrap:anywhere;}
 .agent-web-trace, .agent-web-response {
   display: grid;

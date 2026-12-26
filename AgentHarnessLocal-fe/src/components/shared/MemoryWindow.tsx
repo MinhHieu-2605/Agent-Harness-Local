@@ -4,27 +4,20 @@ import type { ChatSession } from '../../config/chat.config';
 import { useTranslation } from '../../effects/useTranslation.effect';
 import { Icon } from '../ui/Icon';
 
-interface MemoryReference {
-  id: string;
-  url?: string;
-  title?: string;
-}
-
 interface MemorySnapshot {
   step: number;
-  card: { summary: string; next_action: string; refs: string[] };
-  references?: MemoryReference[];
+  output: string;
 }
 
 function readSnapshot(activity: AgentActivity): MemorySnapshot | undefined {
   if (activity.preview.name !== 'update_memory' || activity.status !== 'succeeded') return;
   try {
-    const data: Partial<MemorySnapshot> = JSON.parse(activity.output);
+    const data = JSON.parse(activity.output);
     const card = data?.card;
     if (typeof data?.step !== 'number' || !Number.isInteger(data.step) ||
         typeof card?.summary !== 'string' || typeof card.next_action !== 'string' ||
-        !Array.isArray(card.refs) || !card.refs.every(id => typeof id === 'string')) return;
-    return { step: data.step, card, references: Array.isArray(data.references) ? data.references : [] };
+        !Array.isArray(card.refs) || !card.refs.every((id: unknown) => typeof id === 'string')) return;
+    return { step: data.step, output: activity.output };
   } catch {
     // A legacy or incomplete activity may not contain a card.
   }
@@ -77,22 +70,10 @@ export function MemoryWindow({ session, partial, resizeHandle, onClose }: Memory
         <Icon name="memory" />
         <p>{t('No memory card for this turn yet.')}</p>
       </div>}
-      {recent.map(([id, { step, card, references }], index) => (
-        <details key={id} className="memory-window-card" open={index === 0}>
-          <summary>{t('Step')} {step}</summary>
-          <dl>
-            <dt>{t('Work completed')}</dt><dd>{card.summary}</dd>
-            <dt>{t('Next action')}</dt><dd>{card.next_action}</dd>
-            {card.refs.length > 0 && <><dt>{t('Selected references')}</dt>
-              <dd><ul>{card.refs.map(ref => {
-                const source = references?.find(item => item?.id === ref);
-                return <li key={ref}>
-                  <code>{ref}</code>{typeof source?.title === 'string' && <> {source.title}</>}
-                  {typeof source?.url === 'string' && <small>{source.url}</small>}
-                </li>;
-              })}</ul></dd>
-            </>}
-          </dl>
+      {recent.map(([id, { step, output }], index) => (
+        <details key={id} className="memory-window-card" data-latest={index === 0} open={index === 0}>
+          <summary><Icon name="chevron" /><span>{t('Step')} {step}</span></summary>
+          <pre className="agent-activity-source memory-window-raw" tabIndex={0}><code>{output}</code></pre>
         </details>
       ))}
     </div>

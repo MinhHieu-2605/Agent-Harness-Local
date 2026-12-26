@@ -56,6 +56,13 @@ impl Drop for Fixture {
 fn tool(name: &str, arguments: Value) -> Value {
     json!({"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":name,"arguments":arguments}}]},"done":true})
 }
+fn initial_web_plan() -> Value {
+    tool("update_memory", json!({
+        "summary":"check the requested facts", "next_action":"find the source", "refs":[],
+        "plan":["locate sources", "compare evidence"], "expected_output":"verified facts with citations"
+    }))
+}
+
 fn finished() -> Value {
     json!({"message":{"role":"assistant","content":"Finished using the actual tool result."},"done":true})
 }
@@ -1944,7 +1951,7 @@ async fn folder_scope_errors_show_attempted_paths_and_let_model_correct_them() {
 }
 
 #[tokio::test]
-async fn web_activity_tracks_serial_and_parallel_batches_in_order() {
+async fn web_activity_tracks_parallel_batches_in_both_modes_in_order() {
     let fixture = Fixture::new();
     for code_mode in [false, true] {
         let (publisher, mut updates) = port();
@@ -1965,7 +1972,7 @@ async fn web_activity_tracks_serial_and_parallel_batches_in_order() {
         while let Ok(items) = updates.try_recv() {
             peak = peak.max(items.iter().filter(|item| item.status == "running").count());
         }
-        assert_eq!(peak, if code_mode { 2 } else { 1 });
+        assert_eq!(peak, 2, "code_mode={code_mode}");
         assert_eq!(reply.activities.len(), 2);
         assert_eq!(reply.activities[0].preview.query.as_deref(), Some("http://first.invalid"));
         assert_eq!(reply.activities[1].preview.query.as_deref(), Some("http://second.invalid"));
@@ -2129,7 +2136,7 @@ async fn library_prompt_routes_catalog_without_spending_action_budget() {
     for doc in &reply.prompt_documents {
         assert!(requests[0]["messages"][0]["content"].as_str().unwrap().contains(&doc.output));
     }
-    for (i, path) in ["code/code-tool-index.md", "code/tools/list-files.md"].iter().enumerate() {
+    for (i, path) in ["tools/code-tool-index.md", "tools/code/list-files.md"].iter().enumerate() {
         let item = &reply.activities[i+1];
         assert_eq!(item.preview.path.as_deref(), Some(*path));
         assert_eq!(item.output, result(&requests[i+2]).to_string());
@@ -2245,12 +2252,12 @@ async fn check_news_route(question: &str, thinking: bool, code_mode: bool) {
     assert!(steps.any(|a| a.preview.name == "read_prompt_document"
         && a.preview.path.as_deref() == Some("query-analysis.md")));
     assert!(steps.any(|a| a.preview.name == "read_tool_catalog"
-        && a.preview.path.as_deref() == Some("web/web-tool-index.md")));
+        && a.preview.path.as_deref() == Some("tools/web-tool-index.md")));
     // The catalog contains the workflow. Extra sections are optional.
     assert!(reply.activities.iter().filter(|a| a.preview.name == "read_skill")
         .all(|a| a.status == "succeeded" || a.status == "already_read"));
     assert!(steps.any(|a| a.preview.name == "read_tool_guide"
-        && a.preview.path.as_deref().is_some_and(|p| p.starts_with("web/tools/"))));
+        && a.preview.path.as_deref().is_some_and(|p| p.starts_with("tools/web/"))));
     assert!(steps.any(|a| matches!(a.preview.name.as_str(), "web_fetch" | "web_api" | "web_browser")
         && a.output.lines().nth(1).is_some_and(|url| url.starts_with("https://")
             && reply.content.contains(&format!("]({url})")))), "Missing citation for {question}");
@@ -2566,7 +2573,7 @@ async fn catalog_lookup_without_mode_is_allowed_and_still_filtered() {
     assert_eq!(result(&wire[2])["status"],"succeeded");
     assert!(!result(&wire[2])["document"]["content"].as_str().unwrap().contains("<tool name=\"read_file\""));
     for i in [4,6] {assert_eq!(result(&wire[i])["status"],"already_read");}
-    assert_eq!(reply.activities[6].preview.path.as_deref(),Some("web/web-tool-index.md"));
+    assert_eq!(reply.activities[6].preview.path.as_deref(),Some("tools/web-tool-index.md"));
     assert_eq!(reply.activities[8].preview.name,"web_fetch");
     assert_eq!(reply.content,"Finished using the actual tool result.");
 }
@@ -2588,7 +2595,7 @@ async fn model_selects_either_branch_for_identical_text_in_both_modes() {
             let wire = requests.join().unwrap();
             assert!(offered(&wire[0],"read_prompt_document") && offered(&wire[3],"read_tool_guide"));
             assert_eq!(reply.activities.len(),3);
-            assert_eq!(reply.activities[2].preview.path,Some(format!("{branch}/{branch}-tool-index.md")));
+            assert_eq!(reply.activities[2].preview.path,Some(format!("tools/{branch}-tool-index.md")));
             assert_eq!(reply.content,"Finished using the actual tool result.");
         }
     }
@@ -2920,6 +2927,7 @@ async fn routing_contract_returns_only_requested_documents() {
         tool("read_prompt_document", json!({"item":"analysis"})),
         tool("check_environment", json!({})),
         tool("read_tool_catalog", json!({"branch":"web"})),
+        initial_web_plan(),
         tool("read_tool_guide", json!({"branch":"web","tool":"web_api"})),
         finished(), finished(),
     ]);
@@ -2933,23 +2941,24 @@ async fn routing_contract_returns_only_requested_documents() {
     let mut activities = Vec::new();
     while let Ok(items) = updates.try_recv() { activities = items; }
     let wire = requests.join().unwrap();
-    assert_eq!(activities.len(), 4);
+    assert_eq!(activities.len(), 5);
     let root = wire[0]["messages"][0]["content"].as_str().unwrap();
     assert!(root.contains("check_environment with {} only if") && !root.contains("get_environment"));
     assert!(offered(&wire[0], "check_environment"));
     assert!(!root.contains("<routing_contract>") && !root.contains("web_api"));
     for (i,name) in ["read_prompt_document","check_environment","read_tool_catalog","read_tool_guide"].iter().enumerate() {
+        let i = if i >= 3 { i + 1 } else { i };
         assert!(offered(&wire[i], name));
         assert!(!offered(&wire[i],"web_api"));
-        assert_eq!(result(&wire[i+1])["status"],"succeeded");
+        assert_eq!(result(&wire[if i == 2 { 4 } else { i+1 }])["status"],"succeeded");
         assert_eq!(activities[i].preview.name,*name);
     }
     assert!(!offered(&wire[0], "read_tool_catalog"));
     assert_eq!(result(&wire[1])["document"]["name"], "query-analysis.md");
     assert_eq!(result(&wire[2])["loaded"][0]["file"],"modes/standard-mode.md");
-    assert_eq!(result(&wire[3])["document"]["name"],"web-tool-index.md");
-    assert_eq!(result(&wire[4])["document"]["name"],"web-api.md");
-    assert!(wire[4]["tools"].as_array().unwrap().iter().any(|t|t["function"]["name"]=="web_api"));
+    assert_eq!(result(&wire[4])["document"]["name"],"web-tool-index.md");
+    assert_eq!(result(&wire[5])["document"]["name"],"web-api.md");
+    assert!(wire[5]["tools"].as_array().unwrap().iter().any(|t|t["function"]["name"]=="web_api"));
 }
 
 #[tokio::test]
@@ -2968,7 +2977,7 @@ async fn routing_contract_allows_model_selected_batch() {
     let wire=requests.join().unwrap();
     assert_eq!(result(&wire[1])["status"],"succeeded");
     assert_eq!(result(&wire[2])["status"],"already_read");
-    assert_eq!(reply.activities[1].preview.path.as_deref(),Some("code/code-tool-index.md"));
+    assert_eq!(reply.activities[1].preview.path.as_deref(),Some("tools/code-tool-index.md"));
 }
 
 #[tokio::test]
@@ -3373,7 +3382,7 @@ async fn live_qwen_verify_again() {
     assert!(steps.any(|a| a.preview.name == "read_prompt_document"
         && a.preview.path.as_deref() == Some("query-analysis.md")));
     assert!(steps.any(|a| a.preview.name == "read_tool_catalog"
-        && a.preview.path.as_deref() == Some("web/web-tool-index.md")));
+        && a.preview.path.as_deref() == Some("tools/web-tool-index.md")));
     assert!(steps.any(|a| matches!(a.preview.name.as_str(), "web_fetch" | "web_api" | "web_browser")
         && a.output.lines().nth(1).is_some_and(|url| url.starts_with("https://")
             && reply.content.contains(&format!("]({url})")))), "Missing fresh source");
@@ -3465,6 +3474,7 @@ async fn verification_never_publishes_an_answer_repeated_from_history() {
     let (endpoint, requests) = server(vec![
         tool("read_prompt_document",json!({"item":"analysis"})),
         tool("read_tool_catalog",json!({"branch":"web","verification":"recheck"})),
+        initial_web_plan(),
         finished(), finished(),
     ]);
     let (send, received) = std::sync::mpsc::channel();
@@ -3480,12 +3490,12 @@ async fn verification_never_publishes_an_answer_repeated_from_history() {
     let steps: Vec<_> = received.try_iter().collect();
     assert_eq!(steps.len(), wire.len());
     assert!(steps[..3].iter().all(|s| s.get("webReminder").is_none()));
-    let reminder = &steps[3]["webReminder"];
+    let reminder = &steps[4]["webReminder"];
     assert_eq!(reminder["reason"], "missing_source");
     let system = |i: usize| wire[i]["messages"][0]["content"].as_str().unwrap();
-    assert_eq!(system(3), format!("{}\n{}", system(2), reminder["instruction"].as_str().unwrap()));
-    assert_eq!(self::result(&wire[2])["verification"], "recheck");
-    assert!(wire[3]["messages"][0]["content"].as_str().unwrap().contains("No suitable source has been read"));
+    assert_eq!(system(4), format!("{}\n{}", system(3), reminder["instruction"].as_str().unwrap()));
+    assert_eq!(self::result(&wire[3])["verification"], "recheck");
+    assert!(wire[4]["messages"][0]["content"].as_str().unwrap().contains("No suitable source has been read"));
     assert!(wire.iter().all(|request| !offered(request, "web_fetch")));
 }
 
@@ -3497,8 +3507,10 @@ async fn verification_does_not_accept_a_failed_read_or_an_old_citation() {
     let (endpoint, requests) = server(vec![
         tool("read_prompt_document",json!({"item":"analysis"})),
         tool("read_tool_catalog",json!({"branch":"web","verification":"recheck"})),
+        initial_web_plan(),
         tool("read_tool_guide",json!({"branch":"web","tool":"web_fetch"})),
         tool("web_fetch",json!({"url":"http://example.invalid/report"})),
+        tool("update_memory",json!({"summary":"failed","next_action":"recover","refs":[]})),
         draft.clone(), draft,
     ]);
     let result = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(),
@@ -3507,7 +3519,7 @@ async fn verification_does_not_accept_a_failed_read_or_an_old_citation() {
         })).await;
     assert_eq!(result.err().unwrap().code, "web_verification");
     let wire = requests.join().unwrap();
-    assert_eq!(self::result(&wire[4])["status"], "error");
+    assert!(wire[5]["messages"][1]["content"].as_str().unwrap().contains("URL_BLOCKED"));
 }
 
 #[tokio::test]
@@ -3607,7 +3619,7 @@ async fn live_colab_research(question: &str, news: bool) {
             if news {
                 let mut steps = activities.iter().filter(|a| a.status == "succeeded");
                 assert!(steps.any(|a| a.preview.name == "read_tool_catalog"
-                    && a.preview.path.as_deref() == Some("web/web-tool-index.md")));
+                    && a.preview.path.as_deref() == Some("tools/web-tool-index.md")));
                 assert!(activities.iter().filter(|a| a.preview.name == "read_skill")
                     .all(|a| a.status == "succeeded" || a.status == "already_read"));
                 assert!(steps.any(|a| a.preview.name == "read_tool_guide"));
@@ -3637,6 +3649,7 @@ async fn model_selected_web_research_holds_drafts_even_before_search() {
         let (endpoint, requests) = server(vec![
             tool("read_prompt_document",json!({"item":"analysis"})),
             tool("read_tool_catalog", json!({"branch":"web"})),
+        initial_web_plan(),
             finished(), finished(),
         ]);
         let turns = [ChatTurn { role:"user".into(),content:question.into(),code_mode:false }];
@@ -3646,9 +3659,9 @@ async fn model_selected_web_research_holds_drafts_even_before_search() {
             })).await;
         assert_eq!(answer.err().unwrap().code, "web_research_unverified");
         let wire = requests.join().unwrap();
-        assert_eq!(result(&wire[2])["webProgress"]["goal"], question);
-        assert!(offered(&wire[3], "read_tool_guide"));
-        assert!(wire[3]["messages"][0]["content"].as_str().unwrap().contains("No suitable source has been read"));
+        assert_eq!(result(&wire[3])["webProgress"]["goal"], question);
+        assert!(offered(&wire[4], "read_tool_guide"));
+        assert!(wire[4]["messages"][0]["content"].as_str().unwrap().contains("No suitable source has been read"));
     }
 }
 
@@ -3659,8 +3672,10 @@ async fn colab_economy_draft_is_held_when_no_source_can_be_read() {
     let (colab, wire) = ColabMcp::test_connection(vec![
         r#"<tool_call>{"name":"read_prompt_document","arguments":{"item":"analysis"}}</tool_call>"#,
         r#"<tool_call>{"name":"read_tool_catalog","arguments":{"branch":"web"}}</tool_call>"#,
+        r#"<tool_call>{"name":"update_memory","arguments":{"summary":"verify","plan":["read"],"expected_output":"facts","next_action":"read","refs":[]}}</tool_call>"#,
         r#"<tool_call>{"name":"read_tool_guide","arguments":{"branch":"web","tool":"web_fetch"}}</tool_call>"#,
         r#"<tool_call>{"name":"web_fetch","arguments":{"url":"https://example.invalid/economy"}}</tool_call>"#,
+        r#"<tool_call>{"name":"update_memory","arguments":{"summary":"unavailable","next_action":"recover","refs":[]}}</tool_call>"#,
         "The economy is expanding modestly.",
         "The economy is expanding modestly.",
     ]);
@@ -3679,7 +3694,7 @@ async fn colab_economy_draft_is_held_when_no_source_can_be_read() {
     assert!(activities.iter().any(|item| item.preview.name == "web_fetch" && item.status == "error"));
     let wire = wire.await.unwrap();
     assert!(wire[0]["messages"][0]["content"].as_str().unwrap().contains("main language of the user's message"));
-    assert!(wire[5]["messages"][0]["content"].as_str().unwrap().contains("No suitable source has been read"));
+    assert!(wire[7]["messages"][0]["content"].as_str().unwrap().contains("No suitable source has been read"));
 }
 
 #[tokio::test]
@@ -3700,8 +3715,10 @@ async fn ollama_reuses_completed_web_guides_without_replaying_their_full_text() 
     let (endpoint, requests) = server(vec![
         tool("read_prompt_document", json!({"item":"analysis"})),
         tool("read_tool_catalog",json!({"branch":"web"})),
+        initial_web_plan(),
         tool("read_tool_guide",json!({"branch":"web","tool":"web_fetch"})),
         tool("web_fetch",json!({"url":"http://example.invalid/"})),
+        tool("update_memory",json!({"summary":"failed","next_action":"recover","refs":[]})),
         finished(), finished(),
     ]);
     let (publish, mut updates) = port();
@@ -3711,19 +3728,21 @@ async fn ollama_reuses_completed_web_guides_without_replaying_their_full_text() 
     let wire = requests.join().unwrap();
     let mut log = Vec::new();
     while let Ok(items) = updates.try_recv() { log = items; }
-    for (i, name) in [(1, "read_prompt_document"), (3, "read_tool_guide")] {
+    for (i, name) in [(1, "read_prompt_document"), (4, "read_tool_guide")] {
         let full = result(&wire[i]);
         assert_eq!(full, serde_json::from_str::<Value>(&log[i-1].output).unwrap());
         assert!(full["document"]["content"].is_string());
-        let previous = wire[i+1]["messages"].as_array().unwrap().iter()
+        if i == 4 { continue; }
+        let previous = wire[i+2]["messages"].as_array().unwrap().iter()
             .find(|m| m["tool_name"] == name).unwrap();
         let data: Value = serde_json::from_str(previous["content"].as_str().unwrap()).unwrap();
         assert_eq!(data["document"]["name"],full["document"]["name"]);
         assert!(data["document"].get("content").is_none());
     }
-    assert_eq!(wire[4]["messages"][1], wire[0]["messages"][1]);
-    assert_eq!(result(&wire[4])["status"],"error");
-    assert!(result(&wire[4])["webProgress"]["readUrls"].as_array().unwrap().is_empty());
+    assert!(wire[5]["messages"][1]["content"].as_str().unwrap().contains("URL_BLOCKED"));
+    assert!(!wire[6].to_string().contains("<tool_guide"));
+    assert!(wire[6].to_string().contains("verified facts with citations"));
+    assert!(wire[6]["messages"][1]["content"].as_str().unwrap().contains("URL_BLOCKED"));
 }
 
 #[tokio::test]
@@ -3734,6 +3753,7 @@ async fn colab_new_lookup_recovers_after_each_guide_without_reusing_prior_instru
         r#"<tool_call>{"name":"read_prompt_document","arguments":{"item":"analysis"}}</tool_call>"#,
         "Early draft",
         r#"<tool_call>{"name":"read_tool_catalog","arguments":{"branch":"web","verification":"independent"}}</tool_call>"#,
+        r#"<tool_call>{"name":"update_memory","arguments":{"summary":"verify","plan":["read"],"expected_output":"facts","next_action":"read","refs":[]}}</tool_call>"#,
         "Early draft",
         r#"<tool_call>{"name":"read_tool_guide","arguments":{"branch":"web","tool":"web_search"}}</tool_call>"#,
         "Early draft",
@@ -3751,10 +3771,10 @@ async fn colab_new_lookup_recovers_after_each_guide_without_reusing_prior_instru
     assert_eq!(reply.err().unwrap().code, "web_research_unverified");
     let sent = wire.await.unwrap();
     let steps: Vec<_> = received.try_iter().collect();
-    assert_eq!(sent.len(), 7);
+    assert_eq!(sent.len(), 8);
     assert_eq!(sent.len(), steps.len());
     let system = |n:usize| sent[n]["messages"][0]["content"].as_str().unwrap();
-    for (i, stage) in [(2,"route"),(4,"choose_guide"),(6,"web_search")] {
+    for (i, stage) in [(2,"route"),(5,"choose_guide"),(7,"web_search")] {
         let meta = steps[i].web_retry.as_ref().unwrap();
         assert_eq!(meta["stage"], stage);
         assert_eq!(meta["attempt"], 1);
@@ -3764,9 +3784,9 @@ async fn colab_new_lookup_recovers_after_each_guide_without_reusing_prior_instru
         assert_eq!(sent[i]["traceDelivery"], true);
         assert_eq!(system(i-1), system(0));
     }
-    assert!(system(6).contains("Call web_search now"));
-    assert!(sent[6]["tools"].as_array().unwrap().iter().any(|t|t["function"]["name"]=="web_search"));
-    let accepted: Value = serde_json::from_str(sent[3]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap()).unwrap();
+    assert!(system(7).contains("Call web_search now"));
+    assert!(sent[7]["tools"].as_array().unwrap().iter().any(|t|t["function"]["name"]=="web_search"));
+    let accepted: Value = serde_json::from_str(sent[4]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap()).unwrap();
     assert!(accepted.get("verification").is_none());
     assert_eq!(accepted["webProgress"]["webCatalog"], true);
 }
@@ -3777,8 +3797,9 @@ async fn web_skill_is_a_model_lookup_and_never_counts_as_evidence() {
     let (endpoint, requests) = server(vec![
         tool("read_prompt_document", json!({"item":"analysis"})),
         tool("read_tool_catalog", json!({"branch":"web"})),
+        initial_web_plan(),
         tool("read_skill", json!({"skill":"web-research"})),
-        tool("read_skill", json!({"skill":"web-research","section":"news"})),
+        tool("read_skill", json!({"skill":"web-research","section":"examples"})),
         tool("read_tool_guide", json!({"branch":"web","tool":"web_fetch"})),
         finished(), finished(),
     ]);
@@ -3790,15 +3811,15 @@ async fn web_skill_is_a_model_lookup_and_never_counts_as_evidence() {
         assert!(!offered(request,"read_skill"));
         assert!(!request.to_string().contains("<skill_catalog"));
     }
-    assert!(offered(&wire[2],"read_skill") && offered(&wire[2],"read_tool_guide"));
-    assert_eq!(result(&wire[3])["code"], "INVALID_ARGUMENT");
-    assert_eq!(result(&wire[3])["invalid_fields"], json!(["section"]));
-    assert!(result(&wire[3]).get("document").is_none());
-    assert_eq!(result(&wire[4])["document"]["name"], "news.md");
-    assert_eq!(result(&wire[4])["webProgress"]["skill"], "web-research");
-    assert_eq!(result(&wire[5])["webProgress"]["sections"], json!(["news"]));
-    assert_eq!(result(&wire[5])["webProgress"]["readUrls"], json!([]));
-    assert!(!offered(&wire[4],"web_fetch") && offered(&wire[5],"web_fetch"));
+    assert!(offered(&wire[3],"read_skill") && offered(&wire[3],"read_tool_guide"));
+    assert_eq!(result(&wire[4])["code"], "INVALID_ARGUMENT");
+    assert_eq!(result(&wire[4])["invalid_fields"], json!(["section"]));
+    assert!(result(&wire[4]).get("document").is_none());
+    assert_eq!(result(&wire[5])["document"]["name"], "examples.md");
+    assert_eq!(result(&wire[5])["webProgress"]["skill"], "web-research");
+    assert_eq!(result(&wire[6])["webProgress"]["sections"], json!(["examples"]));
+    assert_eq!(result(&wire[6])["webProgress"]["readUrls"], json!([]));
+    assert!(!offered(&wire[5],"web_fetch") && offered(&wire[6],"web_fetch"));
 }
 
 #[tokio::test]
@@ -3894,9 +3915,10 @@ async fn working_card_routes_real_model_requests_without_replaying_old_data() {
     let (endpoint, requests) = server(vec![
         tool("read_prompt_document", json!({"item":"analysis"})),
         tool("read_tool_catalog", json!({"branch":"web"})),
+        initial_web_plan(),
         tool(
             "read_skill",
-            json!({"skill":"web-research","section":"news"}),
+            json!({"skill":"web-research","section":"examples"}),
         ),
         tool(
             "read_tool_guide",
@@ -3953,16 +3975,16 @@ async fn working_card_routes_real_model_requests_without_replaying_old_data() {
         .await
         .unwrap();
     let wire = requests.join().unwrap();
-    assert!(!wire[4].to_string().contains("<tool_index"));
-    assert!(!wire[4].to_string().contains("old unrelated answer"));
-    for i in [5, 6, 9, 11] {
+    assert!(!wire[5].to_string().contains("<tool_index"));
+    assert!(!wire[5].to_string().contains("old unrelated answer"));
+    for i in [2, 6, 7, 10, 12] {
         assert!(offered(&wire[i], "update_memory"), "model step {i}");
         assert_eq!(wire[i]["tools"].as_array().unwrap().len(), 1);
         assert!(!wire[i].to_string().contains("old unrelated"));
     }
-    assert!(wire[5].to_string().contains("S2"));
-    assert!(wire[6].to_string().contains("INVALID_ARGUMENT"));
-    for i in [7, 8, 10, 12] {
+    assert!(wire[6].to_string().contains("S2"));
+    assert!(wire[7].to_string().contains("INVALID_ARGUMENT"));
+    for i in [8, 9, 11, 13] {
         let text = wire[i]["messages"].to_string();
         assert!(text.contains("compare two reports"));
         for stale in [
@@ -3977,16 +3999,22 @@ async fn working_card_routes_real_model_requests_without_replaying_old_data() {
         }
         assert!(!offered(&wire[i], "update_memory"));
     }
-    assert!(wire[7].to_string().contains(b) && wire[7].to_string().contains("picked second"));
+    assert!(wire[8].to_string().contains(b) && wire[8].to_string().contains("picked second"));
     assert!(
-        wire[7]["messages"].to_string().contains("web_fetch"),
+        wire[8]["messages"].to_string().contains("web_fetch"),
         "model must know which reader to request"
     );
     // A tool guide may mention the field by name. Only count data, not its XML schema.
-    assert!(wire[8]["messages"][1]["content"].as_str().unwrap().contains("\"webProgress\":"));
-    assert!(result(&wire[8]).get("webProgress").is_none());
-    assert!(!wire[10].to_string().contains("picked second"));
-    let final_context = wire[12].to_string();
+    assert!(wire[9]["messages"][1]["content"].as_str().unwrap().contains("\"webProgress\":"));
+    assert!(result(&wire[9]).get("webProgress").is_none());
+    assert!(offered(&wire[9], "web_fetch"));
+    assert!(!offered(&wire[9], "web_search"));
+    assert!(offered(&wire[11], "web_search"));
+    assert!(!wire[11].to_string().contains("picked second"));
+    let final_context = wire[13].to_string();
+    assert!(final_context.contains("verified facts with citations"));
+    assert!(final_context.contains("compare evidence"));
+    assert!(wire[2]["tools"][0]["function"]["parameters"]["required"].as_array().unwrap().contains(&json!("expected_output")));
     for part in [
         "first actual evidence",
         "second actual evidence",
@@ -4001,11 +4029,11 @@ async fn working_card_routes_real_model_requests_without_replaying_old_data() {
         .iter()
         .filter(|item| item.preview.name == "update_memory")
         .collect();
-    assert_eq!(cards.len(), 4);
-    assert_eq!(cards[0].status, "error");
+    assert_eq!(cards.len(), 5);
+    assert_eq!(cards[1].status, "error");
     assert_eq!(
-        serde_json::from_str::<Value>(&cards[3].output).unwrap()["step"],
-        3
+        serde_json::from_str::<Value>(&cards[4].output).unwrap()["step"],
+        4
     );
     assert!(reply
         .activities
@@ -4029,6 +4057,7 @@ async fn working_card_continue_reads_selected_second_source_and_keeps_card() {
     let (endpoint, requests) = server(vec![
         tool("read_prompt_document", json!({"item":"analysis"})),
         tool("read_tool_catalog", json!({"branch":"web"})),
+        initial_web_plan(),
         tool(
             "read_tool_guide",
             json!({"branch":"web","tool":"web_search"}),
@@ -4046,7 +4075,7 @@ async fn working_card_continue_reads_selected_second_source_and_keeps_card() {
         if let AgentUpdate::Activities(items) = event {
             if items
                 .last()
-                .is_some_and(|a| a.preview.name == "update_memory")
+                .is_some_and(|a| a.preview.name == "update_memory" && a.preview.web_source.is_some())
             {
                 tx.send(items).unwrap();
                 stop.cancel_session(&access, "main", "s", Some("stop-card"));
@@ -4071,7 +4100,7 @@ async fn working_card_continue_reads_selected_second_source_and_keeps_card() {
         )
         .await;
     assert_eq!(stopped.err().unwrap().code, "cancelled");
-    assert_eq!(requests.join().unwrap().len(), 5);
+    assert_eq!(requests.join().unwrap().len(), 6);
     let items = rx.try_recv().unwrap();
     let attempts = [
         json!({"role":"assistant","id":"paused","interrupted":true,"requestId":"stop-card","activities":items}),
@@ -4118,7 +4147,7 @@ async fn working_card_continue_reads_selected_second_source_and_keeps_card() {
         .activities
         .iter()
         .any(|a| a.preview.name == "update_memory"
-            && serde_json::from_str::<Value>(&a.output).unwrap()["step"] == 2));
+            && serde_json::from_str::<Value>(&a.output).unwrap()["step"] == 3));
 }
 
 #[test]
@@ -4244,6 +4273,7 @@ async fn working_card_recheck_uses_prior_claim_and_new_evidence_only() {
             "read_tool_catalog",
             json!({"branch":"web","verification":"recheck"}),
         ),
+        initial_web_plan(),
         tool(
             "read_tool_guide",
             json!({"branch":"web","tool":"web_fetch"}),
@@ -4275,11 +4305,11 @@ async fn working_card_recheck_uses_prior_claim_and_new_evidence_only() {
         .await
         .unwrap();
     let wire = requests.join().unwrap();
-    assert_eq!(result(&wire[2])["verification"], "recheck");
-    assert!(wire[6].to_string().contains("Old claim, value 42"));
-    assert!(wire[6].to_string().contains("first actual evidence"));
-    assert!(!wire[6].to_string().contains("stale activity"));
-    assert!(wire[5].to_string().contains("INVALID_ARGUMENT"));
+    assert_eq!(result(&wire[3])["verification"], "recheck");
+    assert!(wire[7].to_string().contains("Old claim, value 42"));
+    assert!(wire[7].to_string().contains("first actual evidence"));
+    assert!(!wire[7].to_string().contains("stale activity"));
+    assert!(wire[6].to_string().contains("INVALID_ARGUMENT"));
     assert!(!reply
         .activities
         .iter()

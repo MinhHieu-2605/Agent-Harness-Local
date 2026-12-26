@@ -155,12 +155,13 @@ fn partial_state_saves_merge_selections_and_settings() {
     assert_eq!(state["activeProjectId"], "p-1");
 }
 #[test]
-fn custom_diff_colors_persist_and_can_return_to_theme_defaults() {
+fn custom_code_colors_persist_and_can_return_to_theme_defaults() {
     let temp = Temp::new();
     let store = temp.store();
-    store.save_state(json!({"settings":{"diffAddColor":"#216BC8","diffRemoveColor":"#D51BC0"}})).unwrap();
+    store.save_state(json!({"settings":{"diffAddColor":"#216BC8","diffRemoveColor":"#D51BC0","xmlTagColor":"#09A0BC"}})).unwrap();
     assert!(store.save_state(json!({"settings":{"diffAddColor":"red"}})).is_err());
     assert!(store.save_state(json!({"settings":{"diffRemoveColor":"#00ff0080"}})).is_err());
+    assert!(store.save_state(json!({"settings":{"xmlTagColor":"red"}})).is_err());
     drop(store);
 
     let store = temp.store();
@@ -168,6 +169,11 @@ fn custom_diff_colors_persist_and_can_return_to_theme_defaults() {
     store.save_state(json!({"settings":{"diffAddColor":null}})).unwrap();
     let settings = &store.bootstrap().unwrap()["settings"];
     assert!(settings["diffAddColor"].is_null());
+    assert_eq!(settings["diffRemoveColor"], "#D51BC0");
+    assert_eq!(settings["xmlTagColor"], "#09A0BC");
+    store.save_state(json!({"settings":{"xmlTagColor":null}})).unwrap();
+    let settings = &store.bootstrap().unwrap()["settings"];
+    assert!(settings["xmlTagColor"].is_null());
     assert_eq!(settings["diffRemoveColor"], "#D51BC0");
 }
 

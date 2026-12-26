@@ -31,6 +31,7 @@ export function normalizeAppearance(value: unknown): AppearancePreferences {
     lightPalette: normalizePalette(data.lightPalette),
     darkPalette: normalizePalette(data.darkPalette),
     diffAddColor:normalizeDiffColor(data.diffAddColor), diffRemoveColor:normalizeDiffColor(data.diffRemoveColor),
+    xmlTagColor: normalizeDiffColor(data.xmlTagColor),
     motion:data.motion==='full'||data.motion==='reduced'||data.motion==='off'?data.motion:DEFAULT_APPEARANCE.motion,
     frameRate:data.frameRate===30||data.frameRate===60||data.frameRate===120?data.frameRate:DEFAULT_APPEARANCE.frameRate,
     theme: ['light','dark','system','scheduled'].includes(String(data.theme)) ? data.theme as AppearancePreferences['theme'] : 'dark',

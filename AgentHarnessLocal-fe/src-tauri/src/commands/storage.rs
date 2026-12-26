@@ -156,6 +156,7 @@ pub(super) async fn storage_save_state(
             "sshBackground",
             "diffAddColor",
             "diffRemoveColor",
+            "xmlTagColor",
         ]
         .iter()
         .any(|key| settings.get(*key).is_some())

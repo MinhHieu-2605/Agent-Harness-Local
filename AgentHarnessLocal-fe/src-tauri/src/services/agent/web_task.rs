@@ -447,7 +447,7 @@ impl WebTask {
         if self.reminded.len() >= MAX_REMINDERS { return false; }
         self.correcting = true;
         turns[0].discovered_tools.clear();
-        let reminder = "The draft failed the source check. Answer briefly in the user's language from the page text. Start with the exact Markdown link from webProgress.citationLinks for the page you use. Copy links verbatim. If evidence is missing, state the gap. No other URLs or tool calls.";
+        let reminder = "The draft failed the source check. Preserve the requested scope, depth and format. Answer in the user's language from the page text. Start with the exact Markdown link from webProgress.citationLinks for the page you use. Copy links verbatim. If evidence is missing, state the gap. No other URLs or tool calls.";
         self.queue("web_cite", WebReminder::InvalidCitation(reminder.into()))
     }
 }

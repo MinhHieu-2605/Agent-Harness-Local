@@ -10,6 +10,12 @@ pub(super) struct Card {
     pub summary: String,
     pub next_action: String,
     pub refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub expected_output: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub missing: String,
 }
 
 #[derive(Clone, Default)]
@@ -23,16 +29,22 @@ impl WorkingMemory {
         &mut self,
         input: &Value,
         known: impl Fn(&str) -> bool,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), String> {
+        const FIELDS: &[&str] = &["summary", "next_action", "refs", "plan", "expected_output", "missing"];
+        if let Some(field) = input.as_object().and_then(|obj| obj.keys().find(|key| !FIELDS.contains(&key.as_str()))) {
+            // Keep arbitrary argument keys bounded and printable in the model retry.
+            let label = field.chars().take(48).filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect::<String>();
+            return Err(format!("Remove unsupported field {label:?}. Call update_memory once with summary, next_action and refs. Optional fields: plan, expected_output, missing."));
+        }
         let mut card: Card = serde_json::from_value(input.clone())
-            .map_err(|_| "Send exactly summary, next_action and refs (array of IDs).")?;
+            .map_err(|_| "Send summary, next_action and refs. Use a list of strings for plan and text for expected_output and missing.")?;
         for (value, limit) in [(&mut card.summary, 400), (&mut card.next_action, 220)] {
             *value = value.trim().to_owned();
             if value.is_empty()
                 || value.chars().count() > limit
                 || value.chars().any(char::is_control)
             {
-                return Err("Use short, non-empty single lines for summary and next_action.");
+                return Err("Use short, non-empty single lines for summary and next_action.".into());
             }
         }
         if card.refs.len() > 6
@@ -42,7 +54,29 @@ impl WorkingMemory {
                 .enumerate()
                 .any(|(i, id)| card.refs[..i].contains(id) || !known(id))
         {
-            return Err("Select up to six distinct IDs present in the supplied references.");
+            return Err("Select up to six distinct IDs present in the supplied references.".into());
+        }
+        if input.get("plan").is_none() {
+            card.plan.clone_from(&self.card.plan);
+        }
+        if input.get("expected_output").is_none() {
+            card.expected_output.clone_from(&self.card.expected_output);
+        }
+        if card.plan.len() > 8
+            || card.plan.iter().any(|step| {
+                step.trim().is_empty()
+                    || step.chars().count() > 180
+                    || step.chars().any(char::is_control)
+            })
+            || card.expected_output.chars().count() > 400
+            || card.missing.chars().count() > 300
+        {
+            return Err("Use up to 8 short plan steps, expected_output up to 400 characters and missing up to 300.".into());
+        }
+        if card.plan.is_empty() != card.expected_output.trim().is_empty()
+            || (!self.card.plan.is_empty() && card.plan.is_empty())
+        {
+            return Err("Keep a nonempty plan and expected_output together.".into());
         }
         self.card = card;
         self.step += 1;
@@ -75,5 +109,23 @@ mod tests {
             assert_eq!(task.step, 1);
             assert_eq!(json!(task.card), valid);
         }
+    }
+
+    #[test]
+    fn plan_survives_updates_and_rejects_partial_replacement() {
+        let mut task = WorkingMemory::default();
+        let mut input = json!({"summary":"scope","next_action":"search","refs":[],
+            "plan":["search","read"],"expected_output":"timeline"});
+        task.replace(&input, |_| false).unwrap();
+        task.replace(
+            &json!({"summary":"found","next_action":"read","refs":["S1"]}),
+            |id| id == "S1",
+        )
+        .unwrap();
+        assert_eq!(task.card.plan, ["search", "read"]);
+        assert_eq!(task.card.expected_output, "timeline");
+        input["plan"] = json!([]);
+        assert!(task.replace(&input, |_| false).is_err());
+        assert_eq!(task.step, 2);
     }
 }

@@ -298,10 +298,10 @@ impl Store {
                 }
             }
         }
-        for key in ["diffAddColor", "diffRemoveColor"] {
+        for key in ["diffAddColor", "diffRemoveColor", "xmlTagColor"] {
             if let Some(value) = state.get("settings").and_then(|settings| settings.get(key)) {
                 if !value.is_null() && !valid_hex_color(value) {
-                    return Err("Invalid code change color".into());
+                    return Err("Invalid code color".into());
                 }
             }
         }

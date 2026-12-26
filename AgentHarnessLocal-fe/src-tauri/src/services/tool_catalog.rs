@@ -310,12 +310,15 @@ pub(super) fn definitions() -> Vec<Value> {
     [
         ("read_prompt_document","Call with item=analysis first to check a previous answer, confirm a fact, research the web or work on a project. Use other guides only as needed.",json!({"item":{"type":"string","enum":["analysis","mode","project","approval"]}})),
         ("check_environment","Check session mode, project, approval, and document validation.",json!({})),
-        ("update_memory","Replace the current task card. Summarize observed work and choose the next action. Keep only useful reference IDs from the supplied data.",json!({
+        ("update_memory","Plan the web task or update progress. Include plan and expected_output on the first card. Omit unchanged plan fields later.",json!({
             "summary":{"type":"string","minLength":1,"maxLength":400},
             "next_action":{"type":"string","minLength":1,"maxLength":220},
+            "plan":{"type":"array","items":{"type":"string","maxLength":180},"minItems":1,"maxItems":8},
+            "expected_output":{"type":"string","maxLength":400},
+            "missing":{"type":"string","maxLength":300},
             "refs":{"type":"array","items":{"type":"string"},"maxItems":6}
         })),
-        ("read_skill","Open a web-research guide or example. Pass skill and section from web-tool-index.md.",skill::parameters()),
+        ("read_skill","Open one web workflow, source guide, domain skill or example. Use the skill and section pair from skillCatalog.",skill::parameters()),
         ("read_tool_guide","Read the chosen tool guide before first use.",json!({"branch":branch,"tool":{"type":"string"}})),
         ("read_tool_catalog","Choose web for public information or code for project work in either mode.",json!({
             "branch":branch,
@@ -324,7 +327,7 @@ pub(super) fn definitions() -> Vec<Value> {
         })),
     ].into_iter().map(|(name,description,properties)| {
         let required: Vec<_> = properties.as_object().unwrap().keys()
-            .filter(|key| key.as_str() != "verification").collect();
+            .filter(|key| !matches!(key.as_str(), "verification" | "plan" | "expected_output" | "missing")).collect();
         json!({"name":name,"description":description,"strict":false,
             "parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
     }).collect()
@@ -332,22 +335,22 @@ pub(super) fn definitions() -> Vec<Value> {
 
 fn guide(branch: &str, tool: &str) -> Option<&'static str> {
     match (branch, tool) {
-        ("code", "code_mode") => prompt!("code/tools/code-mode"),
-        ("code", "copy_file") => prompt!("code/tools/copy-file"),
-        ("code", "create_directory") => prompt!("code/tools/create-directory"),
-        ("code", "delete_file") => prompt!("code/tools/delete-file"),
-        ("code", "edit_file") => prompt!("code/tools/edit-file"),
-        ("code", "list_files") => prompt!("code/tools/list-files"),
-        ("code", "read_file") => prompt!("code/tools/read-file"),
-        ("code", "record_intent") => prompt!("code/tools/record-intent"),
-        ("code", "run_command") => prompt!("code/tools/run-command"),
-        ("code", "search_files") => prompt!("code/tools/search-files"),
-        ("code", "write_file") => prompt!("code/tools/write-file"),
-        ("web", "web_api") => prompt!("web/tools/web-api"),
-        ("web", "web_browser") => prompt!("web/tools/web-browser"),
-        ("web", "web_fetch") => prompt!("web/tools/web-fetch"),
-        ("web", "web_inspect") => prompt!("web/tools/web-inspect"),
-        ("web", "web_search") => prompt!("web/tools/web-search"),
+        ("code", "code_mode") => prompt!("tools/code/code-mode"),
+        ("code", "copy_file") => prompt!("tools/code/copy-file"),
+        ("code", "create_directory") => prompt!("tools/code/create-directory"),
+        ("code", "delete_file") => prompt!("tools/code/delete-file"),
+        ("code", "edit_file") => prompt!("tools/code/edit-file"),
+        ("code", "list_files") => prompt!("tools/code/list-files"),
+        ("code", "read_file") => prompt!("tools/code/read-file"),
+        ("code", "record_intent") => prompt!("tools/code/record-intent"),
+        ("code", "run_command") => prompt!("tools/code/run-command"),
+        ("code", "search_files") => prompt!("tools/code/search-files"),
+        ("code", "write_file") => prompt!("tools/code/write-file"),
+        ("web", "web_api") => prompt!("tools/web/web-api"),
+        ("web", "web_browser") => prompt!("tools/web/web-browser"),
+        ("web", "web_fetch") => prompt!("tools/web/web-fetch"),
+        ("web", "web_inspect") => prompt!("tools/web/web-inspect"),
+        ("web", "web_search") => prompt!("tools/web/web-search"),
         _ => None,
     }
 }
@@ -368,9 +371,9 @@ fn valid(name: &str, args: &Value) -> bool {
 
 fn index(branch: &str, allowed: impl Fn(&str) -> bool) -> Option<String> {
     let raw = if branch == "web" {
-        prompt!("web/web-tool-index")
+        prompt!("tools/web-tool-index")
     } else {
-        prompt!("code/code-tool-index")
+        prompt!("tools/code-tool-index")
     };
     let mut contents = raw.filter(|xml| valid_xml(xml, false))?.to_owned();
     let mut cursor = 0;
@@ -418,6 +421,12 @@ pub(super) fn document_lookup(name: &str, args: &Value, allowed: impl Fn(&str) -
     let mut result = json!({"status":"succeeded","operation":name,"branch":branch});
     let (path, contents) = if name == "read_tool_catalog" {
         if branch == "web" {
+            let Some(guide) = prompt!("tools/web-research").filter(|xml| valid_xml(xml, false)) else {
+                return failure(name, "INTERNAL", &[], "The web research guide could not be loaded.");
+            };
+            result["researchGuide"] = json!({
+                "name": "web-research.md", "path": "tools/web-research.md", "content": guide
+            });
             if let Some(index) = skill::index() {
                 result["skillCatalog"] = json!(index);
             }
@@ -426,7 +435,7 @@ pub(super) fn document_lookup(name: &str, args: &Value, allowed: impl Fn(&str) -
             result["verification"] = mode.clone();
         }
         (
-            format!("{branch}/{branch}-tool-index.md"),
+            format!("tools/{branch}-tool-index.md"),
             index(branch, &allowed),
         )
     } else {
@@ -449,7 +458,7 @@ pub(super) fn document_lookup(name: &str, args: &Value, allowed: impl Fn(&str) -
         }
         result["tool"] = json!(tool);
         (
-            format!("{branch}/tools/{}.md", tool.replace('_', "-")),
+            format!("tools/{branch}/{}.md", tool.replace('_', "-")),
             Some(content.to_owned()),
         )
     };
@@ -473,7 +482,7 @@ pub(super) struct CatalogSession {
 
 impl CatalogSession {
     pub(super) fn request(&mut self, name: &str, args: &Value, prompt: &TurnPrompt) -> Value {
-        // Only the runner can open a write window, after real web results.
+        // Only the runner can open a write window, for planning or after real web results.
         if name == "update_memory" {
             return failure(name, "NOT_AVAILABLE", &[], "Wait for the next memory checkpoint.");
         }
@@ -500,6 +509,7 @@ impl CatalogSession {
             if !self.documents.insert(path.to_owned()) {
                 result.as_object_mut().unwrap().remove("document");
                 result.as_object_mut().unwrap().remove("skillCatalog");
+                result.as_object_mut().unwrap().remove("researchGuide");
                 result["status"] = json!("already_read");
             }
         }
@@ -508,8 +518,8 @@ impl CatalogSession {
 
     pub(super) fn reset_mode(&mut self) {
         self.documents.remove("modes/code-mode.md");
-        self.documents.remove("code/code-tool-index.md");
-        self.documents.remove("code/tools/code-mode.md");
+        self.documents.remove("tools/code-tool-index.md");
+        self.documents.remove("tools/code/code-mode.md");
     }
 }
 
@@ -632,7 +642,7 @@ mod tests {
                     document_lookup("read_tool_catalog", &json!({"branch":branch}), |tool| {
                         code || tool != "code_mode"
                     });
-                assert_eq!(response["document"]["path"], format!("{branch}/{branch}-tool-index.md"));
+                assert_eq!(response["document"]["path"], format!("tools/{branch}-tool-index.md"));
                 let index = response["document"]["content"].as_str().unwrap();
                 for tag in index.split("<tool name=\"").skip(1) {
                     let name = tag.split('"').next().unwrap();
@@ -642,7 +652,7 @@ mod tests {
                         |tool| code || tool != "code_mode",
                     );
                     let file = tag.split_once("file=\"./").unwrap().1.split('"').next().unwrap();
-                    assert_eq!(detail["document"]["path"], format!("{branch}/{file}"));
+                    assert_eq!(detail["document"]["path"], format!("tools/{file}"));
                     assert!(detail["document"]["content"]
                         .as_str()
                         .unwrap()

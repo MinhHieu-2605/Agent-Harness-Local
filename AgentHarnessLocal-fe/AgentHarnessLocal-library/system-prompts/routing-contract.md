@@ -66,13 +66,14 @@
       <parameter name="branch" values="web code" required="true">Tool branch.</parameter>
       <parameter name="verification" values="recheck independent" required="false">Web only. Recheck a prior claim or require a different site. Omit for ordinary research.</parameter>
     </parameters>
-    <route branch="web" file="web/web-tool-index.md"/>
-    <route branch="code" file="code/code-tool-index.md"/>
+    <route branch="web" file="tools/web-tool-index.md"/>
+    <research_guide file="tools/web-research.md" field="researchGuide">A successful web catalog also returns researchGuide with the name, path, and content of the research guide.</research_guide>
+    <route branch="code" file="tools/code-tool-index.md"/>
     <call_format>{"name":"read_tool_catalog","arguments":{"branch":"{branch}"}}</call_format>
     <response_format>
       Success:
       {"status":"succeeded","operation":"read_tool_catalog","branch":"web",
-       "document":{"name":"web-tool-index.md","path":"web/web-tool-index.md","content":"{document content}"}}
+       "document":{"name":"web-tool-index.md","path":"tools/web-tool-index.md","content":"{document content}"}}
 
       Error:
       {"status":"error","operation":"read_tool_catalog","code":"INVALID_ARGUMENT",
@@ -85,8 +86,11 @@
   </operation>
 
   <operation name="update_memory">
-    <purpose>Replace the current handoff card when requested after web results. Never store private reasoning or invent reference IDs.</purpose>
+    <purpose>Plan the output before research. Update the card after each web result or parallel batch. Never store private reasoning or invent reference IDs.</purpose>
     <parameters>
+      <parameter name="plan" type="array" required="false" maxItems="8">Ordered steps. Required on the first planning card.</parameter>
+      <parameter name="expected_output" type="string" required="false" maxLength="400">Required when planning. Retained across updates.</parameter>
+      <parameter name="missing" type="string" required="false" maxLength="300"/>
       <parameter name="summary" type="string" required="true" maxLength="400"/>
       <parameter name="next_action" type="string" required="true" maxLength="220"/>
       <parameter name="refs" type="array" required="true" maxItems="6">Use supplied IDs only. May be empty.</parameter>
@@ -96,12 +100,12 @@
   </operation>
 
   <operation name="read_skill">
-    <purpose>Read the declaration in web-tool-index.md. To open a guide, provide both skill and section.</purpose>
+    <purpose>Use an exact skill and section pair from skillCatalog.</purpose>
     <parameters>
-      <parameter name="skill" values="web-research" required="true"/>
-      <parameter name="section" values="search-strategy source-selection content-extraction verification citation error-recovery news" required="true"/>
+      <parameter name="skill" values="web-research web-sources" required="true"/>
+      <parameter name="section" values="workflow domains examples wikipedia digital-library textbooks scholarly-indexes scholarly-research official-data technical-docs news" required="true"/>
     </parameters>
-    <call_format>{"name":"read_skill","arguments":{"skill":"web-research","section":"verification"}}</call_format>
+    <call_format>{"name":"read_skill","arguments":{"skill":"web-research","section":"workflow"}}</call_format>
     <response_format>On success read document.content. Reuse already_read documents within the turn. For errors follow correction.</response_format>
     <error_handling>INVALID_ARGUMENT, NOT_AVAILABLE, UNKNOWN_DOCUMENT</error_handling>
   </operation>
@@ -117,7 +121,7 @@
     <response_format>
       Success:
       {"status":"succeeded","operation":"read_tool_guide","branch":"web","tool":"web_search",
-       "document":{"name":"web-search.md","path":"web/tools/web-search.md","content":"{document content}"}}
+       "document":{"name":"web-search.md","path":"tools/web/web-search.md","content":"{document content}"}}
 
       Unknown document:
       {"status":"error","operation":"read_tool_guide","code":"UNKNOWN_DOCUMENT",

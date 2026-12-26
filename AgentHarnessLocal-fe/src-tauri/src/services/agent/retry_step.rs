@@ -208,7 +208,7 @@ impl RetryStep {
             return format!("A source URL is saved. Do not search again. Call only {name} with these exact arguments: {args}. Wait for its result.");
         }
         match self {
-            Self::Memory => "Only call update_memory with summary, next_action and supplied reference IDs in refs.",
+            Self::Memory => "Call update_memory with summary, next_action and refs. On the planning step include plan and expected_output. Keep the current goal and use only supplied IDs.",
             Self::ChooseArticle => "Choose one relevant article. Call web_fetch with its exact URL from articles. Do not cite a title as evidence.",
             Self::Cite => "Answer the original question from the supplied page text. Cite [title](URL) with the exact URL from readUrls. If evidence is missing, state what is unverified and link the page checked. No tool calls.",
             Self::CiteArticles => "Answer the original question from the supplied page text. Copy a matching Markdown link from webProgress.citationLinks exactly. Check the requested period against publishedAt when available. If evidence is missing, state what is unverified and link the page checked. No tool calls.",

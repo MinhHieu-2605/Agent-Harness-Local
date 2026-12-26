@@ -57,10 +57,13 @@ test('Language menu uses app popover styling and marks the selected language',as
 
 test('Diff colors accept only HEX RGB and fall back independently to the theme', async () => {
  const {normalizeAppearance} = await server.ssrLoadModule('/src/core/utils/appearance.util.ts');
- const preferences = normalizeAppearance({diffAddColor:'#216BC8', diffRemoveColor:'var(--color-danger)'});
+ const preferences = normalizeAppearance({diffAddColor:'#216BC8', diffRemoveColor:'var(--color-danger)', xmlTagColor:'#09A0BC'});
  assert.equal(preferences.diffAddColor, '#216bc8');
  assert.equal(preferences.diffRemoveColor, null);
  assert.equal(normalizeAppearance({}).diffAddColor, null);
+ assert.equal(preferences.xmlTagColor, '#09a0bc');
+ assert.equal(normalizeAppearance({}).xmlTagColor, null);
+ assert.equal(normalizeAppearance({xmlTagColor:'red'}).xmlTagColor, null);
 });
 
 test('Custom UI colors validate independently by mode and preserve readable text', async () => {
@@ -85,12 +88,17 @@ test('Personalization renders both color controls, reset, and the shared diff pr
  const {renderToStaticMarkup} = await import('react-dom/server');
  const {PersonalizationSettings} = await server.ssrLoadModule('/src/components/shared/PersonalizationSettings.tsx');
  const html = renderToStaticMarkup(createElement(PersonalizationSettings, {
-  colors:{diffAddColor:'#216bc8', diffRemoveColor:null, lightPalette:null, darkPalette:null},ready:true,error:'',onChange:()=>{},
+  colors:{diffAddColor:'#216bc8', diffRemoveColor:null, xmlTagColor:'#09a0bc', lightPalette:null, darkPalette:null},ready:true,error:'',onChange:()=>{},
  }));
  assert.doesNotMatch(html, /<input[^>]*type="color"/);
  assert.match(html, /<button[^>]*class="diff-color-swatch"[^>]*aria-haspopup="dialog"[^>]*aria-label="Choose color for added lines"/);
  assert.match(html, /aria-label="Hex color for removed lines"/);
  assert.match(html, /Reset diff colors/);
+ assert.match(html, /Choose color for XML tags/);
+ assert.match(html, /aria-label="Hex color for XML tags"[^>]*value="#09a0bc"/);
+ assert.match(html, /class="xml-color-section"[^>]*>.*class="xml-color-controls".*class="xml-color-preview".*class="xml-color-actions".*Reset XML color/s);
+ assert.match(html, /class="hljs-name">runtime_environment<\/span>/);
+ assert.match(html, /class="hljs-attr">name<\/span>/);
  assert.match(html, /Choose background color/);
  assert.match(html, /Choose primary color/);
  assert.match(html, /Choose accent color/);
