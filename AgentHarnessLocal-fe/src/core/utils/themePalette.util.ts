@@ -24,10 +24,23 @@ export function contrastRatio(first: string, second: string) {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-function mix(base: string, color: string, amount: number) {
+export function mixPaletteColor(base: string, color: string, amount: number) {
   const target = channels(color);
   return '#' + channels(base).map((channel, index) =>
     Math.round(channel + (target[index] - channel) * amount).toString(16).padStart(2, '0')).join('');
+}
+
+export function readableOnBackground(color: string, background: string) {
+  if (contrastRatio(color, background) >= MIN_CONTRAST) return color;
+  const target = foreground(background);
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 12; step++) {
+    const mid = (low + high) / 2;
+    if (contrastRatio(mixPaletteColor(color, target, mid), background) >= MIN_CONTRAST) high = mid;
+    else low = mid;
+  }
+  return mixPaletteColor(color, target, high);
 }
 
 function foreground(background: string) {
@@ -43,37 +56,37 @@ export function buildPalette({background, primary, accent}: ThemePalette) {
   const dark = text === WHITE;
   const backdrop = dark ? BLACK : WHITE;
   const flat = (amount: number) => {
-    const sample = mix(background, text, amount);
-    return contrastRatio(sample, text) >= MIN_CONTRAST ? sample : mix(background, backdrop, amount);
+    const sample = mixPaletteColor(background, text, amount);
+    return contrastRatio(sample, text) >= MIN_CONTRAST ? sample : mixPaletteColor(background, backdrop, amount);
   };
-  const sidebar = mix(background, backdrop, 0.13);
+  const sidebar = mixPaletteColor(background, backdrop, 0.13);
   const panel = flat(0.05);
   const composer = flat(0.08);
   const hover = flat(0.11);
   const surfaces = [background, sidebar, panel, composer, hover];
   const readable = (color: string) => {
     for (let amount = 0; amount < 1; amount += 0.1) {
-      const sample = mix(color, text, amount);
+      const sample = mixPaletteColor(color, text, amount);
       if (surfaces.every(surface => contrastRatio(sample, surface) >= MIN_CONTRAST)) return sample;
     }
     return text;
   };
-  const activeSample = mix(sidebar, primary, 0.25);
+  const activeSample = mixPaletteColor(sidebar, primary, 0.25);
   const active = contrastRatio(activeSample, text) >= MIN_CONTRAST ? activeSample : hover;
-  const selection = mix(background, primary, 0.45);
+  const selection = mixPaletteColor(background, primary, 0.45);
   const primaryText = foreground(primary);
-  const primaryHover = mix(primary, primaryText === WHITE ? BLACK : WHITE, 0.13);
+  const primaryHover = mixPaletteColor(primary, primaryText === WHITE ? BLACK : WHITE, 0.13);
 
   return {
     '--color-bg': background,
     '--color-sidebar': sidebar,
-    '--color-navigation-bg': mix(background, backdrop, 0.24),
+    '--color-navigation-bg': mixPaletteColor(background, backdrop, 0.24),
     '--color-surface-raised': panel,
     '--color-composer-bg': composer,
     '--color-border': flat(0.24),
     '--color-hover': hover,
     '--color-text': text,
-    '--color-secondary': readable(mix(background, text, 0.76)),
+    '--color-secondary': readable(mixPaletteColor(background, text, 0.76)),
     '--color-navigation-icon': text,
     '--color-accent': primary,
     '--color-accent-text': readable(primary),

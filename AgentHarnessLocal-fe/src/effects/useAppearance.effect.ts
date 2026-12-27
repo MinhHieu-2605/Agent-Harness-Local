@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import type { AppearancePreferences } from '../config/appearance.config';
 import { PALETTE_KEYS, THEME_CLOCK_INTERVAL_MS } from '../config/appearance.config';
 import { resolveTheme } from '../core/utils/appearance.util';
+import { memoryContrastProperties } from './memoryContrast.effect';
 import { buildPalette, paletteScheme } from '../core/utils/themePalette.util';
 
 export function useAppearanceEffect(preferences: AppearancePreferences) {
@@ -31,6 +32,9 @@ export function useAppearanceEffect(preferences: AppearancePreferences) {
       for (const [token, value] of Object.entries(appliedTokens)) root.style.setProperty(token, value);
       root.dataset.theme = palette ? paletteScheme(palette.background) : mode;
       if (palette) root.dataset.themePalette = Object.values(palette).join('/');
+      const memoryColors = memoryContrastProperties(root, preferences);
+      for (const [token, value] of Object.entries(memoryColors)) root.style.setProperty(token, value);
+      Object.assign(appliedTokens, memoryColors);
       root.lang = preferences.language;
     };
     const refresh=()=>{

@@ -285,6 +285,11 @@ impl Store {
             }) {
                 return Err("Invalid memory overlay preference".into());
             }
+            if ["memoryStoreAutoContrast", "executionMemoryAutoContrast"].iter().any(|key| {
+                settings.get(*key).is_some_and(|value| !value.is_boolean())
+            }) {
+                return Err("Invalid memory contrast preference".into());
+            }
             if ["memoryStoreJsonFormat", "executionMemoryJsonFormat"].iter().any(|key| {
                 settings.get(*key).is_some_and(|value| !matches!(value.as_str(), Some("raw" | "pretty")))
             }) {

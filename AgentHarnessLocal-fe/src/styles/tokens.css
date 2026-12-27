@@ -33,6 +33,8 @@
   --color-memory-store-after: #B88BE9;
   --color-memory-execution-before: #FF817A;
   --color-memory-execution-after: #96DBCE;
+  --memory-before-opacity: 22%;
+  --memory-after-opacity: 34%;
   --color-diff-add-mark: var(--custom-diff-add, var(--color-code-number));
   --color-diff-remove-mark: var(--custom-diff-remove, var(--color-danger));
   --color-diff-add-bg: color-mix(in srgb, var(--color-diff-add-mark) 9%, transparent);

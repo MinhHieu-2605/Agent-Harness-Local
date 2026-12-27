@@ -1,7 +1,6 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Xem trước bằng khung diff đang dùng trong chat ===
 import {useEffect, useId, useState, type ReactNode} from 'react';
 import type {AppearancePreferences, PersonalizationColors, PalettePreferences} from '../../config/appearance.config';
-import {DEFAULT_DIFF_COLORS} from '../../config/appearance.config';
 import {DIFF_COLOR_FIELDS, DIFF_COLOR_PREVIEW, EXECUTION_MEMORY_COLOR_FIELD, EXECUTION_OVERLAY_COLOR_FIELDS, MEMORY_OVERLAY_COLOR_FIELDS, MEMORY_STORE_COLOR_FIELD, XML_COLOR_FIELD} from '../../config/settings.config';
 import {normalizeHexInput} from '../../core/utils/appearance.util';
 import {parseAgentDiff} from '../../core/utils/agentDiff.util';
@@ -16,7 +15,8 @@ import {OptionMenu} from '../ui/OptionMenu';
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: null trả về màu theo giao diện ===
 type OverlayKey = 'memoryOverlay' | 'executionMemoryOverlay';
 type JsonFormatKey = 'memoryStoreJsonFormat' | 'executionMemoryJsonFormat';
-type Preferences = PersonalizationColors & PalettePreferences & Pick<AppearancePreferences, OverlayKey | JsonFormatKey>;
+type ContrastKey = 'memoryStoreAutoContrast' | 'executionMemoryAutoContrast';
+type Preferences = PersonalizationColors & PalettePreferences & Pick<AppearancePreferences, OverlayKey | JsonFormatKey | ContrastKey>;
 interface Props {
   colors: Preferences;
   ready: boolean;
@@ -24,6 +24,10 @@ interface Props {
   onChange: (patch: Partial<Preferences>) => void;
 }
 type Draft = Partial<Record<keyof PersonalizationColors, string>>;
+type PendingColors = Partial<PersonalizationColors>;
+// Keep unconfirmed colors in this renderer when the settings route unmounts.
+let pendingColorEdits: PendingColors = {};
+
 const PREVIEW = parseAgentDiff(DIFF_COLOR_PREVIEW);
 const XML_PREVIEW = `<runtime_environment><mode name="code">enabled</mode>
   <approval_mode>ask</approval_mode>
@@ -58,7 +62,7 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Cho phép sửa HEX từng ký tự ===
   const id = useId();
   const t = useTranslation();
-  const [draft, setDraft] = useState<Draft>({});
+  const [pending, setPending] = useState(pendingColorEdits);
   const [activeField, setActiveField] = useState<Field | null>(null);
   const [themeColors, setThemeColors] = useState<Draft>({});
 
@@ -77,13 +81,17 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
 
 
   // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Chỉ lưu HEX hợp lệ hoặc giá trị mặc định ===
+  function stageColors(patch: PendingColors) {
+    pendingColorEdits = {...pendingColorEdits, ...patch};
+    setPending(pendingColorEdits);
+  }
+
   function changeColor(key: keyof PersonalizationColors, value: string | null) {
-    setDraft(current => ({...current, [key]: undefined}));
-    if (colors[key] !== value) onChange({[key]: value});
+    stageColors({[key]: value === colors[key] ? undefined : value});
   }
 
   function commitHex(key: keyof PersonalizationColors) {
-    const value = draft[key]?.trim();
+    const value = pending[key]?.trim();
     if (value === undefined) return;
     const hex = normalizeHexInput(value);
     if (!value || hex) changeColor(key, hex);
@@ -95,31 +103,29 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
     setActiveField(null);
   }
 
-  function resetColors(fields: Partial<PersonalizationColors>) {
-    setDraft(current => {
-      const next = {...current};
-      for (const key of Object.keys(fields) as (keyof PersonalizationColors)[]) delete next[key];
-      return next;
-    });
-    onChange(fields);
+  function fieldValue(key: keyof PersonalizationColors) {
+    const value = pending[key];
+    if (value === null) return themeColors[key] ?? '';
+    return value ?? colors[key] ?? themeColors[key] ?? '';
   }
 
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Điều khiển màu và xem trước với thành phần dùng chung ===
   function renderField(field: Field) {
     const {key, label, inputLabel, pickerLabel} = field;
     const fieldId = `${id}-${key}`;
-    const value = draft[key] ?? colors[key] ?? themeColors[key] ?? '';
+    const value = fieldValue(key);
+    const staged = pending[key] !== undefined;
     const invalid = !!value.trim() && !normalizeHexInput(value);
     return <div className="diff-color-field" key={key}>
       <label htmlFor={fieldId}>{t(label)}</label>
       <div className="diff-color-inputs">
         <button type="button" className="diff-color-swatch" data-color-key={key} aria-haspopup="dialog"
-          aria-label={t(pickerLabel)}
+          aria-label={t(pickerLabel)} style={staged ? {backgroundColor: normalizeHexInput(value) ?? undefined} : undefined}
           onClick={() => setActiveField(field)} />
         <input id={fieldId} className="ui-input diff-color-hex" value={value}
           aria-label={t(inputLabel)} aria-invalid={invalid} aria-describedby={invalid ? `${fieldId}-error` : undefined}
           spellCheck={false} autoComplete="off" maxLength={7}
-          onChange={event => setDraft(current => ({...current, [key]: event.target.value}))}
+          onChange={event => stageColors({[key]: event.target.value})}
           onBlur={() => commitHex(key)} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
       </div>
       {invalid && <small className="ui-field-error" id={`${fieldId}-error`}>{t('Enter a HEX color such as #216BC8.')}</small>}
@@ -139,12 +145,37 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
     </div>;
   }
 
-  function renderColorSection(label: string, field: Field, preview: ReactNode, resetLabel: string, overlayKey?: OverlayKey) {
+  function renderColorActions(fields: readonly Field[]) {
+    const unconfirmed = fields.filter(({key}) => pending[key] !== undefined);
+    const canApply = unconfirmed.length > 0
+      && unconfirmed.every(({key}) => !pending[key]?.trim() || normalizeHexInput(pending[key] ?? ''));
+
+    function applyColors() {
+      if (!canApply) return;
+      const patch = Object.fromEntries(unconfirmed.map(({key}) => [key, normalizeHexInput(pending[key] ?? '')]));
+      onChange(patch);
+      stageColors(Object.fromEntries(unconfirmed.map(({key}) => [key, undefined])));
+    }
+    return <div className="single-color-actions">
+      <button type="button" className="ui-button"
+        onClick={() => stageColors(Object.fromEntries(fields.map(({key}) => [key, colors[key] === null ? undefined : null])))}
+        disabled={!fields.some(({key}) => colors[key] || pending[key] !== undefined)}>
+        {t('Restore default colors')}
+      </button>
+      <button type="button" className="ui-button ui-button-primary" disabled={!canApply} onClick={applyColors}
+        data-tooltip={unconfirmed.length > 0 ? t('Apply colors') : undefined}>
+        {t(unconfirmed.length > 0 ? 'Unconfirmed colors' : 'Apply colors')}
+      </button>
+    </div>;
+  }
+
+  function renderColorSection(label: string, field: Field, preview: ReactNode, overlayKey?: OverlayKey) {
     const legendId = `${id}-section-${field.key}`;
     const fields = overlayKey === 'memoryOverlay' ? [field, ...MEMORY_OVERLAY_COLOR_FIELDS]
       : overlayKey === 'executionMemoryOverlay' ? [field, ...EXECUTION_OVERLAY_COLOR_FIELDS]
       : [field];
     const formatKey = overlayKey === 'memoryOverlay' ? 'memoryStoreJsonFormat' : 'executionMemoryJsonFormat';
+    const contrastKey = overlayKey === 'memoryOverlay' ? 'memoryStoreAutoContrast' : 'executionMemoryAutoContrast';
     return <section className="single-color-section" aria-labelledby={legendId}>
       <fieldset className="appearance-fieldset appearance-section-divider" disabled={!ready}>
         <legend id={legendId}>{t(label)}</legend>
@@ -167,15 +198,16 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
                 if (value === 'raw' || value === 'pretty') onChange({[formatKey]: value});
               }} />
           </div>
+          <div className="diff-color-field">
+            <label htmlFor={`${legendId}-contrast`}>{t('Text contrast')}</label>
+            <OptionMenu id={`${legendId}-contrast`} label={t('Text contrast')}
+              value={colors[contrastKey] ? 'automatic' : 'chosen'}
+              options={[{value:'automatic', label:t('Automatic contrast')}, {value:'chosen', label:t('Use chosen colors')}]}
+              onChange={value => onChange({[contrastKey]: value === 'automatic'})} />
+          </div>
         </div>}
         <div className="single-color-preview">{preview}</div>
-        <div className="single-color-actions">
-          <button type="button" className="ui-button"
-            onClick={() => resetColors(Object.fromEntries(fields.map(({key}) => [key, null])))}
-            disabled={!fields.some(({key}) => colors[key] || draft[key] !== undefined)}>
-            {t(resetLabel)}
-          </button>
-        </div>
+        {renderColorActions(fields)}
       </fieldset>
     </section>;
   }
@@ -185,21 +217,18 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
     <fieldset className="appearance-fieldset appearance-section-divider" disabled={!ready}>
       <legend>{t('Code change colors')}</legend>
       <div className="diff-color-fields">{DIFF_COLOR_FIELDS.map(renderField)}</div>
-      <button type="button" className="ui-button diff-color-reset" onClick={() => resetColors(DEFAULT_DIFF_COLORS)}
-        disabled={!colors.diffAddColor && !colors.diffRemoveColor && !DIFF_COLOR_FIELDS.some(({key}) => draft[key] !== undefined)}>
-        {t('Reset diff colors')}
-      </button>
+      <section className="diff-color-preview" aria-labelledby={`${id}-preview`}>
+        <h2 id={`${id}-preview`}>{t('Preview changes')}</h2>
+        <AgentDiffView source={DIFF_COLOR_PREVIEW} parsed={PREVIEW} filename="example.ts" />
+      </section>
+      {renderColorActions(DIFF_COLOR_FIELDS)}
     </fieldset>
-    <section className="diff-color-preview" aria-labelledby={`${id}-preview`}>
-      <h2 id={`${id}-preview`}>{t('Preview changes')}</h2>
-      <AgentDiffView source={DIFF_COLOR_PREVIEW} parsed={PREVIEW} filename="example.ts" />
-    </section>
-    {renderColorSection('XML syntax colors', XML_COLOR_FIELD, <XmlCodeView source={XML_PREVIEW} />, 'Reset XML color')}
+    {renderColorSection('XML syntax colors', XML_COLOR_FIELD, <XmlCodeView source={XML_PREVIEW} />)}
     {renderColorSection('Memory store card color', MEMORY_STORE_COLOR_FIELD,
-      renderMemoryPreviews('store', MEMORY_STORE_BEFORE_PREVIEW, MEMORY_STORE_AFTER_PREVIEW), 'Reset card color', 'memoryOverlay')}
+      renderMemoryPreviews('store', MEMORY_STORE_BEFORE_PREVIEW, MEMORY_STORE_AFTER_PREVIEW), 'memoryOverlay')}
     {renderColorSection('Execution memory card color', EXECUTION_MEMORY_COLOR_FIELD,
-      renderMemoryPreviews('execution', EXECUTION_MEMORY_BEFORE_PREVIEW, EXECUTION_MEMORY_AFTER_PREVIEW), 'Reset card color', 'executionMemoryOverlay')}
-    {activeField && <DiffColorDialog key={activeField.key} field={activeField} value={colors[activeField.key] ?? themeColors[activeField.key] ?? null}
+      renderMemoryPreviews('execution', EXECUTION_MEMORY_BEFORE_PREVIEW, EXECUTION_MEMORY_AFTER_PREVIEW), 'executionMemoryOverlay')}
+    {activeField && <DiffColorDialog key={activeField.key} field={activeField} value={normalizeHexInput(fieldValue(activeField.key))}
       onClose={() => setActiveField(null)} onSave={savePickerColor} />}
     {!ready && <p role="status">{t('Loading preferences…')}</p>}
     {error && <p className="ui-field-error" role="alert">{t(error)}</p>}

@@ -208,6 +208,11 @@ fn personalization_colors_persist_and_can_return_to_theme_defaults() {
     let settings = &store.bootstrap().unwrap()["settings"];
     assert_eq!(settings["memoryStoreJsonFormat"], "pretty");
     assert_eq!(settings["executionMemoryJsonFormat"], "raw");
+    store.save_state(json!({"settings":{"memoryStoreAutoContrast":true,"executionMemoryAutoContrast":false}})).unwrap();
+    assert!(store.save_state(json!({"settings":{"executionMemoryAutoContrast":"false"}})).is_err());
+    let settings = &store.bootstrap().unwrap()["settings"];
+    assert_eq!(settings["memoryStoreAutoContrast"], true);
+    assert_eq!(settings["executionMemoryAutoContrast"], false);
 }
 
 #[test]

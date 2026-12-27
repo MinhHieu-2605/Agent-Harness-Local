@@ -73,6 +73,8 @@ test('Diff colors accept only HEX RGB and fall back independently to the theme',
  const defaults = normalizeAppearance({});
  assert.equal(defaults.memoryOverlay, true);
  assert.equal(defaults.executionMemoryOverlay, true);
+ assert.equal(defaults.memoryStoreAutoContrast, true);
+ assert.equal(normalizeAppearance({executionMemoryAutoContrast: false}).executionMemoryAutoContrast, false);
  const overlay = normalizeAppearance({memoryOverlay:false, executionMemoryOverlay:true});
  assert.equal(overlay.memoryOverlay, false);
  assert.equal(overlay.executionMemoryOverlay, true);
@@ -100,24 +102,24 @@ test('Personalization renders both color controls, reset, and the shared diff pr
  const {renderToStaticMarkup} = await import('react-dom/server');
  const {PersonalizationSettings} = await server.ssrLoadModule('/src/components/shared/PersonalizationSettings.tsx');
  const html = renderToStaticMarkup(createElement(PersonalizationSettings, {
-  colors:{diffAddColor:'#216bc8', diffRemoveColor:null, xmlTagColor:'#09a0bc', memoryCardColor:'#7351cd', memoryStoreCardColor:'#216bc8', memoryBeforeColor:'#112233', memoryAfterColor:'#aabbcc', memoryStoreJsonFormat:'raw', executionMemoryJsonFormat:'pretty', memoryOverlay:true, executionMemoryOverlay:false, executionBeforeColor:'#123abc', executionAfterColor:'#ab123c', lightPalette:null, darkPalette:null},ready:true,error:'',onChange:()=>{},
+  colors:{diffAddColor:'#216bc8', diffRemoveColor:null, xmlTagColor:'#09a0bc', memoryCardColor:'#7351cd', memoryStoreCardColor:'#216bc8', memoryBeforeColor:'#112233', memoryAfterColor:'#aabbcc', memoryStoreAutoContrast:true, executionMemoryAutoContrast:false, memoryStoreJsonFormat:'raw', executionMemoryJsonFormat:'pretty', memoryOverlay:true, executionMemoryOverlay:false, executionBeforeColor:'#123abc', executionAfterColor:'#ab123c', lightPalette:null, darkPalette:null},ready:true,error:'',onChange:()=>{},
  }));
  assert.doesNotMatch(html, /<input[^>]*type="color"/);
  assert.match(html, /<button[^>]*class="diff-color-swatch"[^>]*aria-haspopup="dialog"[^>]*aria-label="Choose color for added lines"/);
  assert.match(html, /aria-label="Hex color for removed lines"/);
- assert.match(html, /Reset diff colors/);
+ assert.equal((html.match(/>Restore default colors<\/button>/g) ?? []).length, 5);
  assert.match(html, /Choose color for XML tags/);
  assert.match(html, /aria-label="Hex color for XML tags"[^>]*value="#09a0bc"/);
- assert.match(html, /class="single-color-section"[^>]*>.*class="single-color-controls".*class="single-color-preview".*class="single-color-actions".*Reset XML color/s);
+ assert.match(html, /class="single-color-section"[^>]*>.*class="single-color-controls".*class="single-color-preview".*class="single-color-actions".*Restore default colors/s);
  assert.doesNotMatch(html, /XML preview|Xem trước XML/);
  assert.match(html, /Memory flow overlay/);
- const choices = [...html.matchAll(/class="ui-input option-menu-trigger"[^>]+aria-label="(?:Memory flow overlay|JSON display)"[^>]*><span>([^<]+)<\/span>/g)];
- assert.deepEqual(choices.map(([, choice]) => choice), ['Show overlay', 'Original JSON', 'Hide overlay', 'Formatted JSON']);
+ const choices = [...html.matchAll(/class="ui-input option-menu-trigger"[^>]+aria-label="(?:Memory flow overlay|JSON display|Text contrast)"[^>]*><span>([^<]+)<\/span>/g)];
+ assert.deepEqual(choices.map(([, choice]) => choice), ['Show overlay', 'Original JSON', 'Automatic contrast', 'Hide overlay', 'Formatted JSON', 'Use chosen colors']);
  assert.match(html, /aria-label="Hex color for before overlay"[^>]*value="#123abc"/);
  assert.match(html, /aria-label="Hex color for after overlay"[^>]*value="#ab123c"/);
  assert.match(html, /aria-label="Hex color for before overlay"[^>]*value="#112233"/);
  assert.match(html, /aria-label="Hex color for after overlay"[^>]*value="#aabbcc"/);
- assert.match(html, /Memory store card color<\/legend>.*?Hex color for before overlay.*?Hex color for after overlay.*?memory-display-controls.*?single-color-preview.*?single-color-actions.*?Reset card color/s);
+ assert.match(html, /Memory store card color<\/legend>.*?Hex color for before overlay.*?Hex color for after overlay.*?memory-display-controls.*?single-color-preview.*?single-color-actions.*?Restore default colors/s);
  assert.match(html, /Execution memory card color<\/legend>/);
  assert.match(html, /aria-label="Hex color for memory store cards"[^>]*value="#216bc8"/);
  assert.match(html, /aria-label="Hex color for execution memory cards"[^>]*value="#7351cd"/);
@@ -141,6 +143,9 @@ test('Personalization renders both color controls, reset, and the shared diff pr
  assert.match(html, /Interface preview/);
  assert.equal((html.match(/class="theme-palette-sample"/g) ?? []).length, 3);
  assert.match(html, /Apply colors/);
+ assert.equal((html.match(/class="single-color-actions"><button[^>]*>[^<]+<\/button><button[^>]*disabled=""[^>]*>Apply colors<\/button>/g) ?? []).length, 4);
+ assert.match(html, /Code change colors<\/legend>.*?diff-color-preview.*?single-color-actions.*?Restore default colors/s);
+ assert.equal((html.match(/class="agent-diff-row /g) ?? []).length, 10);
  assert.match(html, /agent-diff-remove/);
  assert.match(html, /agent-diff-add/);
 });
@@ -151,4 +156,13 @@ test('Memory JSON formatting preserves tokens and leaves incomplete JSON untouch
  const expected = '{\n  "n": 9007199254740993,\n  "n": 1,\n  "note": "x, { } :",\n  "refs": []\n}';
  assert.equal(formatMemoryJson(source), expected);
  assert.equal(formatMemoryJson('{unfinished'), '{unfinished');
+});
+
+test('Matching memory text contrast keeps readable colors and corrects difficult colors', async () => {
+ const {readableOnBackground, contrastRatio} = await server.ssrLoadModule('/src/core/utils/themePalette.util.ts');
+ for(const [color, background] of [['#4e9ff2','#54426c'],['#e6a84b','#485e62'],['#c586c0','#485e62'],['#376b28','#e2d0f4']]) {
+  assert.ok(contrastRatio(color, background) < 4.5);
+  assert.ok(contrastRatio(readableOnBackground(color, background), background) >= 4.5);
+ }
+ assert.equal(readableOnBackground('#9cdcfe','#485e62'), '#9cdcfe');
 });

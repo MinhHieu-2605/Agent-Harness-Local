@@ -38,6 +38,8 @@ export function normalizeAppearance(value: unknown): AppearancePreferences {
     memoryAfterColor: normalizeDiffColor(data.memoryAfterColor),
     memoryOverlay: typeof data.memoryOverlay === 'boolean' ? data.memoryOverlay : DEFAULT_APPEARANCE.memoryOverlay,
     executionMemoryOverlay: typeof data.executionMemoryOverlay === 'boolean' ? data.executionMemoryOverlay : DEFAULT_APPEARANCE.executionMemoryOverlay,
+    memoryStoreAutoContrast: typeof data.memoryStoreAutoContrast === 'boolean' ? data.memoryStoreAutoContrast : DEFAULT_APPEARANCE.memoryStoreAutoContrast,
+    executionMemoryAutoContrast: typeof data.executionMemoryAutoContrast === 'boolean' ? data.executionMemoryAutoContrast : DEFAULT_APPEARANCE.executionMemoryAutoContrast,
     memoryStoreJsonFormat: data.memoryStoreJsonFormat === 'pretty' ? 'pretty' : DEFAULT_APPEARANCE.memoryStoreJsonFormat,
     executionMemoryJsonFormat: data.executionMemoryJsonFormat === 'pretty' ? 'pretty' : DEFAULT_APPEARANCE.executionMemoryJsonFormat,
     executionBeforeColor: normalizeDiffColor(data.executionBeforeColor),

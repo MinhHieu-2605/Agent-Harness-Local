@@ -165,6 +165,8 @@ pub(super) async fn storage_save_state(
             "memoryOverlay",
             "executionMemoryOverlay",
             "memoryStoreJsonFormat",
+            "memoryStoreAutoContrast",
+            "executionMemoryAutoContrast",
             "executionMemoryJsonFormat",
             "executionBeforeColor",
             "executionAfterColor",

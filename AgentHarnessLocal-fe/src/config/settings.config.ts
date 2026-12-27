@@ -74,7 +74,15 @@ export const DIFF_COLOR_PALETTE = [
 
 export const DIFF_COLOR_PREVIEW = `--- a/example.ts
 +++ b/example.ts
-@@ -1,1 +1,1 @@
--const title = "Draft";
-+const title = "Published";
+@@ -1,7 +1,7 @@
+ const article = {
+-  title: "Draft",
+-  status: "pending",
+-  summary: "Waiting for a source",
++  title: "Source review",
++  status: "published",
++  summary: "Verified against the source",
+   language: "en",
+ };
+ export { article };
 `;

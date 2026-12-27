@@ -95,7 +95,7 @@ export function ThemePaletteSettings({palettes, ready, onChange}: Props) {
           </span>)}
         </div>
         <div className="theme-palette-actions">
-          <button type="button" className="ui-button" disabled={!saved && !drafts[mode]} onClick={reset}>{t('Reset interface colors')}</button>
+          <button type="button" className="ui-button" disabled={!saved && !drafts[mode]} onClick={reset}>{t('Restore default colors')}</button>
           <button type="submit" className="ui-button ui-button-primary" disabled={!valid || !changed}>{t('Apply colors')}</button>
         </div>
       </fieldset>
