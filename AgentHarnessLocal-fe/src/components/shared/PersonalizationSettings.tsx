@@ -8,6 +8,7 @@ import {useTranslation} from '../../effects/useTranslation.effect';
 import {AgentDiffView} from './AgentDiffView';
 import {DiffColorDialog} from './DiffColorDialog';
 import {ThemePaletteSettings} from './ThemePaletteSettings';
+import {RestoreColorsDialog} from './RestoreColorsDialog';
 import {MemoryCodeView} from './MemoryCodeView';
 import {XmlCodeView} from './XmlCodeView';
 import {OptionMenu} from '../ui/OptionMenu';
@@ -24,9 +25,9 @@ interface Props {
   onChange: (patch: Partial<Preferences>) => void;
 }
 type Draft = Partial<Record<keyof PersonalizationColors, string>>;
-type PendingColors = Partial<PersonalizationColors>;
+type RestoreTarget = {label: string; fields: readonly Field[]};
 // Keep unconfirmed colors in this renderer when the settings route unmounts.
-let pendingColorEdits: PendingColors = {};
+let pendingColorEdits: Draft = {};
 
 const PREVIEW = parseAgentDiff(DIFF_COLOR_PREVIEW);
 const XML_PREVIEW = `<runtime_environment><mode name="code">enabled</mode>
@@ -63,6 +64,7 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
   const id = useId();
   const t = useTranslation();
   const [pending, setPending] = useState(pendingColorEdits);
+  const [restoreTarget, setRestoreTarget] = useState<RestoreTarget | null>(null);
   const [activeField, setActiveField] = useState<Field | null>(null);
   const [themeColors, setThemeColors] = useState<Draft>({});
 
@@ -81,12 +83,12 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
 
 
   // === [TẦNG 8 - TƯƠNG TÁC GIAO DIỆN & HIỆU ỨNG]: Chỉ lưu HEX hợp lệ hoặc giá trị mặc định ===
-  function stageColors(patch: PendingColors) {
+  function stageColors(patch: Draft) {
     pendingColorEdits = {...pendingColorEdits, ...patch};
     setPending(pendingColorEdits);
   }
 
-  function changeColor(key: keyof PersonalizationColors, value: string | null) {
+  function changeColor(key: keyof PersonalizationColors, value: string) {
     stageColors({[key]: value === colors[key] ? undefined : value});
   }
 
@@ -94,7 +96,7 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
     const value = pending[key]?.trim();
     if (value === undefined) return;
     const hex = normalizeHexInput(value);
-    if (!value || hex) changeColor(key, hex);
+    if (hex) changeColor(key, hex);
   }
 
   function savePickerColor(value: string) {
@@ -105,7 +107,6 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
 
   function fieldValue(key: keyof PersonalizationColors) {
     const value = pending[key];
-    if (value === null) return themeColors[key] ?? '';
     return value ?? colors[key] ?? themeColors[key] ?? '';
   }
 
@@ -115,7 +116,7 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
     const fieldId = `${id}-${key}`;
     const value = fieldValue(key);
     const staged = pending[key] !== undefined;
-    const invalid = !!value.trim() && !normalizeHexInput(value);
+    const invalid = staged && !normalizeHexInput(value);
     return <div className="diff-color-field" key={key}>
       <label htmlFor={fieldId}>{t(label)}</label>
       <div className="diff-color-inputs">
@@ -145,10 +146,18 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
     </div>;
   }
 
-  function renderColorActions(fields: readonly Field[]) {
+  function restoreDefaultColors() {
+    if (!restoreTarget) return;
+    const saved = restoreTarget.fields.filter(({key}) => colors[key] !== null);
+    if (saved.length > 0) onChange(Object.fromEntries(saved.map(({key}) => [key, null])));
+    stageColors(Object.fromEntries(restoreTarget.fields.map(({key}) => [key, undefined])));
+    setRestoreTarget(null);
+  }
+
+  function renderColorActions(label: string, fields: readonly Field[]) {
     const unconfirmed = fields.filter(({key}) => pending[key] !== undefined);
     const canApply = unconfirmed.length > 0
-      && unconfirmed.every(({key}) => !pending[key]?.trim() || normalizeHexInput(pending[key] ?? ''));
+      && unconfirmed.every(({key}) => normalizeHexInput(pending[key] ?? ''));
 
     function applyColors() {
       if (!canApply) return;
@@ -158,7 +167,7 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
     }
     return <div className="single-color-actions">
       <button type="button" className="ui-button"
-        onClick={() => stageColors(Object.fromEntries(fields.map(({key}) => [key, colors[key] === null ? undefined : null])))}
+        aria-haspopup="dialog" onClick={() => setRestoreTarget({label, fields})}
         disabled={!fields.some(({key}) => colors[key] || pending[key] !== undefined)}>
         {t('Restore default colors')}
       </button>
@@ -207,7 +216,7 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
           </div>
         </div>}
         <div className="single-color-preview">{preview}</div>
-        {renderColorActions(fields)}
+        {renderColorActions(label, fields)}
       </fieldset>
     </section>;
   }
@@ -221,7 +230,7 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
         <h2 id={`${id}-preview`}>{t('Preview changes')}</h2>
         <AgentDiffView source={DIFF_COLOR_PREVIEW} parsed={PREVIEW} filename="example.ts" />
       </section>
-      {renderColorActions(DIFF_COLOR_FIELDS)}
+      {renderColorActions('Code change colors', DIFF_COLOR_FIELDS)}
     </fieldset>
     {renderColorSection('XML syntax colors', XML_COLOR_FIELD, <XmlCodeView source={XML_PREVIEW} />)}
     {renderColorSection('Memory store card color', MEMORY_STORE_COLOR_FIELD,
@@ -230,6 +239,13 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
       renderMemoryPreviews('execution', EXECUTION_MEMORY_BEFORE_PREVIEW, EXECUTION_MEMORY_AFTER_PREVIEW), 'executionMemoryOverlay')}
     {activeField && <DiffColorDialog key={activeField.key} field={activeField} value={normalizeHexInput(fieldValue(activeField.key))}
       onClose={() => setActiveField(null)} onSave={savePickerColor} />}
+    {restoreTarget && <RestoreColorsDialog group={restoreTarget.label} fields={restoreTarget.fields.map(({label}) => {
+        if (label === 'Memory before') return 'Before overlay color';
+        if (label === 'Memory after') return 'After overlay color';
+        return label;
+      })}
+      hasDraft={restoreTarget.fields.some(({key}) => pending[key] !== undefined)}
+      onClose={() => setRestoreTarget(null)} onConfirm={restoreDefaultColors} />}
     {!ready && <p role="status">{t('Loading preferences…')}</p>}
     {error && <p className="ui-field-error" role="alert">{t(error)}</p>}
   </div>;

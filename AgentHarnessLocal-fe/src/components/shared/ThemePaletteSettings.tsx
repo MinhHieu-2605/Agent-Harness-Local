@@ -7,6 +7,7 @@ import {normalizeHexInput} from '../../core/utils/appearance.util';
 import {paletteScheme} from '../../core/utils/themePalette.util';
 import {useTranslation} from '../../effects/useTranslation.effect';
 import {DiffColorDialog} from './DiffColorDialog';
+import {RestoreColorsDialog} from './RestoreColorsDialog';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Tùy chỉnh riêng cho từng chế độ ===
 const FIELDS = [
@@ -29,6 +30,7 @@ export function ThemePaletteSettings({palettes, ready, onChange}: Props) {
   const [mode, setMode] = useState<PaletteMode>('dark');
   const [drafts, setDrafts] = useState<Partial<Record<PaletteMode, Partial<ThemePalette>>>>({});
   const [picker, setPicker] = useState<Field | null>(null);
+  const [showRestore, setShowRestore] = useState(false);
 
   // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Ô HEX sai giữ màu xem trước gần nhất đã lưu ===
   const preference = PALETTE_KEYS[mode];
@@ -59,6 +61,7 @@ export function ThemePaletteSettings({palettes, ready, onChange}: Props) {
   function reset() {
     clearDraft();
     if (saved) onChange({[preference]: null});
+    setShowRestore(false);
   }
 
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Màu nhập, dải xem trước và hành động lưu ===
@@ -95,11 +98,14 @@ export function ThemePaletteSettings({palettes, ready, onChange}: Props) {
           </span>)}
         </div>
         <div className="theme-palette-actions">
-          <button type="button" className="ui-button" disabled={!saved && !drafts[mode]} onClick={reset}>{t('Restore default colors')}</button>
+          <button type="button" className="ui-button" aria-haspopup="dialog" disabled={!saved && !drafts[mode]} onClick={() => setShowRestore(true)}>{t('Restore default colors')}</button>
           <button type="submit" className="ui-button ui-button-primary" disabled={!valid || !changed}>{t('Apply colors')}</button>
         </div>
       </fieldset>
     </form>
+    {showRestore && <RestoreColorsDialog group="Interface colors" variant={mode === 'dark' ? 'Dark' : 'Light'}
+      fields={FIELDS.map(({label}) => label)} hasDraft={Boolean(drafts[mode])}
+      onClose={() => setShowRestore(false)} onConfirm={reset} />}
     {picker && <DiffColorDialog key={picker.key} field={{...picker, inputLabel: picker.label}}
       value={preview[picker.key]} onClose={() => setPicker(null)}
       onSave={value => {edit(picker.key, value);setPicker(null);}} />}

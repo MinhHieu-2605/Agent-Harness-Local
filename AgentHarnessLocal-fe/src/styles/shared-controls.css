@@ -30,6 +30,14 @@
 .ui-field.is-invalid .ui-input { border-color: var(--color-danger); }
 .ui-field-error { margin: var(--space-2) 0 0; color: var(--color-danger); font-size: var(--font-caption); line-height: 1.5; }
 .ui-dialog-footer { display: flex; justify-content: flex-end; gap: var(--space-control-icon); }
+.ui-confirm-dialog .ui-dialog-body { padding-block: var(--space-4); }
+.ui-confirm-dialog p { margin: 0; }
+.ui-confirm-dialog .ui-confirm-details { color: var(--color-secondary); }
+.ui-confirm-dialog .ui-dialog-footer {
+  flex-wrap: wrap;
+  padding-block-start: var(--space-4);
+  border-block-start: var(--size-border) solid var(--color-border);
+}
 
 /* Form dự án dùng chung cho mở Folder và tạo dự án từ sidebar. */
 .project-dialog-fields { display: grid; gap: var(--space-dialog); }
