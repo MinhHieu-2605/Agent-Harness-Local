@@ -27,6 +27,7 @@
     <news_scope>Include only news items within the requested period.</news_scope>
     <tool_guides>Before first use, call read_tool_guide with the branch and tool from the catalog.</tool_guides>
     <session_guides>For session details, call read_prompt_document with item="mode", "project", or "approval".</session_guides>
+    <working_memory>After analysis, call write_execution_note with expected_output and next_action (tool and purpose). Send the note before the next tool, in the same batch if possible. Update it when evidence or the next action changes. For past results, call read_execution_memory with {"level":1}.</working_memory>
     <contract file="routing-contract.md"/>
     Resume web tasks from webProgress when available. Use document.content on success, reuse already_read documents and follow correction on error. Keep confirmed results.
   </routing>

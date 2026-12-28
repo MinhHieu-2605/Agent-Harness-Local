@@ -1,7 +1,6 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Agent dùng công cụ theo chính sách của phiên ===
 mod runner;
-mod working_memory;
-mod web_context;
+pub(crate) mod execution_memory;
 mod retry_step;
 mod web_task;
 pub(crate) mod web_progress;

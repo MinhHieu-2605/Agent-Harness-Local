@@ -32,7 +32,8 @@
             "chat",
             "browser-window",
             "terminal-window",
-            "code-window"
+            "code-window",
+            "memory-window"
           ],
           "permissions": [
             "core:default",

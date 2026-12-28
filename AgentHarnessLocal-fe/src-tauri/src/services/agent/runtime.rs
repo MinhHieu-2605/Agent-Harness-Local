@@ -3,7 +3,7 @@ use crate::{
     config::{AGENT_ACTIVITY_BYTES, AGENT_DELETE_UNDO_LIMIT, AGENT_TOOL_OUTPUT_BYTES},
     services::{
         agent_tools::DeletedFile,
-        agent_types::{AgentActivity, CodeModeStep, WebExcerpt, WebHttpLog, WebLogText, WebSource},
+        agent_types::{AgentActivity, CodeModeStep, ExecutionOrder, WebExcerpt, WebHttpLog, WebLogText, WebSource},
         permissions::{AgentPolicyKey, PermissionGate},
     },
     storage::Store,
@@ -29,12 +29,12 @@ pub struct AgentJob {
     pub cancelled: Arc<AtomicBool>,
     pub(super) execution: Mutex<()>,
     activities: Mutex<Vec<AgentActivity>>,
+    code_mode: AtomicBool,
     pending: Mutex<Option<Pending>>,
 }
 #[derive(Default)]
 pub struct AgentRuntime {
     pub(super) web: super::web_progress::WebMemory,
-    pub(super) cards: super::web_context::CardCache,
     jobs: Mutex<HashMap<String, Arc<AgentJob>>>,
     deleted: Arc<Mutex<VecDeque<UndoDeletion>>>,
 }
@@ -157,6 +157,7 @@ impl AgentRuntime {
             cancelled: Arc::new(AtomicBool::new(false)),
             execution: Mutex::new(()),
             activities: Mutex::new(vec![]),
+            code_mode: AtomicBool::new(false),
             pending: Mutex::new(None),
         });
         jobs.insert(session.into(), job.clone());
@@ -273,6 +274,10 @@ fn activity_budget_size(activity: &mut AgentActivity) -> Result<usize, String> {
 }
 
 impl AgentJob {
+    pub(super) fn set_code_mode(&self, enabled: bool) {
+        self.code_mode.store(enabled, Ordering::Release);
+    }
+
     pub(super) fn activity_count(&self) -> usize {
         self.activities.lock().map(|items| items.len()).unwrap_or_default()
     }
@@ -280,7 +285,10 @@ impl AgentJob {
     pub fn activities(&self) -> Vec<AgentActivity> {
         self.activities
             .lock()
-            .map(|items| items.clone())
+            .map(|items| items.iter().cloned().map(|mut item| {
+                item.preview.execution_action = super::execution_memory::action(&item);
+                item
+            }).collect())
             .unwrap_or_default()
     }
     pub fn push(&self, mut activity: AgentActivity) -> Result<(), String> {
@@ -293,9 +301,12 @@ impl AgentJob {
             items.push(activity);
             return Ok(());
         }
-        if super::super::history_memory::is_recorded(&activity.preview.name) {
+        if super::execution_memory::recorded(&activity.preview.name) {
+            activity.preview.execution_code_mode = Some(self.code_mode.load(Ordering::Acquire));
             if activity.status == "running" {
-                activity.preview.started_at = Some(chrono::Utc::now().timestamp_millis());
+                if activity.preview.execution_batch_id.is_none() {
+                    activity.preview.started_at.get_or_insert_with(|| chrono::Utc::now().timestamp_millis());
+                }
             } else if activity.status != "pending" {
                 activity.preview.finished_at = Some(chrono::Utc::now().timestamp_millis());
             }
@@ -336,7 +347,7 @@ impl AgentJob {
                     status
                 }
                 .into();
-                if super::super::history_memory::is_recorded(&item.preview.name) {
+                if super::execution_memory::recorded(&item.preview.name) {
                     if item.status == "running" {
                         item.preview.started_at.get_or_insert_with(|| chrono::Utc::now().timestamp_millis());
                     } else if item.status != "pending" {
@@ -355,6 +366,27 @@ impl AgentJob {
             }
         }
     }
+    pub(super) fn web_timing(&self, id: &str, timing: Option<(i64, i64)>) {
+        if let Ok(mut items) = self.activities.lock() {
+            if let Some(item) = items.iter_mut().find(|item| item.id == id) {
+                if let Some((start, end)) = timing {
+                    item.preview.started_at = Some(start);
+                    item.preview.finished_at = Some(end);
+                } else {
+                    item.preview.execution_order = Some(ExecutionOrder::Skipped);
+                }
+            }
+        }
+    }
+
+    pub(super) fn web_execution_order(&self, id: &str, order: ExecutionOrder) {
+        if let Ok(mut items) = self.activities.lock() {
+            if let Some(item) = items.iter_mut().find(|item| item.id == id) {
+                item.preview.execution_order = Some(order);
+            }
+        }
+    }
+
     pub(super) fn web_responses(&self, id: &str, responses: Vec<WebHttpLog>) {
         if let Ok(mut items) = self.activities.lock() {
             if let Some(trace) = items.iter_mut().find(|item| item.id == id)
@@ -379,7 +411,7 @@ impl AgentJob {
         if let Ok(mut items) = self.activities.lock() {
             if let Some(item) = items.iter_mut().find(|item| item.id == id && item.status == "running") {
                 item.status = "succeeded".into();
-                item.preview.finished_at = Some(chrono::Utc::now().timestamp_millis());
+                item.preview.finished_at.get_or_insert_with(|| chrono::Utc::now().timestamp_millis());
                 item.preview.web_source = source;
                 item.preview.web_excerpt = excerpt;
                 item.output = summary[..summary.floor_char_boundary(summary.len().min(AGENT_TOOL_OUTPUT_BYTES))].into();

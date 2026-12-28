@@ -31,7 +31,6 @@ pub(crate) fn source(name: &str, data: &Value) -> Option<WebSource> {
 #[derive(Debug)]
 pub(crate) struct WebResume {
     pub message_id: String,
-    pub card_id: Option<String>,
     pub goal: String,
     pub query: Option<String>,
     pub source: WebSource,
@@ -65,12 +64,11 @@ pub(crate) fn checkpoint(session: &str, attempts: &[Value]) -> Option<WebResume>
                     .filter(|data| data["operation"] == name && data["status"] == "succeeded")
                     .and_then(|data| tool_catalog::WebVerification::from_catalog(&data));
             }
-            if name == super::working_memory::WRITE && item["status"] == "succeeded" {
+            if name == "update_memory" && item["status"] == "succeeded" {
                 if item["sessionId"] != session || item["requestId"] != row["requestId"].as_str()? {
                     return None;
                 }
                 if let Some(checkpoint) = &mut saved {
-                    checkpoint.card_id = Some(item["id"].as_str()?.to_owned());
                     if checkpoint.read_id.is_none() {
                         // Never assume the first hit if the agent picked a different source.
                         let selection: WebSource = serde_json::from_value(item["preview"]["webSource"].clone()).ok()?;
@@ -116,7 +114,6 @@ pub(crate) fn checkpoint(session: &str, attempts: &[Value]) -> Option<WebResume>
                     .map(|url|url.to_string()).collect();
             }
             saved = Some(WebResume {
-                card_id: None,
                 message_id: message_id.clone(),
                 goal: String::new(),
                 query: query.clone(),
@@ -202,7 +199,7 @@ impl ResumeStep {
             ));
             step.after_read(turns);
         } else {
-            turns[0].discovered_tools = ["web_fetch".to_string()].into();
+            turns[0].discovered_tools = ["web_fetch", super::execution_memory::READ].map(str::to_owned).into();
             turns[0].content.push_str(READ_STEP);
             let target = serde_json::json!({"url":step.url});
             turns.last_mut().unwrap().content.push_str(&format!(
@@ -217,8 +214,12 @@ impl ResumeStep {
     }
 
     pub fn accepts(&self, calls: &[ToolCall]) -> bool {
-        !self.reading
-            || matches!(calls, [call] if call.name == "web_fetch" && call.arguments["url"] == self.url)
+        if !self.reading { return true; }
+        let mut actions = calls.iter().filter(|call| call.name != super::execution_memory::READ);
+        match actions.next() {
+            None => !calls.is_empty(),
+            Some(call) => actions.next().is_none() && call.name == "web_fetch" && call.arguments["url"] == self.url,
+        }
     }
 
     pub fn after_read(&mut self, turns: &mut [ModelTurn]) {
@@ -331,7 +332,7 @@ mod tests {
             name: name.into(),
             arguments: json!({"url":url}),
         };
-        assert_eq!(turns[0].discovered_tools, ["web_fetch".to_string()].into());
+        assert_eq!(turns[0].discovered_tools, ["web_fetch".to_string(), super::super::execution_memory::READ.to_string()].into());
         assert!(step.accepts(&[call("web_fetch", URL)]));
         assert!(!step.accepts(&[]));
         assert!(!step.accepts(&[call("web_fetch", "https://example.org/article?id=11")]));

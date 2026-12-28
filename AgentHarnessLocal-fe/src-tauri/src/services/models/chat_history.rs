@@ -20,12 +20,13 @@ fn user_prompt<'a>(row: &Value, content: &'a str) -> (&'a str, bool) {
 pub(super) fn finished_research(row: &Value) -> bool {
     row["interrupted"] != true && row["role"]=="assistant" && row["content"].as_str().is_some_and(|s|!s.trim().is_empty())
         && row["activities"].as_array().is_some_and(|items| items.iter().any(|a|
-            a["preview"]["name"]=="update_memory" && a["status"]=="succeeded"))
+            a["status"]=="succeeded" && a["preview"]["name"].as_str().is_some_and(|name|
+                name == "update_memory" || (a["preview"]["executionAction"].is_object() && crate::services::web_research::is_tool(name)))))
 }
 
 pub(super) fn replay(activity:&Value, finished:bool) -> bool {
     let name=activity["preview"]["name"].as_str().unwrap_or_default();
-    !matches!(name,"model_diagnostic"|"update_memory"|"search_memory"|"read_memory"|"save_memory")
+    !matches!(name,"model_diagnostic"|"update_memory"|"search_memory"|"read_memory"|"save_memory"|"read_execution_memory"|"write_execution_note")
         && !(finished && (crate::services::web_research::is_tool(name)
             || crate::services::tool_catalog::is_lookup(name)))
 }

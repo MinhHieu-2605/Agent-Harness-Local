@@ -63,7 +63,7 @@ def check_routes(root):
     assert guide_path == root / "tools/web-research.md"
     guide = xml(guide_path)
     assert guide.tag == "web_research" and guide.get("name") == "web-research"
-    assert guide.find("./working_memory").get("tool") == "update_memory"
+    assert guide.find("./working_memory").get("tool") == "read_execution_memory"
     assert guide.findall("./workflow/step")
     assert doc.find("./skill") is None and doc.find("./workflow") is None
     assert "read_skill" not in query.read_text() and "read_skill" not in index.read_text()
@@ -163,9 +163,9 @@ def main():
         assert structure(runtime) == structure(vi), path
         if path == "routing-contract.md":
             for contract in [runtime, vi]:
-                write = contract.find('./operation[@name="update_memory"]')
-                assert {e.get("name") for e in write.findall("./parameters/parameter")} == {
-                    "summary", "next_action", "refs", "plan", "expected_output", "missing"}
+                read = contract.find('./operation[@name="read_execution_memory"]')
+                assert {e.get("name") for e in read.findall("./parameters/parameter")} == {
+                    "level", "before", "action_id", "log_ref", "offset"}
                 operation = contract.find('./operation[@name="read_skill"]')
                 choices = operation.find('./parameters/parameter[@name="section"]')
                 assert choices.get("required") == "true"

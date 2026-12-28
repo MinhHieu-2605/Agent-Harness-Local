@@ -43,6 +43,7 @@ import { ResponseBodyIcon } from './ResponseBodyIcon';
 import { ToolOutputIcon } from './ToolOutputIcon';
 import { LinkIcon } from './LinkIcon';
 import { MemoryIcon } from './MemoryIcon';
+import { ExecutionMemoryIcon } from './ExecutionMemoryIcon';
 import { PanelRightIcon } from './PanelRightIcon';
 import { PlusIcon } from './PlusIcon';
 
@@ -103,6 +104,7 @@ export const TOOL_ICONS = {
   'tool-output': { id: 'tool-output', component: ToolOutputIcon },
   'link': { id: 'link', component: LinkIcon },
   'memory': { id: 'memory', component: MemoryIcon },
+  'execution-memory': { id: 'execution-memory', component: ExecutionMemoryIcon },
   'panel-right': { id: 'panel-right', component: PanelRightIcon },
   'model-preview': { id: 'model-preview', component: ModelPreviewIcon },
   'new-chat': { id: 'new-chat', component: NewChatIcon },

@@ -35,5 +35,7 @@
   <mode_boundary>
     code_mode is unavailable in standard mode. Use the available direct tools. run_command still uses an isolated environment under session permissions.
   </mode_boundary>
+  <parallelism>In either mode, send up to three independent web calls of the same type in one model response. Wait for results before dependent calls. The execution field records how the actions actually ran.</parallelism>
+  <working_memory>Use the latest tool result directly. To review an earlier action in this turn, call read_execution_memory with {"level":1}, then select an action_id. Its recorded mode is the mode used for that action.</working_memory>
 </mode>
 ```

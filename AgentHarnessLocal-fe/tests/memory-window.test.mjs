@@ -7,9 +7,12 @@ import { createServer } from 'vite';
 let server;
 let MemoryWindow;
 let MemoryWindowToggle;
+let collectSavedCards;
+let collectExecutionLogs;
 before(async () => {
   server = await createServer({ server: { middlewareMode: true, ws: false, hmr: false }, appType: 'custom' });
   ({ MemoryWindow, MemoryWindowToggle } = await server.ssrLoadModule('/src/components/shared/MemoryWindow.tsx'));
+  ({ collectSavedCards, collectExecutionLogs } = await server.ssrLoadModule('/src/core/utils/memoryWindow.util.ts'));
 });
 after(async () => { await server?.close(); });
 
@@ -23,8 +26,10 @@ function activity(id, summary, step = 1) {
 }
 const user = { role: 'user' };
 const reply = (...activities) => ({ role: 'assistant', activities });
-const render = (messages, partial) => renderToStaticMarkup(createElement(MemoryWindow, {
-  session: { id: 'current', messages }, partial, onClose: noop,
+const render = (messages, partial, kind = 'execution') => renderToStaticMarkup(createElement(MemoryWindow, {
+  data: {sessionId: 'current', kind, store: collectSavedCards(messages),
+    execution: collectExecutionLogs(messages, partial?.sessionId === 'current' ? partial.activities : undefined, partial?.sessionId === 'current' ? partial.modelSteps : undefined)},
+  onClose: noop, onExpand: noop,
 }));
 
 test('memory panel shows completed and live cards for the latest turn only', () => {
@@ -36,17 +41,14 @@ test('memory panel shows completed and live cards for the latest turn only', () 
     sessionId: 'current', activities: [saved, live],
   });
   assert.match(html, /id="memory-window"/);
-  assert.match(html, /<details[^>]*data-latest="true" open=""><summary>.*?<span>Step 2<\/span>/);
-  assert.match(html, /data-latest="true".*?data-memory-flow="output"/s);
-  assert.match(html, /data-latest="false".*?data-memory-flow="input"/s);
-  assert.match(html, /<details[^>]*data-latest="false"><summary>.*?<span>Step 1<\/span>/);
-  assert.match(html, /class="hljs-attr">&quot;step&quot;<\/span>/);
-  assert.match(html.replace(/<[^>]+>/g, ''), /\{&quot;step&quot;:2,  &quot;card&quot;:/);
-  assert.match(html, /Read &lt;report&gt;/);
-  assert.doesNotMatch(html, /<dl>|<dt>/);
-  assert.equal(html.match(/Found the source/g)?.length, 1);
-  assert.match(html, /https:\/\/example\.org\/report/);
-  assert.doesNotMatch(html, /Previous question card/);
+  assert.equal((html.match(/aria-label="Copy memory card"/g) ?? []).length, 2);
+  assert.equal((html.match(/class="ui-button memory-card-copy"[^>]*>.*?<span>Copy<\/span>/g) ?? []).length, 2);
+  assert.match(html, /memory-execution-log memory-panel-card" data-memory-kind="execution" data-memory-flow="output"/);
+  assert.match(html, /memory-execution-log memory-panel-card" data-memory-kind="execution" data-memory-flow="input"/);
+  assert.doesNotMatch(html, /<details|<summary|Step [12]|memory-branch-button/);
+  assert.match(html, /data-memory-flow="output".*?Read &lt;report&gt;.*?data-memory-flow="input".*?Found the source/s);
+  const logs = collectExecutionLogs([user, reply(saved)], [saved, live]);
+  assert.deepEqual(logs.map(log => [log.output, log.flow]), [[live.output, 'output'], [saved.output, 'input']]);
 });
 
 test('a new turn shows an empty panel and ignores updates from another chat', () => {
@@ -55,13 +57,106 @@ test('a new turn shows an empty panel and ignores updates from another chat', ()
   const html = render([user, reply(oldCard), user, reply(invalid)], {
     sessionId: 'another', activities: [activity('live', 'Other chat card')],
   });
-  assert.match(html, /class="folder-empty-state"><svg[^>]*class="icon icon--memory [^"]*"[^>]*>/);
+  assert.match(html, /class="folder-empty-state"><svg[^>]*class="icon icon--execution-memory [^"]*"[^>]*>/);
   assert.match(html, /No memory card for this turn yet/);
   assert.doesNotMatch(html, /Previous card|Other chat card/);
 });
 
-test('memory toolbar exposes its panel and expanded state', () => {
-  const html = renderToStaticMarkup(createElement(MemoryWindowToggle, { isOpen: true, onToggle: noop }));
-  assert.match(html, /aria-expanded="true" aria-controls="memory-window"/);
-  assert.match(html, /icon--memory/);
+test('memory toolbar has different icons and labels for its two panels', () => {
+  const store = renderToStaticMarkup(createElement(MemoryWindowToggle, {kind:'store', isOpen:true, onToggle:noop}));
+  const execution = renderToStaticMarkup(createElement(MemoryWindowToggle, {kind:'execution', isOpen:false, onToggle:noop}));
+  assert.match(store, /aria-label="Memory store".*?aria-expanded="true" aria-controls="memory-window".*?icon--memory/);
+  assert.match(execution, /aria-label="Execution memory".*?aria-expanded="false".*?icon--execution-memory/);
+});
+
+test('only the requested memory kind renders and each panel has a filter', () => {
+  const execution = render([]);
+  const store = render([], undefined, 'store');
+  assert.match(execution, /<h2[^>]*>.*?Execution memory.*?<\/h2>/);
+  assert.match(store, /<h2[^>]*>.*?Memory store.*?<\/h2>/);
+  assert.doesNotMatch(execution, /No saved memory cards/);
+  assert.doesNotMatch(store, /No memory card for this turn/);
+  assert.match(store, /type="text" aria-label="Filter memory"/);
+  assert.match(execution, /aria-label="Open memory in separate window"/);
+  assert.doesNotMatch(execution, /aria-label="Execution mode"/);
+  assert.doesNotMatch(store, /aria-label="Execution mode"/);
+});
+
+test('store panel shows saved cards without rendering execution logs', () => {
+  const save = {id:'save', status:'succeeded', preview:{name:'save_memory'}, output:'{"title":"Stored title"}'};
+  const html = render([{...user,id:'stored',content:'Old request'},reply(save, activity('log', 'Execution snapshot'))],
+    undefined, 'store');
+  assert.match(html, /memory-store-entry memory-panel-card" data-memory-kind="store" data-memory-flow="output"/);
+  assert.match(html, /aria-label="Copy memory card".*?<span>Copy<\/span>.*?<summary>.*?Stored title/s);
+  assert.doesNotMatch(html, /Execution snapshot|Old request|memory-branch-button/);
+});
+
+test('execution filters keep raw logs and select the most active turn, preferring recent ties', async () => {
+  const {collectExecutionHistory, filterExecutionLogs} = await server.ssrLoadModule('/src/core/utils/memoryWindow.util.ts');
+  const first = activity('1a', 'First turn source');
+  const second = activity('1b', 'First turn answer');
+  const newest = activity('2a', 'New turn source');
+  const messages = [user, reply(first, second), user, reply(newest)];
+  const data = {store: [], execution: collectExecutionLogs(messages, [newest]), executionHistory: collectExecutionHistory(messages)};
+  assert.deepEqual(filterExecutionLogs(data, 'recent').map(log => log.output), [newest.output]);
+  assert.deepEqual(filterExecutionLogs(data, 'all').map(log => log.output), [newest.output, second.output, first.output]);
+  assert.deepEqual(filterExecutionLogs(data, 'most').map(log => log.output), [second.output, first.output]);
+  const tied = {...data, execution: [...data.executionHistory[0]].reverse()};
+  assert.equal(filterExecutionLogs(tied, 'most'), tied.execution);
+});
+
+test('store ranks cards by distinct successful read calls and has a recent limit', async () => {
+  const {countMemoryReads, filterSavedMemory} = await server.ssrLoadModule('/src/core/utils/memoryWindow.util.ts');
+  const call = (id, result, status = 'succeeded') => ({
+    id, status, preview: {name:'read_memory'}, output: JSON.stringify(result),
+  });
+  const catalog = call('a', {card:{card_id:'card-6'}});
+  const detail = call('b', {card_id:'card-6', section_id:'answer'});
+  const failed = call('c', {card_id:'card-1'}, 'error');
+  const cards = Array.from({length:6}, (_, index) => ({id:`card-${index + 1}`}));
+  const counts = countMemoryReads([user, reply(catalog, detail, failed)], [detail]);
+  assert.deepEqual(counts, {'card-6':2});
+  assert.deepEqual(filterSavedMemory(cards, counts, 'recent'), cards.slice(0,5));
+  assert.equal(filterSavedMemory(cards, counts, 'most')[0].id,'card-6');
+  assert.deepEqual(filterSavedMemory(cards, counts, 'all'), cards);
+});
+
+test('execution panel creates one raw JSON card per model round with actions', async () => {
+  const {executionJournalCards} = await server.ssrLoadModule('/src/core/utils/memoryWindow.util.ts');
+  const request = {role:'user', id:'turn', content:'Check the report', createdAt:1797750860000};
+  const record = (id, tool, mode, batchId) => ({
+    id, sessionId:'current', status:'succeeded', output:'',
+    preview: {name:tool, executionAction:{
+      id, tool, mode, log_ref:id, ...(batchId ? {batch_id:batchId} : {}),
+    }},
+  });
+  const boot = record('analysis-log', 'read_prompt_document', 'code');
+  const search = record('search-log', 'web_search', 'code');
+  const readA = record('fetch-a', 'web_fetch', 'standard', 'parallel');
+  const readB = record('fetch-b', 'web_fetch', 'standard', 'parallel');
+  const diagnostic = {id:'diag', preview:{name:'model_diagnostic'}};
+  const history = [request, {
+    ...reply(boot, diagnostic, search), interrupted:true,
+    modelSteps:[{activityStart:0}, {activityStart:1}, {activityStart:2}],
+  }];
+  const partial = {
+    sessionId:'current', activities:[readA, readB], modelSteps:[{activityStart:0}],
+  };
+  const logs = collectExecutionLogs(history, partial.activities, partial.modelSteps);
+  const cards = executionJournalCards(logs).map(card => JSON.parse(card.output));
+  assert.equal(cards.length, 3);
+  assert.ok(cards.every(card => card.turn_id === 'turn'
+    && card.user_request === 'Check the report' && card.status === 'running'));
+  assert.deepEqual(cards.map(card => card.actions.map(action => action.log_ref)),
+    [['fetch-a','fetch-b'], ['search-log'], ['analysis-log']]);
+  assert.deepEqual(cards.map(card => card.actions[0].mode), ['standard','code','code']);
+
+  // Older turns without model step offsets can still use the backend batch ID.
+  const fallback = executionJournalCards(collectExecutionLogs([request, reply(search, readA, readB)]));
+  assert.deepEqual(fallback.map(card => JSON.parse(card.output).actions.length), [2, 1]);
+
+  const html = render(history, partial);
+  assert.equal((html.match(/aria-label="Copy memory card"/g) ?? []).length, 3);
+  assert.match(html, /schema_version.*fetch-a.*fetch-b.*search-log.*analysis-log/s);
+  assert.doesNotMatch(html, /Code Mode|Standard Mode|memory-mode-label|<details|<summary|>Step \d+\s*</);
 });

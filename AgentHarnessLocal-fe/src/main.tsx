@@ -32,6 +32,8 @@ if (isTauri()) {
 const AppRouter = window.desktop ? HashRouter : BrowserRouter;
 const TERMINAL_WINDOW = new URLSearchParams(window.location.search).get('terminal')==='1';
 const BROWSER_WINDOW = new URLSearchParams(window.location.search).get('browser')==='1';
+const MEMORY_WINDOW = new URLSearchParams(window.location.search).get('memory') === '1';
+const StandaloneMemoryPage = lazy(() => import('./pages/memory/StandaloneMemoryPage').then(module => ({default: module.StandaloneMemoryPage})));
 const CODE_WINDOW = new URLSearchParams(window.location.search).get('code') === '1';
 const StandaloneCodePage = lazy(() => import('./pages/code/StandaloneCodePage').then(module => ({ default: module.StandaloneCodePage })));
 const CHAT_WINDOW_ID = new URLSearchParams(window.location.search).get('chat');
@@ -42,7 +44,7 @@ if (!ROOT_ELEMENT) throw new Error('Application root element was not found.');
 createRoot(ROOT_ELEMENT).render(
   <StrictMode>
     <AppearanceLayout>
-    {CODE_WINDOW && isTauri() ? <Suspense fallback={null}><StandaloneCodePage /></Suspense> : TERMINAL_WINDOW && isTauri() ? <StandaloneTerminalPage /> : BROWSER_WINDOW && isTauri() ? <StandaloneBrowserPage /> : CHAT_WINDOW_ID && isTauri() ? <StandaloneChatPage sessionId={CHAT_WINDOW_ID} /> : <AppRouter>
+    {MEMORY_WINDOW && isTauri() ? <Suspense fallback={null}><StandaloneMemoryPage /></Suspense> : CODE_WINDOW && isTauri() ? <Suspense fallback={null}><StandaloneCodePage /></Suspense> : TERMINAL_WINDOW && isTauri() ? <StandaloneTerminalPage /> : BROWSER_WINDOW && isTauri() ? <StandaloneBrowserPage /> : CHAT_WINDOW_ID && isTauri() ? <StandaloneChatPage sessionId={CHAT_WINDOW_ID} /> : <AppRouter>
       <Routes>
         <Route element={<MainLayout />}>
           <Route path={NAVIGATION_ITEMS[0].path} element={<HomePage />} />

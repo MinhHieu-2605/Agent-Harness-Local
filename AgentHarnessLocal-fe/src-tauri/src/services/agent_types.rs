@@ -13,7 +13,6 @@ pub struct ModelTurn {
     // Internal per-request metadata, never inferred from model or document text.
     pub(crate) discovered_tools: std::collections::HashSet<String>,
     pub(crate) project_selected: Option<bool>,
-    pub(crate) planning_web_task: bool,
     pub role: String,
     pub content: String,
     pub tool_calls: Vec<ToolCall>,
@@ -77,6 +76,14 @@ pub struct WebTrace {
     pub result: Option<WebLogText>,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionOrder {
+    Sequential,
+    Parallel,
+    Skipped,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolPreview {
@@ -87,6 +94,16 @@ pub struct ToolPreview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_trace: Option<WebTrace>,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_input: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_action: Option<serde_json::Value>,
+    #[serde(skip)]
+    pub execution_code_mode: Option<bool>,
+    #[serde(skip)]
+    pub execution_order: Option<ExecutionOrder>,
+    #[serde(skip)]
+    pub execution_batch_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

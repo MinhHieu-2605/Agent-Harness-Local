@@ -73,7 +73,7 @@ fn read_evidence(name: &str, data: &Value) -> Option<reqwest::Url> {
 
 #[derive(Default)]
 pub(super) struct WebTask {
-    goal: String,
+    request: String,
     query: Option<String>,
     candidate: Option<String>,
     read: BTreeSet<String>,
@@ -82,6 +82,7 @@ pub(super) struct WebTask {
     correcting: bool,
     verification: Option<Verification>,
     source_required: bool,
+    can_report_unverified: bool,
     analysis: bool,
     catalog: bool,
     skill_available: bool,
@@ -99,7 +100,7 @@ pub(super) struct WebTask {
 impl WebTask {
     pub fn new(question: &str) -> Self {
         Self {
-            goal: question.trim().chars().take(280).collect(),
+            request: question.to_owned(),
             ..Self::default()
         }
     }
@@ -159,6 +160,10 @@ impl WebTask {
 
     pub fn needs_source(&self) -> bool {
         self.source_required && self.read.is_empty()
+    }
+
+    pub fn must_wait_for_source(&self) -> bool {
+        self.needs_source() && !self.can_report_unverified
     }
 
     pub fn unverified_error(&self) -> crate::services::models::types::ProbeError {
@@ -294,7 +299,7 @@ impl WebTask {
         let mut state = json!({
             "stage":stage, "analysis":self.analysis, "webCatalog":self.catalog,
             "guides":self.guides, "searched":self.searched, "resumed":self.resumed,
-            "goal": self.goal, "query": self.query, "candidateUrl": self.candidate,
+            "goal": self.request.trim().chars().take(280).collect::<String>(), "query": self.query, "candidateUrl": self.candidate,
             "readUrls": self.read, "missing": missing, "next": next
         });
         if let Some(skill) = &self.skill {
@@ -342,6 +347,11 @@ impl WebTask {
         if !data.is_object() {
             return;
         }
+        if data["status"] == "error" && data["repeatSkipped"] == true {
+            self.can_report_unverified = true;
+            let guidance = data["nextAction"].as_str().unwrap_or("Choose a different source.");
+            data["nextAction"] = json!(format!("{guidance} If no suitable source can be read, answer with what remains unverified."));
+        }
         // A rejected URL never reached the web. Keep incidental invalid calls
         // in unrelated chat tasks from turning the rest of that answer into research.
         if name == "web_search"
@@ -359,12 +369,13 @@ impl WebTask {
             self.candidate = None;
             if let Some(url) = read_evidence(name, &data) {
                 if self.accepts_verification_site(&url) {
-                    let index = self.has_workflow() && self.searched && name == "web_fetch"
-                        && data["articles"].as_array().is_some_and(|links| !links.is_empty())
-                        && data["sectionId"].is_null() && data["focusMatched"] != true;
+                    let index = name == "web_fetch" && (data["pageKind"] == "index"
+                        || self.has_workflow() && self.searched
+                            && data["articles"].as_array().is_some_and(|links| !links.is_empty())
+                            && data["sectionId"].is_null() && data["focusMatched"] != true);
                     if index {
                         self.indexes.insert(url.to_string());
-                        data["nextAction"] = json!("Select a relevant articles[].url and call web_fetch with its exact URL. Check the date and scope in the article. Headlines alone are insufficient.");
+                        data["nextAction"] = json!("For a roundup, choose relevant articles[].url and open the original pages with web_fetch. Batch independent page reads. Check each article’s publishedAt and event date against the request. Cite the exact returned article URL for each item. Headlines and dates on the index do not verify a story.");
                     } else {
                         self.indexes.remove(url.as_str());
                     }
@@ -391,19 +402,6 @@ impl WebTask {
         self.last_guide.as_deref().filter(|name| matches!(*name, "web_api" | "web_browser"))
     }
 
-    pub fn restore_evidence<'a>(&mut self, urls: impl Iterator<Item=&'a str>) {
-        for url in urls {
-            if reqwest::Url::parse(url).is_ok_and(|u|self.accepts_verification_site(&u)) {
-                self.read.insert(url.to_owned());
-            }
-        }
-    }
-
-    pub fn select_candidate(&mut self, url: Option<&str>) {
-        self.candidate = url.filter(|url| reqwest::Url::parse(url)
-            .is_ok_and(|value| self.accepts_verification_site(&value))).map(str::to_owned);
-    }
-
     pub fn pending_url(&self) -> Option<&str> {
         self.candidate
             .as_deref()
@@ -413,6 +411,40 @@ impl WebTask {
     // The workflow comes from the catalog even when no optional section is opened.
     fn has_workflow(&self) -> bool {
         self.skill_available || self.skill.is_some()
+    }
+
+    pub fn original_request(&self) -> &str {
+        &self.request
+    }
+
+    pub fn citation_sources(&self, turns: &[ModelTurn]) -> Vec<Value> {
+        const MAX_SOURCES: usize = 8;
+        const TEXT_BUDGET: usize = 9_000;
+        let mut seen = BTreeSet::new();
+        let has_articles = !self.read.is_subset(&self.indexes);
+        let mut pages = turns.iter().rev().filter_map(|turn| {
+            let tool = turn.tool_name.as_deref().filter(|_| turn.role == "tool")?;
+            let data: Value = serde_json::from_str(&turn.content).ok()?;
+            let url = read_evidence(tool, &data)?.to_string();
+            if !self.read.contains(&url) || has_articles && self.indexes.contains(&url)
+                || !seen.insert(url.clone()) {
+                return None;
+            }
+            Some((url, data))
+        }).take(MAX_SOURCES).collect::<Vec<_>>();
+        let limit = (TEXT_BUDGET / pages.len().max(1)).min(3_000);
+        pages.reverse();
+        pages.into_iter().map(|(url, data)| {
+            let excerpt = data["text"].as_str().map(str::to_owned)
+                .unwrap_or_else(|| data["data"].to_string());
+            let end = excerpt.floor_char_boundary(limit.min(excerpt.len()));
+            json!({"url":url, "title":data["title"], "publishedAt":data["publishedAt"],
+                "excerpt":&excerpt[..end], "excerptLimited":end < excerpt.len() || data["truncated"] == true})
+        }).collect()
+    }
+
+    pub fn read_source_count(&self) -> usize {
+        self.read.len()
     }
 
     pub fn checking(&self) -> bool {
@@ -434,7 +466,9 @@ impl WebTask {
         let mut matched = false;
         for link in links(answer) {
             let Ok(url) = reqwest::Url::parse(&link) else { return false };
-            if !self.read.contains(url.as_str()) { return false; }
+            if !self.read.contains(url.as_str())
+                || self.indexes.contains(url.as_str()) && !self.read.is_subset(&self.indexes)
+            { return false; }
             matched = true;
         }
         matched
@@ -486,6 +520,8 @@ mod tests {
         task.observe(&mut outcome("web_fetch",json!({"status":"succeeded","url":"https://example.org/story","text":"Body"})));
         assert!(!task.choosing_article());
         assert_eq!(task.progress()["citationLinks"],json!(["[1](https://example.org/story)"]));
+        assert!(!task.cited(&format!("[index]({URL})")));
+        assert!(task.cited("[original article](https://example.org/story)"));
     }
 
     #[test]

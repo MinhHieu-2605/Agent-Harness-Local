@@ -718,11 +718,54 @@ fn published_at(document: &Html) -> Option<&str> {
             || chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok()))
 }
 
+fn has_open_graph_type(document: &Html, kind: &str) -> bool {
+    let selector = Selector::parse("head meta[property='og:type'][content]").unwrap();
+    document.select(&selector).any(|element| {
+        element.attr("content").is_some_and(|value| value.trim().eq_ignore_ascii_case(kind))
+    })
+}
+
+const CARD_HEADINGS: &str = "article h2 a[href], article h3 a[href], article a[href] h2, article a[href] h3";
+
+fn has_list_cards(document: &Html) -> bool {
+    let selector = Selector::parse(CARD_HEADINGS).unwrap();
+    let mut stories = HashSet::new();
+    document.select(&selector).filter(|heading| in_content(*heading)).any(|heading| {
+        if let Some(card) = heading.ancestors().filter_map(ElementRef::wrap)
+            .find(|element| element.value().name() == "article") {
+            stories.insert(card.id());
+        }
+        stories.len() >= 2
+    })
+}
+
 fn is_article(document: &Html) -> bool {
-    let marker = Selector::parse(
-        "meta[property='og:type'][content='article'], [itemtype$='NewsArticle']",
-    ).unwrap();
+    if has_open_graph_type(document, "article") {
+        return true;
+    }
+    // Some indexes expose a site-wide publication timestamp and article cards.
+    // Repeated headline cards on a declared website describe a listing.
+    if has_open_graph_type(document, "website") && has_list_cards(document) {
+        return false;
+    }
+    let marker = Selector::parse("[itemtype$='NewsArticle']").unwrap();
     published_at(document).is_some() || document.select(&marker).next().is_some()
+}
+
+fn in_content(element: ElementRef<'_>) -> bool {
+    for ancestor in element.ancestors().filter_map(ElementRef::wrap) {
+        let name = ancestor.value().name();
+        // An article card commonly wraps its own headline in a header.
+        if matches!(name, "nav" | "aside" | "footer" | "template")
+            || name == "header" && !ancestor.ancestors().filter_map(ElementRef::wrap)
+                .any(|parent| parent.value().name() == "article")
+            || matches!(ancestor.attr("role"), Some("navigation" | "complementary" | "contentinfo"))
+            || ancestor.attr("hidden").is_some() || ancestor.attr("aria-hidden") == Some("true")
+        {
+            return false;
+        }
+    }
+    true
 }
 
 // Publishers can insert other stories in the middle of an article. Exclude
@@ -860,30 +903,27 @@ fn document_excerpt(source: &str, section: &str) -> Result<(String, bool), &'sta
 }
 
 fn article_links(document: &Html, base: &Url) -> Vec<Value> {
-    // A section page can use generic divs for its cards. Only broaden the
-    // selector on a declared website index, never on a marked article.
     if is_article(document) {
         return Vec::new();
     }
-    let index = Selector::parse("meta[property='og:type'][content='website']").unwrap();
-    let section = document.select(&index).next().is_some();
-    let cards = Selector::parse("article").unwrap();
-    if !section && base.path() != "/" && document.select(&cards).nth(1).is_none() {
+    let section = has_open_graph_type(document, "website");
+    let card_list = has_list_cards(document);
+    if !section && base.path() != "/" && !card_list {
         return Vec::new();
     }
-    let links = if section {
-        Selector::parse("h2 a[href], h3 a[href], a[href] h2, a[href] h3")
+    let links = Selector::parse(if card_list {
+        CARD_HEADINGS
+    } else if section {
+        "h2 a[href], h3 a[href], a[href] h2, a[href] h3"
     } else {
-        Selector::parse("article h2 a[href], article h3 a[href], main h2 a[href], main h3 a[href], article a[href] h2, article a[href] h3")
-    }.unwrap();
+        "article h2 a[href], article h3 a[href], main h2 a[href], main h3 a[href], article a[href] h2, article a[href] h3"
+    }).unwrap();
+    let main = Selector::parse("main, [role='main']").unwrap();
+    let root = document.select(&main).next().unwrap_or_else(|| document.root_element());
     let mut seen = HashSet::new();
-    document
-        .select(&links)
+    root.select(&links)
+        .filter(|heading| in_content(*heading))
         .filter_map(|heading| {
-            if section && heading.ancestors().filter_map(ElementRef::wrap)
-                .any(|node| matches!(node.value().name(), "header" | "nav" | "footer" | "aside")) {
-                return None;
-            }
             let anchor = if heading.value().name() == "a" {
                 heading
             } else {
@@ -935,16 +975,35 @@ async fn fetch_page(
     let raw = String::from_utf8_lossy(&body);
     let mut articles = Vec::new();
     let mut published = None;
+    let mut page_kind = "document";
     let (title, text, truncated) = if mime.contains("html") {
         if requires_browser_verification(&raw) {
             return Err("The website denied access.");
         }
         let document = Html::parse_document(&raw);
-        published = published_at(&document).map(str::to_owned);
         if section.is_none() {
             articles = article_links(&document, &url);
         }
-        extract_document(&document)
+        if !articles.is_empty() {
+            page_kind = "index";
+            // Send only the main linked headlines. The raw HTML remains in the log.
+            let title = Selector::parse("title").unwrap();
+            let title = document.select(&title).next()
+                .map(|node| compact_text(node.text(), 200).0).unwrap_or_default();
+            let text = articles.iter().filter_map(|a| a["title"].as_str()).collect::<Vec<_>>().join("\n");
+            (title, text, false)
+        } else {
+            if is_article(&document) {
+                page_kind = "article";
+                published = published_at(&document).or_else(|| {
+                    let times = Selector::parse("time[itemprop='datePublished'][datetime]").unwrap();
+                    content_root(&document).select(&times).filter_map(|node| node.attr("datetime"))
+                        .find(|date| chrono::DateTime::parse_from_rfc3339(date).is_ok()
+                            || chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok())
+                }).map(str::to_owned);
+            }
+            extract_document(&document)
+        }
     } else {
         let (text, truncated) =
             compact_text(std::iter::once(raw.as_ref()), MAX_EXTRACTED_BYTES);
@@ -996,7 +1055,7 @@ async fn fetch_page(
         json!({
             "status":"succeeded","stage":"read","code":"OK","httpStatus":200,
             "title":title,"url":url.as_str(),"text":excerpt,"sectionId":section,"articles":articles,
-            "publishedAt":published,
+            "publishedAt":published,"pageKind":page_kind,
             "truncated":body_truncated || truncated || excerpt_truncated,"focusMatched":focus_matched,
         }),
         summary,
@@ -1361,6 +1420,47 @@ fn publication_metadata_wins_over_the_masthead_and_related_stories() {
     assert_eq!(article_links(&list, &url).len(), 1);
     let card = Html::parse_document("<body><article><meta itemprop='datePublished' content='2026-11-01'></article>");
     assert_eq!(published_at(&card), None);
+}
+
+#[cfg(test)]
+#[test]
+fn website_with_page_timestamp_keeps_headline_cards_in_the_main_feed() {
+    let html = r#"<head><meta property="og:type" content="Website">
+        <meta itemprop="datePublished" content="2026-12-28T19:00:00+07:00"></head>
+        <main><h1>News</h1><section>
+          <article><header><h3><a href="/first">First report from the region</a></h3></header></article>
+          <article><header><h3><a href="/second">Second report from the region</a></h3></header></article>
+        </section><section><h3><a href="https://partner.example/story">A recommended item from a partner</a></h3></section>
+        <aside><article><h3><a href="/related">A suggested story from last week</a></h3></article></aside>
+        </main>"#;
+    let document = Html::parse_document(html);
+    let url = public_url("https://example.org/news").unwrap();
+    assert!(!is_article(&document));
+    let links = article_links(&document, &url);
+    assert_eq!(links, vec![
+        json!({"title":"First report from the region","url":"https://example.org/first"}),
+        json!({"title":"Second report from the region","url":"https://example.org/second"}),
+    ]);
+    let article = Html::parse_document(&html.replace("Website", "Article"));
+    assert!(is_article(&article));
+    assert!(article_links(&article, &url).is_empty());
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "live Vietnamese news index and original article"]
+async fn news_category_24h_leads_to_original_articles() {
+    let (index, _) = fetch_page("https://www.24h.com.vn/tin-tuc-trong-ngay-c46.html", None, None, false)
+        .await.unwrap();
+    assert_eq!(index["pageKind"], "index");
+    assert!(index["publishedAt"].is_null());
+    assert!(index["text"].as_str().is_some_and(|text| !text.contains("Dành riêng cho phái đẹp")));
+    let links = index["articles"].as_array().unwrap();
+    assert!(links.len() >= 2);
+    let (article, _) = fetch_page(links[0]["url"].as_str().unwrap(), None, None, false).await.unwrap();
+    assert_eq!(article["pageKind"], "article");
+    assert!(article["publishedAt"].is_string());
+    println!("{} main links; original {} published {}", links.len(), article["url"], article["publishedAt"]);
 }
 
 #[cfg(test)]

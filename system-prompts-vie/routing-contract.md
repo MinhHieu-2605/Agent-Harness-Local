@@ -36,6 +36,8 @@
          {"item":"approval","file":"modes/approval/ask.md","ok":true},
          {"item":"analysis","file":"query-analysis.md","ok":true}]}
 
+      Khi chưa chọn dự án, nextAction có thể chỉ dẫn mở tài liệu phân tích để tra cứu web. Công cụ web dùng được ở cả hai chế độ.
+
       Thành công, có tài liệu lỗi (lệnh vẫn succeeded, mục lỗi có ok là false):
       {"item":"approval","file":"modes/approval/ask.md","ok":false,"code":"UNKNOWN_DOCUMENT"}
 
@@ -96,18 +98,38 @@
     <error_handling>Mã lỗi có thể gặp: INVALID_ARGUMENT, INTERNAL.</error_handling>
   </operation>
 
-  <operation name="update_memory">
-    <purpose>Lập kế hoạch và xác định đầu ra trước khi tra cứu. Cập nhật thẻ sau từng kết quả hoặc nhóm lệnh song song. Không ghi suy luận riêng hoặc tự tạo mã nguồn.</purpose>
+  <operation name="write_execution_note">
+    <purpose>Ghi note công việc ngắn cho yêu cầu hiện tại. Apex ghi riêng kết quả công cụ thực tế.</purpose>
     <parameters>
-      <parameter name="plan" type="array" required="false" maxItems="8">Các bước theo thứ tự. Bắt buộc khi lập kế hoạch.</parameter>
-      <parameter name="expected_output" type="string" required="false" maxLength="400">Bắt buộc khi lập kế hoạch. Giữ qua các lần cập nhật.</parameter>
-      <parameter name="missing" type="string" required="false" maxLength="300"/>
-      <parameter name="summary" type="string" required="true" maxLength="400"/>
-      <parameter name="next_action" type="string" required="true" maxLength="220"/>
-      <parameter name="refs" type="array" required="true" maxItems="6">Chỉ giữ mã được cung cấp. Có thể để rỗng.</parameter>
+      <parameter name="expected_output" type="string" required="true"/>
+      <parameter name="progress" type="string" required="false"/>
+      <parameter name="next_action" type="object" required="true"/>
     </parameters>
-    <call_format>{"name":"update_memory","arguments":{"summary":"Đã tìm thấy bài phù hợp","next_action":"Đọc bài S2","refs":["S2"]}}</call_format>
-    <response_format>status, step, card, references</response_format>
+    <call_format>{"name":"write_execution_note","arguments":{"expected_output":"Summary with sources","next_action":{"tool":"read_tool_catalog","arguments":{"branch":"web"},"purpose":"List web tools"}}}</call_format>
+    <response_format>Trả status succeeded và note. Note trùng với lần gần nhất trả already_recorded. Bước dự kiến được thực hiện qua lệnh công cụ riêng.</response_format>
+  </operation>
+
+  <operation name="read_execution_memory">
+    <purpose>Đọc thao tác công cụ đã được Apex ghi trong lượt hiện tại. Chọn cấp theo dữ liệu cần dùng.</purpose>
+    <parameters>
+      <parameter name="level" type="integer" values="1 2 3" required="false"/>
+      <parameter name="before" type="integer" required="false"/>
+      <parameter name="action_id" type="string" required="false"/>
+      <parameter name="log_ref" type="string" required="false"/>
+      <parameter name="offset" type="integer" required="false"/>
+    </parameters>
+    <levels>
+      <level number="1">Danh mục thao tác gồm ID, công cụ, trạng thái, mode, thời điểm và đối tượng nếu có.</level>
+      <level number="2">Đầu vào và kết quả tóm tắt của một thao tác. Dùng action_id từ cấp 1.</level>
+      <level number="3">Kết quả gốc theo trang. Dùng log_ref từ cấp 2.</level>
+    </levels>
+    <call_format>
+      {"name":"read_execution_memory","arguments":{"level":1}}
+      {"name":"read_execution_memory","arguments":{"level":2,"action_id":"ID"}}
+      {"name":"read_execution_memory","arguments":{"level":3,"log_ref":"REF"}}
+    </call_format>
+    <response_format>Level 1: memory.headings, memory.latest_note, memory.next_before → before. Level 2: action, action.log_ref. Level 3: result, next_offset → offset.</response_format>
+    <execution_fields>mode là môi trường lúc thao tác chạy. execution có giá trị sequential, parallel khi thời gian chạy chồng nhau, hoặc skipped khi không thực thi. batch_id nhận diện nhóm web. started_at và finished_at là thời gian UTC khi có dữ liệu.</execution_fields>
   </operation>
 
   <operation name="read_skill">

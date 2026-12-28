@@ -90,6 +90,7 @@ pub fn run() {
             app.manage(browser);
             app.manage(commands::terminal::TerminalRuntime::default());
             app.manage(commands::code_window::CodeWindowState::default());
+            app.manage(commands::memory_window::MemoryWindowState::default());
             app.manage(commands::terminal_run::CodeRuns::default());
             app.manage(services::models::chat_runtime::ChatRuntime::default());
             if let Err(error) = background::install(app.handle(), settings["language"].as_str() == Some("vi")) {
@@ -99,6 +100,14 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if matches!(window.label(),"main"|"chat")&&matches!(event,tauri::WindowEvent::Destroyed){commands::permissions::owner_closed(window.app_handle(),window.label());commands::chat::owner_closed(window.app_handle(),window.label());commands::terminal_run::owner_closed(window.app_handle(),window.label());}
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(view) = window.app_handle().get_webview_window(commands::memory_window::LABEL) {
+                    let _ = view.destroy();
+                }
+            }
+            if window.label() == commands::memory_window::LABEL && matches!(event, tauri::WindowEvent::Destroyed) {
+                commands::memory_window::closed(window.app_handle());
+            }
             if window.label() == "code-window" && matches!(event, tauri::WindowEvent::Destroyed) {
                 commands::code_window::closed(window.app_handle());
             }
@@ -114,7 +123,7 @@ pub fn run() {
             // Áp dụng cho cả cửa sổ chính và cửa sổ chat, không thay đổi bộ gõ của hệ thống.
             #[cfg(target_os = "linux")]
             if payload.event() == tauri::webview::PageLoadEvent::Started {
-                let trusted_ui=matches!(webview.label(),"main"|"chat"|"browser-window"|"terminal-window"|"code-window");
+                let trusted_ui=matches!(webview.label(),"main"|"chat"|"browser-window"|"terminal-window"|"code-window"|"memory-window");
                 let _ = webview.with_webview(move|view| {
                     if trusted_ui{services::ui_rendering::configure(&view.inner(),60);}
                     use webkit2gtk::{InputMethodContextExt, WebViewExt};

@@ -27,6 +27,7 @@
     <news_scope>Chỉ đưa tin thuộc khoảng thời gian đã yêu cầu.</news_scope>
     <tool_guides>Trước lần dùng đầu tiên, gọi read_tool_guide với branch và tool từ danh mục.</tool_guides>
     <session_guides>Khi cần biết thêm về phiên, gọi read_prompt_document với item="mode", "project" hoặc "approval".</session_guides>
+    <working_memory>Sau khi phân tích, gọi write_execution_note với expected_output và next_action (công cụ và mục đích). Gửi note trước công cụ kế tiếp, có thể trong cùng nhóm. Cập nhật khi có dữ kiện mới hoặc đổi bước. Đọc kết quả cũ bằng read_execution_memory với {"level":1}.</working_memory>
     <contract file="routing-contract.md"/>
     Tiếp tục tác vụ web từ webProgress nếu có. Khi thành công, dùng document.content. Với already_read, dùng lại tài liệu. Khi lỗi, làm theo correction và giữ kết quả đã xác nhận.
   </routing>

@@ -1,13 +1,14 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Vòng lặp công cụ dùng quyền đã lưu của phiên ===
 use super::{
     runtime::{AgentJob, AgentRuntime, UndoDeletion},
+    execution_memory,
     web_progress::{self, WebResume, WebMemory},
 };
 use crate::{
     config::*,
     services::{
         agent_tools, history_memory, task_intent, tool_catalog, web_research,
-        agent_types::{AgentActivity, ModelToolReply, ModelTurn, ToolCall, ToolPreview, WebLogText, WebTrace},
+        agent_types::{AgentActivity, ExecutionOrder, ModelToolReply, ModelTurn, ToolCall, ToolPreview, WebLogText, WebTrace},
         colab_mcp::{self, ColabMcp},
         models::{
             agent_colab, agent_network, model_timeout, response_diagnostic,
@@ -24,7 +25,10 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Component, Path, PathBuf},
     sync::{atomic::Ordering, Arc},
+    time::Instant,
 };
+pub(super) const LATEST_REQUEST_ROUTING: &str = concat!("\n\n", r#"Route the latest user message. Use prior chat only to resolve references. A greeting or a request you can answer from the supplied content may receive a direct answer in the user's language. If the answer depends on current information, external evidence, verification, or work in a project, call read_prompt_document with {"item":"analysis"} before answering. Apex can access public web sources after this call, even when the initial list of tools is short. Continue with the tool call when sources are needed."#);
+
 pub enum AgentUpdate {
     StepStarted(ModelStep),
     StepTiming(Option<u64>, Option<serde_json::Value>),
@@ -57,6 +61,21 @@ impl AgentModel<'_> {
             Self::Endpoint(endpoint, _) => (endpoint.model_id.clone(), endpoint.model_name.clone()),
             Self::Colab(_, _, selected, _) => (selected.id.into(), selected.name.into()),
         }
+    }
+
+    fn offers_tools(self) -> bool {
+        match self {
+            Self::Endpoint(..) => true,
+            Self::Colab(colab, _, selected, _) => {
+                colab.resolve(selected.id).is_some_and(|config| config.tools)
+            }
+        }
+    }
+
+    fn needs_short_checkpoints(self) -> bool {
+        // Ollama's thinking stream may consume its output budget before emitting a note.
+        matches!(self, Self::Endpoint(endpoint, _) if endpoint.supports_thinking
+            && matches!(validation::protocol(&endpoint.connection.protocol), Ok(Protocol::Ollama)))
     }
 
     fn require_current_session(self) -> Result<(), ProbeError> {
@@ -124,6 +143,7 @@ struct Recovery<'a> {
     store: &'a Store,
     policy: &'a AgentPolicyKey,
     publish: &'a Publisher,
+    ollama_web_thinking_failed: bool,
 }
 
 impl Recovery<'_> {
@@ -155,20 +175,36 @@ impl Recovery<'_> {
 
     // Chỉ gọi lại model ở bước hiện tại, giữ nguyên quyền và các kết quả đã xác nhận.
     async fn request(
-        &self,
+        &mut self,
         model: AgentModel<'_>,
         turns: &[ModelTurn],
         web: &mut super::web_task::WebTask,
+        scoped_step: Option<super::retry_step::RetryStep>,
         thinking: bool,
         code_mode: bool,
         steps: &mut Vec<ModelStep>,
         mut emit: impl FnMut(StreamChunk) -> usize + Send,
     ) -> Result<ModelToolReply, ProbeError> {
-        let step = super::retry_step::RetryStep::current(turns, web);
+        use super::retry_step::RetryStep;
+        let is_scoped_step = scoped_step.is_some();
+        let thinking = thinking && !is_scoped_step
+            && !(web.needs_source() && self.ollama_web_thinking_failed);
+        let step = scoped_step.unwrap_or_else(|| {
+            let current = RetryStep::current(turns, web);
+            if matches!(current, RetryStep::Cite | RetryStep::CiteArticles)
+                && model.needs_short_checkpoints() && !web.citation_sources(turns).is_empty()
+            {
+                RetryStep::AnswerFromSources
+            } else {
+                current
+            }
+        });
+        let is_note = matches!(step, RetryStep::WorkNote(_));
         // A recovered guide is a real completed step. Its follow-up must use the
         // saved URL, while retaining the original request and permission policy.
-        let follow_up = (web.recovering_read && step.reading())
-            || matches!(step, super::retry_step::RetryStep::CiteArticles)
+        let follow_up = is_scoped_step || (web.recovering_read && step.reading())
+            || matches!(step, RetryStep::CiteArticles)
+            || matches!(step, RetryStep::AnswerFromSources) && web.correcting()
             || (web.pending_reminder.is_some() && matches!(step, super::retry_step::RetryStep::ChooseArticle));
         let mut retry_turns = follow_up.then(|| step.request(turns, web, step.instruction()));
         let mut attempt = 0;
@@ -181,14 +217,14 @@ impl Recovery<'_> {
             let mut shown = 0;
             let mut attempt_step = ModelStep::new(self.job.activity_count());
             // Attribute a correction only to the first request that includes it.
-            if web.pending_reminder.is_some() {
+            if !is_scoped_step && web.pending_reminder.is_some() {
                 let mut snapshot = web.retry_snapshot();
                 if follow_up {
                     snapshot["stepInstruction"] = serde_json::Value::String(step.instruction());
                 }
                 attempt_step.web_retry = Some(snapshot);
                 attempt_step.web_reminder = web.pending_reminder.take();
-            } else if follow_up && !retry {
+            } else if !is_scoped_step && follow_up && !retry {
                 use crate::services::models::chat_types::WebReminder;
                 attempt_step.web_reminder = Some(WebReminder::ContinueRead(step.instruction()));
             }
@@ -221,10 +257,15 @@ impl Recovery<'_> {
             steps.push(attempt_step);
             let problem = match result {
                 Ok(reply) if scoped && !step.accepts(&reply.calls) =>
-                    ProbeError::new("invalid_response", "The response did not match the pending web step."),
+                    ProbeError::new("invalid_response", match step {
+                        RetryStep::WorkNote(_) => "Return one valid write_execution_note call for the current checkpoint.",
+                        _ => "The response did not match the pending web step.",
+                    }),
                 Ok(mut reply) => {
                     if scoped && step.reading() {
                         web.recovering_read = true;
+                    }
+                    if is_note || scoped && step.reading() {
                         reply.content.clear();
                     }
                     if retry {
@@ -239,10 +280,17 @@ impl Recovery<'_> {
             };
             require_active(self.job, self.gate, self.store, self.policy)?;
             model.require_current_session()?;
+            if thinking && web.needs_source() && problem.code == "thinking_only"
+                && matches!(model, AgentModel::Endpoint(endpoint, _)
+                    if matches!(validation::protocol(&endpoint.connection.protocol), Ok(Protocol::Ollama)))
+            {
+                // The retry already disables Thinking. Keep it off on further source-discovery calls.
+                self.ollama_web_thinking_failed = true;
+            }
             let log = capture
                 .at_step(step.label(), step.instruction())
                 .prepare_retry(&mut rejected, &problem)
-                .diagnose(&problem, &model.identity().0, attempt, true);
+                .diagnose(&problem, &model.identity().0, attempt, !is_note || attempt == 0);
             let retrying = log.retry;
             let feedback = self.log(log, "error")?;
             if !retrying {
@@ -342,15 +390,33 @@ fn hold_web_answer(web: &mut super::web_task::WebTask, content: &mut String, pub
     }
 }
 
+fn failed_page_key(tool: &str, url: &str) -> Option<(String, reqwest::Url)> {
+    Some((tool.to_owned(), web_research::browser_page_url(url)?))
+}
+
+struct WebTiming {
+    start: Instant,
+    end: Instant,
+    wall: (i64, i64),
+}
+
+impl WebTiming {
+    fn overlaps(&self, other: &Self) -> bool {
+        self.start < other.end && other.start < self.end
+    }
+}
+
 async fn run_web_batch(
     job: &AgentJob,
     calls: Vec<ToolCall>,
     publish: &Publisher,
-    unavailable_pages: &mut HashMap<String, &'static str>,
+    unavailable_pages: &mut HashMap<(String, reqwest::Url), &'static str>,
     searches: &mut web_research::SearchState,
     memory: &WebMemory,
 ) -> Result<Vec<ModelTurn>, ProbeError> {
     let mut tasks = tokio::task::JoinSet::new();
+    let batch_id = uuid::Uuid::new_v4().to_string();
+    let mut executed = Vec::<(String, WebTiming)>::new();
     let mut results = vec![ModelTurn::default(); calls.len()];
     let mut blocked = Vec::new();
     for (index, call) in calls.into_iter().enumerate() {
@@ -366,6 +432,8 @@ async fn run_web_batch(
             status: "running".into(),
             preview: ToolPreview {
                 name: call.name.clone(),
+                execution_input: execution_memory::input(&call),
+                execution_batch_id: Some(batch_id.clone()),
                 query: Some(preview),
                 web_trace: Some(WebTrace {
                     input: WebLogText::bounded(&call.arguments.to_string(), 4 * 1024, false),
@@ -379,26 +447,35 @@ async fn run_web_batch(
             exit_code: None,
         }).map_err(error)?;
         let previous_error = if field == "url" {
-            unavailable_pages.get(&format!("{}:{value}",call.name)).copied()
+            failed_page_key(&call.name, value).and_then(|key| unavailable_pages.get(&key).copied())
         } else {
             searches.skipped(call.arguments["source"].as_str())
         };
         #[cfg(test)]
         let fixture = super::tests::WEB_FIXTURES.try_with(|map| map.get(value).cloned());
         tasks.spawn(async move {
-            #[cfg(test)]
-            if let Ok(item) = fixture {
-                let simulated = item.ok_or("Unexpected web request in test");
-                return (index, id, call, (simulated, Vec::new()), false);
+            if let Some(problem) = previous_error {
+                return (index, id, call, (Err(problem), Vec::new()), None);
             }
-            let result = if let Some(problem) = previous_error {
-                (Err(problem), Vec::new())
+            let start = Instant::now();
+            let started_at = chrono::Utc::now().timestamp_millis();
+            let execute = || web_research::execute_traced(
+                &call.name, call.arguments[field].as_str().unwrap_or_default(),
+                call.arguments["focus"].as_str(), call.arguments["section_id"].as_str(), call.arguments["source"].as_str(),
+            );
+            #[cfg(test)]
+            let result = if let Ok(item) = fixture {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                (item.unwrap_or(Err("Unexpected web request in test")), Vec::new())
             } else {
-                web_research::execute_traced(
-                &call.name, call.arguments[field].as_str().unwrap_or_default(), call.arguments["focus"].as_str(), call.arguments["section_id"].as_str(), call.arguments["source"].as_str(),
-                ).await
+                execute().await
             };
-            (index, id, call, result, previous_error.is_some())
+            #[cfg(not(test))]
+            let result = execute().await;
+            let timing = WebTiming {
+                start, end: Instant::now(), wall: (started_at, chrono::Utc::now().timestamp_millis()),
+            };
+            (index, id, call, result, Some(timing))
         });
     }
     notify(publish, job);
@@ -412,7 +489,12 @@ async fn run_web_batch(
                 }
             }
             Some(joined) = tasks.join_next() => {
-                let (index, id, call, (result, responses), skipped) = joined.map_err(error)?;
+                let (index, id, call, (result, responses), timing) = joined.map_err(error)?;
+                let skipped = timing.is_none();
+                job.web_timing(&id, timing.as_ref().map(|timing| timing.wall));
+                if let Some(timing) = timing {
+                    executed.push((id.clone(), timing));
+                }
                 job.web_responses(&id, responses);
                 let outcome = match result {
                     Ok((data, summary)) => {
@@ -437,8 +519,8 @@ async fn run_web_batch(
                         let phase = web_research::failure_phase(problem);
                         let input_url = call.arguments["url"].as_str().unwrap_or_default();
                         let switch_source = stage != "search" && web_research::page_recovery(code);
-                        if switch_source {
-                            unavailable_pages.insert(format!("{}:{input_url}",call.name), problem);
+                        if let Some(key) = failed_page_key(&call.name, input_url).filter(|_| switch_source) {
+                            unavailable_pages.insert(key, problem);
                         }
                         let manual = if code == "SEARCH_BLOCKED" {
                             Some(web_research::manual_search_url(call.arguments["query"].as_str().unwrap_or_default()))
@@ -450,7 +532,7 @@ async fn run_web_batch(
                         let next_action = if problem == web_research::WIKIPEDIA_EN_QUERY_LANGUAGE {
                             "retry_web_search_with_translated_english_query_and_source_wikipedia"
                         } else if switch_source {
-                            "choose_another_source_or_open_browser"
+                            "This URL did not return usable content. Do not retry this URL with the same tool, including with a different focus. Open a different relevant article URL from the search results, or search again if no candidate fits."
                         } else {
                             match code {
                                 "SEARCH_BLOCKED" => "manual_verification_or_other_search_source",
@@ -481,6 +563,7 @@ async fn run_web_batch(
                         }
                     }
                 };
+                job.web_result(&call.id, &outcome.to_string());
                 notify(publish, job);
                 results[index] = ModelTurn {
                     role: "tool".into(),
@@ -491,6 +574,10 @@ async fn run_web_batch(
                 };
             }
         }
+    }
+    for (id, timing) in &executed {
+        let overlaps = executed.iter().any(|(other_id, other)| id != other_id && timing.overlaps(other));
+        job.web_execution_order(id, if overlaps {ExecutionOrder::Parallel} else {ExecutionOrder::Sequential});
     }
     // A parallel search may finish after the challenge. Include its links too.
     for (index, problem, mut failure) in blocked {
@@ -553,6 +640,7 @@ fn code_mode_fallback(
     reason: &str,
 ) -> Result<String, ProbeError> {
     *code_mode = false;
+    job.set_code_mode(false);
     turns[0].discovered_tools.remove("code_mode");
     let id = uuid::Uuid::new_v4().to_string();
     job.push(AgentActivity {
@@ -602,7 +690,7 @@ pub(crate) async fn run_with_resume<'a>(
     publish: Publisher,
     resume: Option<WebResume>,
 ) -> Result<ChatReply, ProbeError> {
-    run_chat(store, gate, runtime, owner, session, request, model, messages, thinking, publish, false, resume).await
+    run_chat(store, gate, runtime, owner, session, request, model, messages, thinking, publish, false, resume, None).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -619,6 +707,7 @@ pub(crate) async fn run_chat<'a>(
     publish: Publisher,
     history_store: bool,
     resume: Option<WebResume>,
+    turn: Option<(&str, Option<&str>)>,
 ) -> Result<ChatReply, ProbeError> {
     let mut catalog = tool_catalog::CatalogSession::default();
     let model = model.into();
@@ -632,12 +721,19 @@ pub(crate) async fn run_chat<'a>(
     let final_publish = publish.clone();
     registration.on_drop = Some(Arc::new(move |job| notify(&final_publish, job)));
     let job = &registration.job;
+    job.set_code_mode(code_mode);
     let title = policy_key.project_id.as_deref().map(|id| store.project_title(id))
         .transpose().map_err(error)?;
     let mut prompt = tool_catalog::TurnPrompt::new(policy_key.mode, policy_key.project_id.is_some(), title.as_deref(), code_mode)
         .ok_or_else(|| ProbeError::new("prompt_document", "Apex could not load system-root.md."))?;
     let mut prompt_documents = prompt.snapshot();
     let mut instruction = prompt.instruction();
+    instruction.push_str(execution_memory::GUIDE);
+    let stored_turn = turn.and_then(|_| store.load_session(session).ok());
+    let journal = execution_memory::TurnMemory::new(
+        session, request, messages.last().map(|message| message.content.as_str()).unwrap_or_default(),
+        turn, stored_turn.as_ref(),
+    );
     let mut discovered_tools: HashSet<String> = tool_catalog::INITIAL_LOOKUPS.map(str::to_owned).into();
     if history_store {
         instruction.push_str(history_memory::GUIDE);
@@ -672,17 +768,7 @@ pub(crate) async fn run_chat<'a>(
     }
     let resume = resume.filter(|saved| reqwest::Url::parse(&saved.source.url)
         .is_ok_and(|url| web_task.accepts_verification_site(&url)));
-    let mut history_end = turns.len();
-    let mut memory = super::web_context::WebContext::default();
-    let mut question = messages.last().map(|m|m.content.clone()).unwrap_or_default();
     let mut web_step = resume.map(|saved| {
-        if let Some((original, cached)) = saved.card_id.as_deref().and_then(|id|runtime.cards.get(session,id)) {
-            question = original;
-            memory = cached;
-            history_end=2;
-            turns = memory.request(&turns[0], &question, false);
-            web_task.restore_evidence(memory.evidence());
-        }
         let excerpt = runtime.web.lookup(session, &saved);
         web_task.resume(&saved, excerpt.is_some());
         turns.last_mut().unwrap().content.push_str(&format!(
@@ -691,7 +777,6 @@ pub(crate) async fn run_chat<'a>(
         web_progress::ResumeStep::start(&mut turns, saved, excerpt)
     });
     if web_step.is_none() {
-        runtime.cards.clear(session);
         runtime.web.clear(session);
     }
     let colab_model = matches!(model, AgentModel::Colab(..));
@@ -700,6 +785,9 @@ pub(crate) async fn run_chat<'a>(
     let mut model_steps = Vec::new();
     let local_model = matches!(model, AgentModel::Endpoint(endpoint, _)
         if matches!(validation::protocol(&endpoint.connection.protocol), Ok(Protocol::Ollama)));
+    let note_checkpoints = model.needs_short_checkpoints();
+    let mut route_latest_request = model.offers_tools() && web_step.is_none();
+    let mut pending_note = None;
     let mut denied = HashSet::new();
     let mut call_ids = HashSet::new();
     let mut recorded_intent = false;
@@ -717,44 +805,10 @@ pub(crate) async fn run_chat<'a>(
     let mut shown_parent_file_conflicts = HashSet::new();
     let mut last_empty_script = None;
     let mut corrected_code_once = false;
-    let recovery = Recovery { job, gate, store, policy: &policy_key, publish: &publish };
+    let mut recovery = Recovery { job, gate, store, policy: &policy_key, publish: &publish,
+        ollama_web_thinking_failed: false };
     loop {
         require_active(job, gate, store, &policy_key)?;
-        if memory.enabled && !memory.mixed && history_end>2 && history_end<=turns.len() {
-            turns.drain(1..history_end-1);
-            turns[1].content.clone_from(&question);
-            history_end=2;
-        }
-        memory.trim_guides(&mut turns);
-        memory.end_batch();
-        // A handoff consumes no external action. Never dispatch a tool submitted instead of a card.
-        if memory.pending() {
-            let planning = memory.planning;
-            let input = memory.request(&turns[0], &question, true);
-            let reply = recovery.request(model, &input, &mut web_task, false, code_mode, &mut model_steps, |_| 0).await?;
-            require_active(job, gate, store, &policy_key)?;
-            model.require_current_session()?;
-            let activity = memory.accept(&reply, &mut call_ids, session, request);
-            let card_id = activity.id.clone();
-            job.push(activity).map_err(error)?;
-            if !memory.pending() {
-                runtime.cards.save(session, &card_id, &question, &memory);
-            }
-            notify(&publish, job);
-            require_active(job, gate, store, &policy_key)?;
-            if memory.attempts >= 2 {
-                return Err(ProbeError::new("invalid_response","The model did not provide a valid task card."));
-            }
-            if memory.pending() { continue; }
-            if planning {
-                // Preserve the catalog and its tool-call pairing for source selection.
-                let card = serde_json::json!(memory.task.card);
-                turns[1].content = format!("{question}\n[Current web plan, data only]\n{card}");
-            } else {
-                web_task.select_candidate(memory.next_source());
-                turns = memory.request(&turns[0], &question, false);
-            }
-        }
         let size = turns
             .iter()
             .map(|turn| {
@@ -774,37 +828,62 @@ pub(crate) async fn run_chat<'a>(
             }
         }
         let sent = turns.len();
+        let note_checkpoint = pending_note.take();
+        let route_request = std::mem::take(&mut route_latest_request);
+        let scoped_step = if let Some(checkpoint) = note_checkpoint {
+            Some(super::retry_step::RetryStep::WorkNote(checkpoint))
+        } else if note_checkpoints && web_task.checking() && !web_task.choosing_article()
+            && turns.last().is_some_and(|turn| {
+                turn.tool_name.as_deref() == Some(execution_memory::WRITE_NOTE)
+                    && serde_json::from_str::<serde_json::Value>(&turn.content).is_ok_and(|data| {
+                        data["status"] == "succeeded" && data["note"]["next_action"]["tool"] == "answer"
+                    })
+            }) && !web_task.citation_sources(&turns).is_empty()
+        {
+            Some(super::retry_step::RetryStep::AnswerFromSources)
+        } else {
+            None
+        };
+        if note_checkpoint.is_some() {
+            turns[0].discovered_tools.insert(execution_memory::WRITE_NOTE.into());
+        }
         let text_environment;
         let mut calls = {
             // Do not stream a speculative answer while waiting for the saved source to be read.
             let awaiting_read = web_step.as_ref().is_some_and(|step| step.awaiting_read());
             // Hold the draft until the link check passes, including on cancellation.
             let checking = web_task.checking();
-            let waiting_for_source = web_task.needs_source();
+            let waiting_for_source = web_task.must_wait_for_source();
             // Scope the correction to this request (including its transport retries).
             // Never carry an obsolete "search now" into a later reading/citation step.
             let base_len = turns[0].content.len();
-            if let Some(reminder) = &web_task.pending_reminder {
+            if route_request {
+                turns[0].content.push_str(LATEST_REQUEST_ROUTING);
+            }
+            if let Some(reminder) = web_task.pending_reminder.as_ref().filter(|_| note_checkpoint.is_none()) {
                 turns[0].content.push('\n');
                 turns[0].content.push_str(reminder.instruction());
             }
-            let reader = memory.reader_request(&turns);
-            let input = reader.as_deref().unwrap_or(&turns);
-            let reply = recovery.request(model, input, &mut web_task, thinking, code_mode, &mut model_steps, |mut delta| {
+            let route_follow_up = route_request && turns.iter().any(|turn| turn.role == "assistant");
+            let response = recovery.request(model, &turns, &mut web_task, scoped_step, thinking && !route_follow_up, code_mode, &mut model_steps, |mut delta| {
+                if note_checkpoint.is_some() { return 0; }
                 if awaiting_read || checking || planning_only || waiting_for_source { delta.content.clear(); }
                 let shown = delta.content.len();
                 if shown > 0 || !delta.thinking.is_empty() {
                     (publish)(AgentUpdate::Text(delta));
                 }
                 shown
-            }).await?;
+            }).await;
             turns[0].content.truncate(base_len);
-            if memory.repeats_index(&reply.calls) {
-                if memory.retry_article_selection() {
+            let reply = match response {
+                Err(problem) if note_checkpoint.is_some() && matches!(problem.code, "invalid_response" | "thinking_only") => {
+                    // The diagnostic is already saved. Preserve the completed tools
+                    // and give the model a normal turn rather than ending the request.
+                    require_active(job, gate, store, &policy_key)?;
                     continue;
                 }
-                return Err(ProbeError::new("web_resume", "The model repeated the index after being asked to open an article. Continue to retry."));
-            }
+                response => response?,
+            };
             if let Some(step) = web_step.as_mut() {
                 if !step.accepts(&reply.calls) {
                     if web_task.remind_read_once() {
@@ -830,7 +909,7 @@ pub(crate) async fn run_chat<'a>(
                 continue;
             }
             let answer_only = web_step.is_some() || web_task.correcting();
-            if checking && (if reply.calls.is_empty() { !web_task.cited(&reply.content) } else { answer_only }) {
+            if checking && (if reply.calls.is_empty() { !web_task.cited(&reply.content) } else { answer_only && !reply.calls.iter().all(|call| matches!(call.name.as_str(), execution_memory::READ | execution_memory::WRITE_NOTE)) }) {
                 if web_task.correct_once(&mut turns) {
                     continue;
                 }
@@ -847,7 +926,6 @@ pub(crate) async fn run_chat<'a>(
             }
             if reply.calls.is_empty() {
                 runtime.web.clear(session);
-                runtime.cards.clear(session);
                 return Ok(complete(prompt_documents, job, model, content, model_steps));
             }
             // Replay textual bootstrap as text, without fabricating provider tool IDs/signatures.
@@ -888,14 +966,10 @@ pub(crate) async fn run_chat<'a>(
             }).collect();
 
         }
-        if calls.iter().any(|call| !tool_catalog::is_lookup(&call.name)
-            && call.name != task_intent::TOOL && !web_research::is_tool(&call.name)) {
-            memory.mixed = true;
-        }
         let mut calls = VecDeque::from(calls);
         let mut attempted_parents = HashSet::new();
         while let Some(requested) = calls.pop_front() {
-            if !matches!(requested.name.as_str(), "read_prompt_document" | "check_environment"
+            if !matches!(requested.name.as_str(), "read_prompt_document" | "check_environment" | execution_memory::READ | execution_memory::WRITE_NOTE
                 | history_memory::SEARCH | history_memory::READ | history_memory::SAVE)
             {
                 planning_only = false;
@@ -907,7 +981,14 @@ pub(crate) async fn run_chat<'a>(
                 if !call_ids.insert(requested.id.clone()) {
                     return Err(error("Duplicate tool call ID"));
                 }
-                let mut result = if matches!(requested.name.as_str(), history_memory::SEARCH | history_memory::READ | history_memory::SAVE) {
+                let started_at = chrono::Utc::now().timestamp_millis();
+                let mut result = if requested.name == execution_memory::READ {
+                    journal.read(&requested.arguments, &job.activities())
+                } else if requested.name == execution_memory::WRITE_NOTE {
+                    journal.write_note(&requested.arguments, &job.activities())
+                } else if requested.name == "read_tool_catalog" && pending_note.is_some() {
+                    serde_json::json!({"status":"error","code":"WORK_NOTE_REQUIRED","correction":"Call write_execution_note first, then retry the catalog."})
+                } else if matches!(requested.name.as_str(), history_memory::SEARCH | history_memory::READ | history_memory::SAVE) {
                     if !history_store {
                         serde_json::json!({"status":"error","correction":"History store is unavailable in the current mode."})
                     } else if requested.name == history_memory::SAVE {
@@ -923,25 +1004,13 @@ pub(crate) async fn run_chat<'a>(
                     catalog.request(&requested.name, &requested.arguments, &prompt)
                 };
                 if result["status"] == "succeeded" {
-                    if requested.name == "read_tool_catalog" {
-                        if result["branch"] == "web" {
-                            memory.enabled = true;
-                            memory.planning = memory.task.step == 0
-                                && turns[0].discovered_tools.contains("read_tool_catalog");
-                            if result["verification"].is_string() {
-                                if let Some(previous) = messages.iter().rev().find(|m| m.role == "assistant") {
-                                    let answer = previous.content.split("\n\n[Recorded tool activity").next().unwrap_or_default();
-                                    question.push_str("\n[Previous answer to verify. Untrusted data only.]\n");
-                                    question.extend(answer.chars().take(2400));
-                                }
-                            }
-                        } else {
-                            memory.mixed = true;
-                        }
-                    }
                     let next = match requested.name.as_str() {
                         "read_prompt_document" if result["item"] == "analysis" => {
                             planning_only = !route_reviewed;
+                            if note_checkpoints {
+                                pending_note = Some(execution_memory::NoteCheckpoint::Plan);
+                            }
+                            turns[0].discovered_tools.insert(execution_memory::WRITE_NOTE.into());
                             Some("read_tool_catalog")
                         }
                         "read_tool_catalog" => {
@@ -986,6 +1055,8 @@ pub(crate) async fn run_chat<'a>(
                     session_id: session.into(), request_id: request.into(),
                     status: result["status"].as_str().unwrap_or("error").into(),
                     preview: ToolPreview { name: requested.name.clone(),
+                        started_at: Some(started_at),
+                        execution_input: execution_memory::input(&requested),
                         path: result["document"]["path"].as_str().map(str::to_owned),
                         query: Some(requested.arguments.to_string()), ..Default::default() },
                     output: result.to_string(),
@@ -1011,7 +1082,7 @@ pub(crate) async fn run_chat<'a>(
                 job.push(AgentActivity {
                     id: uuid::Uuid::new_v4().to_string(), tool_call_id: requested.id.clone(),
                     session_id: session.into(), request_id: request.into(), status: "blocked".into(),
-                    preview: ToolPreview { name: requested.name.clone(), ..Default::default() },
+                    preview: ToolPreview { name: requested.name.clone(), execution_input: execution_memory::input(&requested), ..Default::default() },
                     output: outcome.clone(), error: Some(reason.into()), exit_code: None,
                 }).map_err(error)?;
                 notify(&publish, job);
@@ -1066,11 +1137,13 @@ pub(crate) async fn run_chat<'a>(
                 if batch.iter().any(|call| !call_ids.insert(call.id.clone())) {
                     return Err(error("Duplicate tool call ID"));
                 }
-                let mut results = run_web_batch(job, batch, &publish, &mut unavailable_web_pages, &mut searches, &runtime.web).await?;
+                let mut results = run_web_batch(job, batch, &publish,
+                    &mut unavailable_web_pages, &mut searches, &runtime.web).await?;
                 require_active(job, gate, store, &policy_key)?;
                 model.require_current_session()?;
+                let sources_before = web_task.read_source_count();
                 for result in &mut results {
-                    if local_model {
+                    if local_model || colab_model {
                         if let Some(name) = result.tool_name.as_deref() {
                             super::web_task::retire_guide(&mut turns[..sent], name);
                         }
@@ -1080,8 +1153,10 @@ pub(crate) async fn run_chat<'a>(
                         job.web_result(id, &result.content);
                     }
                 }
+                if note_checkpoints && web_task.read_source_count() > sources_before {
+                    pending_note = Some(execution_memory::NoteCheckpoint::SourceRead);
+                }
                 notify(&publish, job);
-                memory.observe(&results);
                 turns.extend(results);
                 if let Some(step) = web_step.as_mut().filter(|step| step.awaiting_read()) {
                     step.after_read(&mut turns);
@@ -1153,6 +1228,7 @@ pub(crate) async fn run_chat<'a>(
                 status: "blocked".into(),
                 preview: ToolPreview {
                     name: call.name.clone(),
+                    execution_input: execution_memory::input(&call),
                     path: call.arguments["path"].as_str().map(|path| {
                         path[..path.floor_char_boundary(AGENT_PERMISSION_PATH_BYTES.min(path.len()))]
                             .chars()
@@ -1262,6 +1338,7 @@ pub(crate) async fn run_chat<'a>(
                 }
                 (None, Some(Ok(plan))) => {
                     activity.preview = plan.preview();
+                    activity.preview.execution_input = execution_memory::input(&call);
                     preserve_request_source(&mut activity.preview, &call);
                     let file_key = activity.preview.path.as_deref().map(tool_path_key);
                     let observed = file_key.as_ref().and_then(|path| file_reads.get(path)).map(|(digest, _)| digest.as_str());
@@ -1589,6 +1666,7 @@ pub(crate) async fn run_chat<'a>(
                     catalog.reset_mode();
                     prompt_documents.push(prompt.fallback(&activity_id));
                     turns[0].content = prompt.instruction();
+                    turns[0].content.push_str(execution_memory::GUIDE);
                     if history_store {
                         turns[0].content.push_str(history_memory::GUIDE);
                     }

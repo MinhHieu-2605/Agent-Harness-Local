@@ -26,7 +26,7 @@ pub(super) fn window_action(
     target: String,
     action: String,
 ) -> Result<Value, String> {
-    if target == "code-window" {
+    if matches!(target.as_str(), "code-window" | "memory-window") {
         if window.label() != target || window.window().label() != target {
             return Err("Invalid window target".into());
         }

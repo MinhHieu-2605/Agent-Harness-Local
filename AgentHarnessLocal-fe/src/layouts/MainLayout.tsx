@@ -22,6 +22,8 @@ import { useTerminal } from '../core/hooks/useTerminal.hook';
 import { SshSidebar } from '../components/shared/SshSidebar';
 import { TerminalPanel } from '../components/shared/TerminalPanel';
 import { BrowserWindow } from '../components/shared/BrowserWindow';
+import type {MemoryKind} from '../core/utils/memoryWindow.util';
+import {useMemoryWindow} from '../core/hooks/useMemoryWindow.hook';
 import { useCodeWindow } from '../core/hooks/useCodeWindow.hook';
 import type { CodeWindowAction } from '../config/codeWindow.config';
 import { useFileViewer } from '../core/hooks/useFileViewer.hook';
@@ -79,7 +81,7 @@ export function MainLayout() {
   const [showSshDialog, setShowSshDialog] = useState(false);
   const [browserMounted,setBrowserMounted]=useState(false);
   const [changes, setChanges] = useState<{ sessionId: string; selection: ChatChangeSelection } | null>(null);
-  const [isMemoryOpen, setIsMemoryOpen] = useState(true);
+  const [openMemory, setOpenMemory] = useState<MemoryKind | null>('execution');
   const [isFolderOpen, setIsFolderOpen] = useState(false);
   const [isSshFolderOpen, setIsSshFolderOpen] = useState(false);
   const sshFolderOpen = isSshPage && isSshFolderOpen;
@@ -101,7 +103,10 @@ export function MainLayout() {
   const isSettingsPage = pathname === '/settings';
   const visibleChanges = changes && isHomePage && !terminalFull && fileViewer.view === 'chat'
     && changes.sessionId === chat.activeSessionId ? changes.selection : null;
-  const visibleMemory = isMemoryOpen && isHomePage && !terminalFull && fileViewer.view === 'chat' && !visibleChanges;
+  const memoryRequested = openMemory !== null && isHomePage && !terminalFull && fileViewer.view === 'chat' && !visibleChanges;
+  const activeChat = chat.sessionContext(chat.activeSessionId, workspace.activeProjectId);
+  const memory = useMemoryWindow(memoryRequested, openMemory ?? 'execution', activeChat.session, activeChat.partial);
+  const visibleMemory = memoryRequested && !memory.expanded;
   const visibleFolder = !visibleMemory && !visibleChanges && !isSettingsPage && !isColabPage && !isLibraryPage && (isSshPage ? sshFolderOpen : isFolderOpen);
   const settingsSection = getSettingsSection(new URLSearchParams(search).get('section'));
   const isCodeView = isHomePage && fileViewer.view === 'code';
@@ -113,7 +118,6 @@ export function MainLayout() {
   const toggleLabel = `${isPanelOpen ? 'Close' : 'Open'} ${panelLabel}`;
   const panelPresence=useMotionPresence<HTMLElement>(isPanelOpen,'left');
   const pageMotion=useMotionChange(`${pathname}${search}:${fileViewer.view}:${fileViewer.view==='code'?fileViewer.activeId:chat.activeSessionId}`);
-  const activeChat = chat.sessionContext(chat.activeSessionId, workspace.activeProjectId);
   const detachedContext = chat.sessionContext(detachedChat.target?.sessionId ?? null);
   const chatUndo = useChatDeletionUndo(activeChat);
   const detachedUndo = useChatDeletionUndo(detachedContext);
@@ -125,6 +129,7 @@ export function MainLayout() {
   useUnsavedCodeGuard(fileViewer.hasUnsavedChanges || sshFiles.hasUnsavedChanges);
   const folderPanelKey = isSshPage ? 'ssh' : `local:${workspace.activeProjectId ?? ''}`;
   const resize = useResizablePanels({
+    rightPanel: visibleMemory ? openMemory ?? 'execution' : 'folder',
     chatOpen: isPanelOpen,
     folderOpen: visibleFolder || visibleMemory,
     folderPanelKey: visibleMemory ? 'memory' : folderPanelKey,
@@ -282,18 +287,23 @@ export function MainLayout() {
 
   function handleReviewChanges(selection: ChatChangeSelection) {
     if (activeChat.session) {
-      setIsMemoryOpen(false);
+      setOpenMemory(null);
       setChanges({ sessionId: activeChat.session.id, selection });
     }
   }
-  function handleToggleMemory() {
+  function handleToggleMemory(kind: MemoryKind) {
+    if (memory.expanded) {
+      setOpenMemory(kind);
+      void memory.expand?.(kind);
+      return;
+    }
     setChanges(null);
     setIsFolderOpen(false);
-    setIsMemoryOpen(!visibleMemory);
+    setOpenMemory(visibleMemory && openMemory === kind ? null : kind);
   }
 
   function handleToggleFolder() {
-    setIsMemoryOpen(false);
+    setOpenMemory(null);
     if (visibleChanges || visibleMemory) {
       setChanges(null);
       setIsFolderOpen(true);
@@ -308,7 +318,7 @@ export function MainLayout() {
   function handleCloseSshFolder() { setIsSshFolderOpen(false); }
   function handleCloseVisibleFolder() {
     if (isSshPage) handleCloseSshFolder();
-    else if (visibleMemory) setIsMemoryOpen(false);
+    else if (visibleMemory) setOpenMemory(null);
     else handleCloseFolder();
   }
 
@@ -332,7 +342,7 @@ export function MainLayout() {
 
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Thanh ngang chứa bộ chọn đính kèm; thanh dọc dùng MainNavigation, nội dung theo Outlet ===
   return (
-    <div ref={resize.shellRef} className={`app-shell${isPanelOpen ? '' : ' is-panel-closed'}${visibleFolder || visibleMemory ? ' has-folder-window' : ''}${visibleChanges ? ' has-changes-window' : ''}`}>
+    <div ref={resize.shellRef} className={`app-shell${isPanelOpen ? '' : ' is-panel-closed'}${visibleMemory ? ' has-folder-window has-memory-window' : visibleFolder ? ' has-folder-window' : ''}${visibleChanges ? ' has-changes-window' : ''}`}>
       <header className="topbar" aria-label={t("Top navigation")}>
         <div className="topbar-toggle-slot">
           {!isColabPage && <button className="navigation-toggle" type="button" onClick={handleTogglePanel} aria-label={t(toggleLabel)} data-tooltip={t(toggleLabel)} aria-expanded={isPanelOpen} aria-controls={panelId}>
@@ -369,7 +379,10 @@ export function MainLayout() {
         {!isHomePage && !isSshPage && !isSettingsPage && !isColabPage && !isLibraryPage && <header className="screen-heading-toolbar"><FolderPanelToggle isOpen={isFolderOpen} onToggle={handleToggleFolder} /></header>}
         <Outlet context={isSshPage ? { ssh, sshFiles, showSshDialog, closeSshDialog, sshFolderOpen, toggleSshFolder: handleToggleSshFolder, refreshSshFolder: sshFolderId ? sshFolder.refresh : undefined } : { ...chatContext, headingActions: <>
           {chatContext.session && <ChatActions key={chatContext.session.id} session={chatContext.session} folders={chat.folders} onRename={chat.renameSession} onPin={chat.togglePin} onBranch={chat.branchSession} onArchive={chat.archiveSession} onDelete={chat.deleteSession} onMove={chat.moveSession} onOpenWindow={detachedChat.openWindow} />}
-          {isHomePage && <MemoryWindowToggle isOpen={visibleMemory} onToggle={handleToggleMemory} />}
+          {isHomePage && <>
+            <MemoryWindowToggle kind="store" isOpen={visibleMemory && openMemory === 'store'} onToggle={() => handleToggleMemory('store')} />
+            <MemoryWindowToggle kind="execution" isOpen={visibleMemory && openMemory === 'execution'} onToggle={() => handleToggleMemory('execution')} />
+          </>}
           <FolderPanelToggle isOpen={visibleFolder} onToggle={handleToggleFolder} />
         </> }} />
         </div>
@@ -399,9 +412,11 @@ export function MainLayout() {
       {projectRequest && <ProjectDialog initialDirectory={projectRequest.directory} onConfirm={handleConfirmProject} onClose={handleCloseProjectDialog} />}
       {visibleChanges && <Suspense fallback={null}><ChatChangesPanel messages={activeChat.session?.messages ?? []} selection={visibleChanges} restored={chatUndo.restored} onSelect={handleReviewChanges} onClose={() => setChanges(null)} /></Suspense>}
       {visibleMemory ? <MemoryWindow
-        session={activeChat.session}
-        partial={activeChat.partial}
-        onClose={() => setIsMemoryOpen(false)}
+        key={openMemory}
+        data={memory.data}
+        onExpand={memory.expand ? () => { void memory.expand?.(); } : undefined}
+        error={memory.error}
+        onClose={() => setOpenMemory(null)}
         resizeHandle={<PanelResizeHandle handleRef={resize.folderHandleRef} side="folder" controls="memory-window" />}
       /> : isSshPage ? <FolderWindow key="ssh" resizeHandle={<PanelResizeHandle handleRef={resize.folderHandleRef} side="folder" controls="folder-window" />}
         projectTitle={ssh.active?.title ?? t('Remote folder')} root={sshFolder.root} selectedPath={sshFolder.selectedPath}

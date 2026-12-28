@@ -198,10 +198,6 @@ fn kind(activity: &Value) -> Option<&'static str> {
     section_for(activity["preview"]["name"].as_str()?)
 }
 
-pub(super) fn is_recorded(tool: &str) -> bool {
-    section_for(tool).is_some()
-}
-
 fn section_for(tool: &str) -> Option<&'static str> {
     match tool {
         "read_file" | "list_files" | "search_files" | "web_api" | "web_browser" | "web_fetch"

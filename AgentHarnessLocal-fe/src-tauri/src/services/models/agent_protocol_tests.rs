@@ -684,9 +684,10 @@ fn fresh_turn_exposes_only_initial_lookups_on_each_provider() {
     for code in [false, true] {
         for protocol in [Protocol::OpenAi, Protocol::Ollama, Protocol::Anthropic] {
             let body = body_for_mode(protocol, &endpoint(), &turns, false, code).unwrap();
-            assert_eq!(body["tools"].as_array().unwrap().len(),2);
+            assert_eq!(body["tools"].as_array().unwrap().len(),3);
             assert!(body["tools"].to_string().contains("check_environment"));
             assert!(body["tools"].to_string().contains("read_prompt_document"));
+            assert!(body["tools"].to_string().contains("read_execution_memory"));
             assert!(!body["tools"].to_string().contains("read_tool_catalog"));
             let root = if protocol == Protocol::Anthropic {
                 &body["system"]
@@ -697,6 +698,6 @@ fn fresh_turn_exposes_only_initial_lookups_on_each_provider() {
         }
         let colab = super::super::agent_colab::payload(&turns, code, true).unwrap();
         assert_eq!(colab["messages"][0]["content"], tool_catalog::root());
-        assert_eq!(colab["tools"].as_array().unwrap().len(),2);
+        assert_eq!(colab["tools"].as_array().unwrap().len(),3);
     }
 }

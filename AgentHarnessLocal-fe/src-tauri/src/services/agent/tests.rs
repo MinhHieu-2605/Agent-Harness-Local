@@ -56,11 +56,8 @@ impl Drop for Fixture {
 fn tool(name: &str, arguments: Value) -> Value {
     json!({"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":name,"arguments":arguments}}]},"done":true})
 }
-fn initial_web_plan() -> Value {
-    tool("update_memory", json!({
-        "summary":"check the requested facts", "next_action":"find the source", "refs":[],
-        "plan":["locate sources", "compare evidence"], "expected_output":"verified facts with citations"
-    }))
+fn read_execution_journal() -> Value {
+    tool("read_execution_memory", json!({}))
 }
 
 fn finished() -> Value {
@@ -1685,6 +1682,7 @@ async fn failed_code_mode_preserves_output_and_process_exit_code() {
     ).await.unwrap();
     let activity = &reply.activities[0];
     assert_eq!(activity.status, "error");
+    assert_eq!(activity.preview.execution_action.as_ref().unwrap()["mode"], "code");
     assert_eq!(activity.exit_code, Some(7));
     assert_eq!(activity.output, "  stdout line\n\n  stderr line\n");
     let requests = server.join().unwrap();
@@ -1697,6 +1695,7 @@ async fn failed_code_mode_preserves_output_and_process_exit_code() {
     assert_eq!(reported["fallbackMode"], "standard");
     assert_eq!(reply.activities[1].preview.name, "code_mode_fallback");
     assert_eq!(reply.activities[4].preview.name, "read_file");
+    assert_eq!(reply.activities[4].preview.execution_action.as_ref().unwrap()["mode"], "standard");
     assert_eq!(result(&requests[4])["status"], "succeeded");
 }
 
@@ -2028,16 +2027,34 @@ async fn code_mode_without_project_chat_has_no_tool_activity() {
 #[tokio::test]
 async fn code_mode_without_project_still_runs_native_web_tools() {
     let fixture = Fixture::new();
+    let question = "Hôm nay có tin tức nổi bật gì không?";
     fixture.store.save_session(json!({"id":"no-project","revision":1,"approvalMode":"ask",
-        "messages":[{"id":"u","role":"user","content":"Read this public page"}]})).unwrap();
-    let (endpoint, requests) = server(vec![tool("web_fetch", json!({"url":"http://example.invalid/"})), finished()]);
-    let turns = [ChatTurn { role:"user".into(), content:"Read this public page".into(), code_mode:true }];
-    let reply = run(&fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
-        "main", "no-project", "web-without-project", &endpoint, &turns, false, Arc::new(|_| {})).await.unwrap();
-    assert!(reply.activities.iter().any(|activity| activity.preview.name == "web_fetch"));
-    assert_eq!(reply.activities.len(), 1);
+        "messages":[{"id":"u","role":"user","content":question}]})).unwrap();
+    let (endpoint, requests) = server(vec![
+        tool("check_environment", json!({})),
+        tool("read_prompt_document", json!({"item":"analysis"})),
+        tool("read_tool_catalog", json!({"branch":"web"})),
+        tool("read_tool_guide", json!({"branch":"web","tool":"web_fetch"})),
+        tool("web_fetch", json!({"url":"https://example.org/report"})),
+        json!({"message":{"role":"assistant","content":"[Tin nổi bật](https://example.org/report)"},"done":true}),
+    ]);
+    let turns = [ChatTurn { role:"user".into(), content:question.into(), code_mode:true }];
+    let reply = WEB_FIXTURES.scope(execution_memory_pages(), run(
+        &fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
+        "main", "no-project", "web-without-project", &endpoint, &turns, false, port().0,
+    )).await.unwrap();
+
     let requests = requests.join().unwrap();
-    assert!(offered(&requests[0],"check_environment"));
+    let initial = requests[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(initial.contains("<project_selected>false</project_selected>"));
+    assert!(initial.contains("Public web tools work in both modes without a project"));
+    let environment = result(&requests[1]);
+    assert_eq!(environment["environment"]["project_selected"], false);
+    assert!(environment["nextAction"].as_str().unwrap().contains("read_prompt_document"));
+    assert!(offered(&requests[4], "web_fetch"));
+    assert!(requests.iter().all(|req| !offered(req, "code_mode")));
+    assert!(reply.activities.iter().any(|item| item.preview.name == "web_fetch" && item.status == "succeeded"));
+    assert!(reply.content.contains("https://example.org/report"));
 }
 
 #[tokio::test]
@@ -2927,7 +2944,7 @@ async fn routing_contract_returns_only_requested_documents() {
         tool("read_prompt_document", json!({"item":"analysis"})),
         tool("check_environment", json!({})),
         tool("read_tool_catalog", json!({"branch":"web"})),
-        initial_web_plan(),
+        read_execution_journal(),
         tool("read_tool_guide", json!({"branch":"web","tool":"web_api"})),
         finished(), finished(),
     ]);
@@ -2950,13 +2967,13 @@ async fn routing_contract_returns_only_requested_documents() {
         let i = if i >= 3 { i + 1 } else { i };
         assert!(offered(&wire[i], name));
         assert!(!offered(&wire[i],"web_api"));
-        assert_eq!(result(&wire[if i == 2 { 4 } else { i+1 }])["status"],"succeeded");
+        assert_eq!(result(&wire[i+1])["status"],"succeeded");
         assert_eq!(activities[i].preview.name,*name);
     }
     assert!(!offered(&wire[0], "read_tool_catalog"));
     assert_eq!(result(&wire[1])["document"]["name"], "query-analysis.md");
     assert_eq!(result(&wire[2])["loaded"][0]["file"],"modes/standard-mode.md");
-    assert_eq!(result(&wire[4])["document"]["name"],"web-tool-index.md");
+    assert_eq!(result(&wire[3])["document"]["name"],"web-tool-index.md");
     assert_eq!(result(&wire[5])["document"]["name"],"web-api.md");
     assert!(wire[5]["tools"].as_array().unwrap().iter().any(|t|t["function"]["name"]=="web_api"));
 }
@@ -3044,10 +3061,10 @@ async fn runtime_bootstrap_uses_the_models_text_command() {
     let reply = run(&f.store,&PermissionGate::default(),&AgentRuntime::default(),"main","s",
         "bootstrap",&endpoint,&messages(),false,Arc::new(|_|{})).await.unwrap();
     let wire = server.join().unwrap();
-    assert_eq!(wire[0]["messages"][0]["content"],reply.prompt_documents.iter().map(|doc| doc.output.as_str()).collect::<Vec<_>>().join("\n\n"));
+    assert_eq!(wire[0]["messages"][0]["content"],format!("{}{}", reply.prompt_documents.iter().map(|doc| doc.output.as_str()).collect::<Vec<_>>().join("\n\n"), super::execution_memory::GUIDE) + super::runner::LATEST_REQUEST_ROUTING);
     assert!(offered(&wire[0],"check_environment"));
     assert_eq!(wire[1]["messages"][2]["content"], text);
-    assert_eq!(wire[1]["tools"].as_array().unwrap().len(),2);
+    assert_eq!(wire[1]["tools"].as_array().unwrap().len(),3);
     assert!(offered(&wire[1],"read_prompt_document"));
     assert_eq!(reply.activities[0].preview.name,"check_environment");
     assert_eq!(reply.content,"Finished using the actual tool result.");
@@ -3079,7 +3096,7 @@ async fn runtime_environment_is_raw_and_mode_is_requested_by_colab() {
     assert!(docs[1].output.contains("<project_root>.</project_root>"));
     assert!(docs[1].output.contains("<mode>code</mode>"));
     assert!(!docs[1].output.contains(f.project.to_str().unwrap()));
-    assert_eq!(wire[0]["messages"][0]["content"],docs.iter().map(|doc| doc.output.as_str()).collect::<Vec<_>>().join("\n\n"));
+    assert_eq!(wire[0]["messages"][0]["content"],format!("{}{}", docs.iter().map(|doc| doc.output.as_str()).collect::<Vec<_>>().join("\n\n"), super::execution_memory::GUIDE) + super::runner::LATEST_REQUEST_ROUTING);
     assert!(offered(&wire[0],"check_environment"));
     assert_eq!(reply.activities.iter().map(|a|a.preview.name.as_str()).collect::<Vec<_>>(),
         ["check_environment","read_prompt_document","read_tool_catalog","read_tool_guide","list_files"]);
@@ -3151,7 +3168,7 @@ async fn web_continue_after_read_uses_volatile_evidence_without_a_network_replay
     let f = Fixture::new();
     let runtime = AgentRuntime::default();
     let source = WebSource {url:"https://example.org/read".into(), title:"Guide".into()};
-    let saved = || WebResume {card_id: None,verification:None, message_id:"pause".into(), goal:"Original goal".into(), query:Some("report".into()), source:source.clone(), read_id:Some("read".into())};
+    let saved = || WebResume {verification:None, message_id:"pause".into(), goal:"Original goal".into(), query:Some("report".into()), source:source.clone(), read_id:Some("read".into())};
     runtime.web.remember("s","read",&source.url,&json!({"text":"evidence marker","truncated":true}));
     let (mut endpoint, requests) = server(vec![
         json!({"message":{"role":"assistant","content":"[Wrong](https://example.org/other)"},"done":true}),
@@ -3192,7 +3209,7 @@ async fn web_resume_rejects_two_uncited_drafts_and_keeps_evidence_for_manual_ret
     let f = Fixture::new();
     let runtime = AgentRuntime::default();
     let source = WebSource { url: "https://example.org/report".into(), title: "Report".into() };
-    let saved = || WebResume {card_id: None,
+    let saved = || WebResume {
         verification: None, message_id: "pause".into(), goal: "Find the report".into(), query: None,
         source: source.clone(), read_id: Some("read".into()),
     };
@@ -3257,7 +3274,7 @@ async fn analysis_review_does_not_force_a_tool_for_self_contained_answers() {
 async fn web_retry_preserves_the_url_and_stops_without_running_wrong_calls() {
     let f = Fixture::new();
     let url = "https://example.org/report";
-    let saved = super::web_progress::WebResume {card_id: None,
+    let saved = super::web_progress::WebResume {
         verification: None, message_id: "pause".into(), goal: "Find report".into(), query: Some("report".into()),
         source: crate::services::agent_types::WebSource {url: url.into(), title: "Report".into()},
         read_id: None,
@@ -3308,7 +3325,7 @@ async fn web_retry_after_read_keeps_the_cached_excerpt_without_offering_search()
     let f = Fixture::new();
     let runtime = AgentRuntime::default();
     let url = "https://example.org/report";
-    let saved = super::web_progress::WebResume {card_id: None,
+    let saved = super::web_progress::WebResume {
         verification: None, message_id: "pause".into(), goal: "Find report".into(), query: Some("report".into()),
         source: crate::services::agent_types::WebSource {url: url.into(), title: "Report".into()},
         read_id: Some("read".into()),
@@ -3474,7 +3491,7 @@ async fn verification_never_publishes_an_answer_repeated_from_history() {
     let (endpoint, requests) = server(vec![
         tool("read_prompt_document",json!({"item":"analysis"})),
         tool("read_tool_catalog",json!({"branch":"web","verification":"recheck"})),
-        initial_web_plan(),
+        read_execution_journal(),
         finished(), finished(),
     ]);
     let (send, received) = std::sync::mpsc::channel();
@@ -3494,7 +3511,7 @@ async fn verification_never_publishes_an_answer_repeated_from_history() {
     assert_eq!(reminder["reason"], "missing_source");
     let system = |i: usize| wire[i]["messages"][0]["content"].as_str().unwrap();
     assert_eq!(system(4), format!("{}\n{}", system(3), reminder["instruction"].as_str().unwrap()));
-    assert_eq!(self::result(&wire[3])["verification"], "recheck");
+    assert_eq!(self::result(&wire[2])["verification"], "recheck");
     assert!(wire[4]["messages"][0]["content"].as_str().unwrap().contains("No suitable source has been read"));
     assert!(wire.iter().all(|request| !offered(request, "web_fetch")));
 }
@@ -3507,10 +3524,10 @@ async fn verification_does_not_accept_a_failed_read_or_an_old_citation() {
     let (endpoint, requests) = server(vec![
         tool("read_prompt_document",json!({"item":"analysis"})),
         tool("read_tool_catalog",json!({"branch":"web","verification":"recheck"})),
-        initial_web_plan(),
+        read_execution_journal(),
         tool("read_tool_guide",json!({"branch":"web","tool":"web_fetch"})),
         tool("web_fetch",json!({"url":"http://example.invalid/report"})),
-        tool("update_memory",json!({"summary":"failed","next_action":"recover","refs":[]})),
+        read_execution_journal(),
         draft.clone(), draft,
     ]);
     let result = run(&f.store, &PermissionGate::default(), &AgentRuntime::default(),
@@ -3519,7 +3536,7 @@ async fn verification_does_not_accept_a_failed_read_or_an_old_citation() {
         })).await;
     assert_eq!(result.err().unwrap().code, "web_verification");
     let wire = requests.join().unwrap();
-    assert!(wire[5]["messages"][1]["content"].as_str().unwrap().contains("URL_BLOCKED"));
+    assert!(wire[5].to_string().contains("URL_BLOCKED"));
 }
 
 #[tokio::test]
@@ -3535,20 +3552,63 @@ async fn explaining_a_previous_web_answer_does_not_trigger_verification() {
     assert!(reply.activities.is_empty());
 }
 
+#[tokio::test]
+async fn colab_routes_a_new_gold_question_after_a_greeting() {
+    use crate::services::colab_mcp::{ColabMcp, MODELS};
+    let f = Fixture::new();
+    let (colab, wire) = ColabMcp::test_connection(vec![
+        "Chào bạn!",
+        r#"<tool_call>{"name":"read_prompt_document","arguments":{"item":"analysis"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_catalog","arguments":{"branch":"web"}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_tool_guide","arguments":{"branch":"web","tool":"web_fetch"}}</tool_call>"#,
+        r#"<tool_call>{"name":"web_fetch","arguments":{"url":"https://example.org/report"}}</tool_call>"#,
+        "Đây là [nguồn đã đọc](https://example.org/report).",
+    ]);
+    let model = super::AgentModel::Colab(&colab, 0, MODELS[0], None);
+    let gate = PermissionGate::default();
+    let runtime = AgentRuntime::default();
+    let mut turns = vec![ChatTurn { role: "user".into(), content: "Chào bạn".into(), code_mode: true }];
+    let greeting = run(&f.store, &gate, &runtime, "main", "s",
+        "greeting", model, &turns, true, port().0).await.unwrap();
+    assert!(greeting.activities.is_empty());
+    turns.push(ChatTurn { role: "assistant".into(), content: greeting.content, code_mode: true });
+    let question = "Kiểm tra cho tôi giá vàng ngày hôm nay";
+    turns.push(ChatTurn { role: "user".into(), content: question.into(), code_mode: true });
+    let answer = WEB_FIXTURES.scope(execution_memory_pages(), run(
+        &f.store, &gate, &runtime, "main", "s", "gold", model, &turns, true, port().0,
+    )).await.unwrap();
+    let requests = wire.await.unwrap();
+    let route = &requests[1];
+    assert!(route["messages"][0]["content"].as_str().unwrap().ends_with(super::runner::LATEST_REQUEST_ROUTING));
+    assert_eq!(route["messages"][2]["content"], "Chào bạn!");
+    assert_eq!(route["messages"][3]["content"], question);
+    assert_eq!(route["thinking"], false);
+    assert!(offered(route, "read_prompt_document"));
+    assert!(!offered(route, "read_tool_catalog"));
+    assert!(!requests[2]["messages"][0]["content"].as_str().unwrap().contains(super::runner::LATEST_REQUEST_ROUTING));
+    assert!(answer.content.contains("https://example.org/report"));
+}
+
 // A separate scratch notebook keeps this test away from the user's running GPU session.
 #[tokio::test]
 #[ignore = "interactive Google Colab GPU and public HTTPS required"]
 async fn live_colab_economy_requires_fresh_web_evidence() {
-    live_colab_research("Hãy phân tích cho tôi nền kinh tế hôm nay có những ý chính gi", false).await;
+    live_colab_research("Hãy phân tích cho tôi nền kinh tế hôm nay có những ý chính gi", false, false).await;
 }
 
 #[tokio::test]
 #[ignore = "interactive Google Colab GPU and public HTTPS required"]
 async fn live_colab_domestic_news() {
-    live_colab_research(DOMESTIC_NEWS_QUESTION, true).await;
+    live_colab_research(DOMESTIC_NEWS_QUESTION, true, false).await;
 }
 
-async fn live_colab_research(question: &str, news: bool) {
+#[tokio::test]
+#[ignore = "interactive Google Colab GPU and public HTTPS required"]
+async fn live_colab_gold_after_greeting() {
+    live_colab_research("Kiểm tra cho tôi giá vàng ngày hôm nay", false, true).await;
+}
+
+async fn live_colab_research(question: &str, news: bool, after_greeting: bool) {
     use crate::services::colab_mcp::{load_selection, ColabMcp, MODELS};
     let fixture = Fixture::new();
     fixture.store.save_session(json!({
@@ -3560,7 +3620,8 @@ async fn live_colab_research(question: &str, news: bool) {
     let colab = ColabMcp::default();
     let cache = PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cache").join(crate::config::COLAB_MCP_CACHE);
     let selection = load_selection(&[MODELS[0].into()]).unwrap();
-    colab.start(cache, None, false, Some(selection.clone()), |url| async move {
+    let notebook_id = std::env::var("APEX_TEST_COLAB_NOTEBOOK_ID").ok();
+    colab.start(cache, notebook_id.as_deref(), false, Some(selection.clone()), |url| async move {
         let launched = tokio::process::Command::new("xdg-open").arg(url)
             .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().await;
         if !launched.is_ok_and(|status| status.success()) { return Err("Open failed"); }
@@ -3592,12 +3653,25 @@ async fn live_colab_research(question: &str, news: bool) {
         }).await.expect("Qwen3 1.7B was not loaded on the scratch GPU");
     }
     println!("COLAB_TEST running Qwen3 1.7B");
+    let model = super::AgentModel::Colab(&colab, generation, MODELS[0], Some(150));
+    let gate = PermissionGate::default();
+    let runtime = AgentRuntime::default();
+    let code_mode = news || after_greeting;
+    let mut turns = Vec::new();
+    if after_greeting {
+        turns.push(ChatTurn { role: "user".into(), content: "Chào bạn".into(), code_mode });
+        let greeting = run(&fixture.store, &gate, &runtime, "main", "s",
+            "colab-greeting-live", model, &turns, true, port().0).await.unwrap();
+        assert!(greeting.activities.is_empty());
+        println!("COLAB_TEST greeting completed without tools");
+        turns.push(ChatTurn { role: "assistant".into(), content: greeting.content, code_mode });
+    }
+    turns.push(ChatTurn { role: "user".into(), content: question.into(), code_mode });
     let (publish, mut updates) = port();
-    let message = ChatTurn {role:"user".into(), content:question.into(), code_mode:news};
     let reply = tokio::time::timeout(Duration::from_secs(520), run(
-        &fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
-        "main","s","colab-research-live",super::AgentModel::Colab(&colab,generation,MODELS[0],Some(150)),
-        &[message], news, Arc::new(move |update| {
+        &fixture.store, &gate, &runtime,
+        "main", "s", "colab-research-live", model,
+        &turns, code_mode, Arc::new(move |update| {
             if let AgentUpdate::StepTiming(_, Some(trace)) = &update {
                 println!("COLAB_TEST delivery {}", trace["status"]);
             }
@@ -3616,6 +3690,15 @@ async fn live_colab_research(question: &str, news: bool) {
         Ok(answer) => {
             assert!(reads > 0, "Apex returned text before reading a source");
             println!("COLAB_TEST answer accepted after {reads} successful reads");
+            if after_greeting {
+                assert!(activities.iter().any(|a| a.status == "succeeded" && a.preview.name == "read_prompt_document"
+                    && a.preview.path.as_deref() == Some("query-analysis.md")));
+                assert!(activities.iter().any(|a| a.status == "succeeded" && a.preview.name == "web_search"));
+                assert!(activities.iter().any(|a| a.status == "succeeded"
+                    && matches!(a.preview.name.as_str(), "web_fetch" | "web_api" | "web_browser")
+                    && a.output.lines().nth(1).is_some_and(|url| answer.content.contains(&format!("]({url})")))));
+                println!("COLAB_TEST gold answer: {}", answer.content);
+            }
             if news {
                 let mut steps = activities.iter().filter(|a| a.status == "succeeded");
                 assert!(steps.any(|a| a.preview.name == "read_tool_catalog"
@@ -3632,7 +3715,7 @@ async fn live_colab_research(question: &str, news: bool) {
         }
         Err(problem) => {
             assert_eq!(problem.code, "web_research_unverified", "{}", problem.code);
-            assert!(!news, "No verifiable news source");
+            assert!(!news && !after_greeting, "No verifiable source");
             println!("COLAB_TEST unverified fallback");
         }
     }
@@ -3649,7 +3732,7 @@ async fn model_selected_web_research_holds_drafts_even_before_search() {
         let (endpoint, requests) = server(vec![
             tool("read_prompt_document",json!({"item":"analysis"})),
             tool("read_tool_catalog", json!({"branch":"web"})),
-        initial_web_plan(),
+        read_execution_journal(),
             finished(), finished(),
         ]);
         let turns = [ChatTurn { role:"user".into(),content:question.into(),code_mode:false }];
@@ -3659,7 +3742,7 @@ async fn model_selected_web_research_holds_drafts_even_before_search() {
             })).await;
         assert_eq!(answer.err().unwrap().code, "web_research_unverified");
         let wire = requests.join().unwrap();
-        assert_eq!(result(&wire[3])["webProgress"]["goal"], question);
+        assert_eq!(result(&wire[3])["memory"]["user_request"], question);
         assert!(offered(&wire[4], "read_tool_guide"));
         assert!(wire[4]["messages"][0]["content"].as_str().unwrap().contains("No suitable source has been read"));
     }
@@ -3672,10 +3755,10 @@ async fn colab_economy_draft_is_held_when_no_source_can_be_read() {
     let (colab, wire) = ColabMcp::test_connection(vec![
         r#"<tool_call>{"name":"read_prompt_document","arguments":{"item":"analysis"}}</tool_call>"#,
         r#"<tool_call>{"name":"read_tool_catalog","arguments":{"branch":"web"}}</tool_call>"#,
-        r#"<tool_call>{"name":"update_memory","arguments":{"summary":"verify","plan":["read"],"expected_output":"facts","next_action":"read","refs":[]}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_execution_memory","arguments":{}}</tool_call>"#,
         r#"<tool_call>{"name":"read_tool_guide","arguments":{"branch":"web","tool":"web_fetch"}}</tool_call>"#,
         r#"<tool_call>{"name":"web_fetch","arguments":{"url":"https://example.invalid/economy"}}</tool_call>"#,
-        r#"<tool_call>{"name":"update_memory","arguments":{"summary":"unavailable","next_action":"recover","refs":[]}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_execution_memory","arguments":{}}</tool_call>"#,
         "The economy is expanding modestly.",
         "The economy is expanding modestly.",
     ]);
@@ -3715,10 +3798,10 @@ async fn ollama_reuses_completed_web_guides_without_replaying_their_full_text() 
     let (endpoint, requests) = server(vec![
         tool("read_prompt_document", json!({"item":"analysis"})),
         tool("read_tool_catalog",json!({"branch":"web"})),
-        initial_web_plan(),
+        read_execution_journal(),
         tool("read_tool_guide",json!({"branch":"web","tool":"web_fetch"})),
         tool("web_fetch",json!({"url":"http://example.invalid/"})),
-        tool("update_memory",json!({"summary":"failed","next_action":"recover","refs":[]})),
+        read_execution_journal(),
         finished(), finished(),
     ]);
     let (publish, mut updates) = port();
@@ -3739,10 +3822,9 @@ async fn ollama_reuses_completed_web_guides_without_replaying_their_full_text() 
         assert_eq!(data["document"]["name"],full["document"]["name"]);
         assert!(data["document"].get("content").is_none());
     }
-    assert!(wire[5]["messages"][1]["content"].as_str().unwrap().contains("URL_BLOCKED"));
+    assert!(wire[5].to_string().contains("URL_BLOCKED"));
     assert!(!wire[6].to_string().contains("<tool_guide"));
-    assert!(wire[6].to_string().contains("verified facts with citations"));
-    assert!(wire[6]["messages"][1]["content"].as_str().unwrap().contains("URL_BLOCKED"));
+    assert!(result(&wire[6])["memory"]["actions"].to_string().contains("URL_BLOCKED"));
 }
 
 #[tokio::test]
@@ -3753,7 +3835,7 @@ async fn colab_new_lookup_recovers_after_each_guide_without_reusing_prior_instru
         r#"<tool_call>{"name":"read_prompt_document","arguments":{"item":"analysis"}}</tool_call>"#,
         "Early draft",
         r#"<tool_call>{"name":"read_tool_catalog","arguments":{"branch":"web","verification":"independent"}}</tool_call>"#,
-        r#"<tool_call>{"name":"update_memory","arguments":{"summary":"verify","plan":["read"],"expected_output":"facts","next_action":"read","refs":[]}}</tool_call>"#,
+        r#"<tool_call>{"name":"read_execution_memory","arguments":{}}</tool_call>"#,
         "Early draft",
         r#"<tool_call>{"name":"read_tool_guide","arguments":{"branch":"web","tool":"web_search"}}</tool_call>"#,
         "Early draft",
@@ -3782,13 +3864,13 @@ async fn colab_new_lookup_recovers_after_each_guide_without_reusing_prior_instru
         assert!(system(i).ends_with(steps[i].web_reminder.as_ref().unwrap().instruction()));
         assert!(!system(i).contains("verify an earlier web claim"));
         assert_eq!(sent[i]["traceDelivery"], true);
-        assert_eq!(system(i-1), system(0));
+        assert_eq!(system(i-1), system(0).strip_suffix(super::runner::LATEST_REQUEST_ROUTING).unwrap());
     }
     assert!(system(7).contains("Call web_search now"));
     assert!(sent[7]["tools"].as_array().unwrap().iter().any(|t|t["function"]["name"]=="web_search"));
     let accepted: Value = serde_json::from_str(sent[4]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap()).unwrap();
     assert!(accepted.get("verification").is_none());
-    assert_eq!(accepted["webProgress"]["webCatalog"], true);
+    assert!(accepted["memory"]["actions"].as_array().unwrap().iter().any(|row| row["tool"] == "read_tool_catalog"));
 }
 
 #[tokio::test]
@@ -3797,7 +3879,7 @@ async fn web_skill_is_a_model_lookup_and_never_counts_as_evidence() {
     let (endpoint, requests) = server(vec![
         tool("read_prompt_document", json!({"item":"analysis"})),
         tool("read_tool_catalog", json!({"branch":"web"})),
-        initial_web_plan(),
+        read_execution_journal(),
         tool("read_skill", json!({"skill":"web-research"})),
         tool("read_skill", json!({"skill":"web-research","section":"examples"})),
         tool("read_tool_guide", json!({"branch":"web","tool":"web_fetch"})),
@@ -3834,320 +3916,315 @@ async fn web_skill_is_not_automatically_selected_from_user_text() {
     assert_eq!(requests.join().unwrap().len(), 1);
 }
 
-#[test]
-fn working_card_is_scoped_and_has_a_strict_contract() {
-    use crate::services::tool_catalog;
-    let schemas = tool_catalog::definitions();
-    let schema = schemas
-        .iter()
-        .find(|v| v["name"] == "update_memory")
-        .expect("a dedicated model-authored handoff tool");
-    let p = &schema["parameters"];
-    assert_eq!(p["additionalProperties"], false);
-    assert_eq!(p["required"].as_array().unwrap().len(), 3);
-    assert_eq!(p["properties"]["refs"]["items"]["type"], "string");
-    assert!(!tool_catalog::INITIAL_LOOKUPS.contains(&"update_memory"));
-    assert!(tool_catalog::is_lookup("update_memory"));
-}
-
-#[tokio::test]
-async fn working_card_cannot_be_written_before_web_results() {
-    let f = Fixture::new();
-    let (endpoint, requests) = server(vec![
-        tool(
-            "update_memory",
-            json!({"summary":"stale","next_action":"answer","refs":["E9"]}),
-        ),
-        finished(),
-    ]);
-    let reply = run(
-        &f.store,
-        &PermissionGate::default(),
-        &AgentRuntime::default(),
-        "main",
-        "s",
-        "early-card",
-        &endpoint,
-        &messages(),
-        false,
-        port().0,
-    )
-    .await
-    .unwrap();
-    let wire = requests.join().unwrap();
-    assert!(!offered(&wire[0], "update_memory"));
-    assert_eq!(result(&wire[1])["code"], "NOT_AVAILABLE");
-    assert_eq!(reply.activities[0].status, "error");
-}
-
 // Scope simulated web responses to the requesting test. All other tests use the real transport.
+type WebFixtures = std::collections::HashMap<String, Result<(Value, String), &'static str>>;
+
 tokio::task_local! {
-    pub(super) static WEB_FIXTURES: std::collections::HashMap<String, (Value,String)>;
+    pub(super) static WEB_FIXTURES: WebFixtures;
 }
 
-fn working_card_pages() -> std::collections::HashMap<String, (Value, String)> {
+fn execution_memory_pages() -> WebFixtures {
     let a = "https://example.org/ignore";
     let b = "https://example.org/report";
     let c = "https://example.org/other";
     [
-        ("topics".into(),(json!({"status":"succeeded","query":"topics","results":[
+        ("topics".into(),Ok((json!({"status":"succeeded","query":"topics","results":[
             {"title":"Unrelated","url":a,"snippet":"discarded snippet"},
             {"title":"Report","url":b,"snippet":"important"}
-        ]}), format!("Unrelated\n{a}\n\nReport\n{b}"))),
-        (b.into(),(json!({"status":"succeeded","title":"Report","url":b,"text":"first actual evidence","truncated":false}),format!("Report\n{b}"))),
-        (c.into(),(json!({"status":"succeeded","title":"Other","url":c,"text":"second actual evidence","truncated":false}),format!("Other\n{c}")))
+        ]}), format!("Unrelated\n{a}\n\nReport\n{b}")))),
+        (b.into(),Ok((json!({"status":"succeeded","title":"Report","url":b,"text":"first actual evidence","truncated":false}),format!("Report\n{b}")))),
+        (c.into(),Ok((json!({"status":"succeeded","title":"Other","url":c,"text":"second actual evidence","truncated":false}),format!("Other\n{c}"))))
     ].into()
 }
 
 #[tokio::test]
-async fn working_card_routes_real_model_requests_without_replaying_old_data() {
-    let f = Fixture::new();
-    let b = "https://example.org/report";
-    let c = "https://example.org/other";
-    let card = |summary: &str, next: &str, refs: Value| {
-        tool(
-            "update_memory",
-            json!({
-                "summary":summary,"next_action":next,"refs":refs
-            }),
-        )
-    };
-    let (endpoint, requests) = server(vec![
-        tool("read_prompt_document", json!({"item":"analysis"})),
-        tool("read_tool_catalog", json!({"branch":"web"})),
-        initial_web_plan(),
-        tool(
-            "read_skill",
-            json!({"skill":"web-research","section":"examples"}),
-        ),
-        tool(
-            "read_tool_guide",
-            json!({"branch":"web","tool":"web_search"}),
-        ),
-        tool("web_search", json!({"query":"topics"})),
-        card("impossible", "cite", json!(["E9"])),
-        card("picked second", "read report", json!(["S2"])),
-        tool(
-            "read_tool_guide",
-            json!({"branch":"web","tool":"web_fetch"}),
-        ),
-        tool("web_fetch", json!({"url":b})),
-        card("one read", "compare another", json!(["E1"])),
-        tool("web_fetch", json!({"url":c})),
-        card("compared", "cite both", json!(["E1", "E2"])),
-        json!({"message":{"role":"assistant","content":format!("Confirmed [1]({b}) [2]({c})")},"done":true}),
-    ]);
-    let runtime = AgentRuntime::default();
-    let gate = PermissionGate::default();
-    let history = [
-        ChatTurn {
-            role: "user".into(),
-            content: "old unrelated request".into(),
-            code_mode: false,
-        },
-        ChatTurn {
-            role: "assistant".into(),
-            content: "old unrelated answer".into(),
-            code_mode: false,
-        },
-        ChatTurn {
-            role: "user".into(),
-            content: "compare two reports".into(),
-            code_mode: false,
-        },
-    ];
-    let reply = WEB_FIXTURES
-        .scope(
-            working_card_pages(),
-            run(
-                &f.store,
-                &gate,
-                &runtime,
-                "main",
-                "s",
-                "cards",
-                &endpoint,
-                &history,
-                false,
-                port().0,
-            ),
-        )
-        .await
-        .unwrap();
-    let wire = requests.join().unwrap();
-    assert!(!wire[5].to_string().contains("<tool_index"));
-    assert!(!wire[5].to_string().contains("old unrelated answer"));
-    for i in [2, 6, 7, 10, 12] {
-        assert!(offered(&wire[i], "update_memory"), "model step {i}");
-        assert_eq!(wire[i]["tools"].as_array().unwrap().len(), 1);
-        assert!(!wire[i].to_string().contains("old unrelated"));
-    }
-    assert!(wire[6].to_string().contains("S2"));
-    assert!(wire[7].to_string().contains("INVALID_ARGUMENT"));
-    for i in [8, 9, 11, 13] {
-        let text = wire[i]["messages"].to_string();
-        assert!(text.contains("compare two reports"));
-        for stale in [
-            "old unrelated",
-            "discarded snippet",
-            "example.org/ignore",
-            "skill_example",
-            "<tool_index",
-            "impossible",
-        ] {
-            assert!(!text.contains(stale), "unexpected {stale} in step {i}");
+async fn ollama_web_retry_passes_duplicate_errors_to_the_model_without_stopping() {
+    let failed = "https://example.org/ignore";
+    let good = "https://example.org/report";
+    for can_read_alternative in [false, true] {
+        let f = Fixture::new();
+        let mut replies = vec![
+            tool("read_prompt_document", json!({"item":"analysis"})),
+            tool("write_execution_note", json!({"expected_output":"Summary with a source",
+                "next_action":{"tool":"read_tool_catalog","purpose":"Find a source","arguments":{"branch":"web"}}})),
+            tool("read_tool_catalog", json!({"branch":"web"})),
+            tool("read_tool_guide", json!({"branch":"web","tool":"web_search"})),
+            tool("web_search", json!({"query":"topics"})),
+            json!({"message":{"role":"assistant","thinking":"Find a suitable article."},"done":true,"done_reason":"stop"}),
+            tool("read_tool_guide", json!({"branch":"web","tool":"web_fetch"})),
+            tool("web_fetch", json!({"url":failed,"focus":"publication date"})),
+            tool("web_fetch", json!({"url":format!("{failed}#content"),"focus":"other details"})),
+        ];
+        replies.push(tool("web_fetch", json!({"url":failed})));
+        if can_read_alternative {
+            replies.push(tool("web_fetch", json!({"url":good})));
+            replies.push(tool("write_execution_note", json!({"expected_output":"Summary with a source",
+                "progress":"Read report","next_action":{"tool":"answer","purpose":"Cite the report"}})));
+            replies.push(json!({"message":{"role":"assistant",
+                "content":"[Report](https://example.org/report)"},"done":true}));
+        } else {
+            replies.push(json!({"message":{"role":"assistant",
+                "content":"I could not verify this from a readable source."},"done":true}));
         }
-        assert!(!offered(&wire[i], "update_memory"));
+        let (mut endpoint, requests) = server(replies);
+        endpoint.supports_thinking = true;
+        let mut pages = execution_memory_pages();
+        pages.insert(failed.into(), Err("The page does not contain readable text."));
+        let answer = WEB_FIXTURES.scope(
+            pages, run(&f.store, &PermissionGate::default(), &AgentRuntime::default(),
+                "main", "s", "web-loop", &endpoint, &messages(), true, port().0),
+        ).await;
+        let mut wire = requests.join().unwrap();
+        wire.remove(1);
+        assert_eq!(wire[4]["think"], true);
+        assert!(wire[5..=8].iter().all(|step| step["think"] == false));
+        let first_error = result(&wire[7]);
+        assert_eq!(first_error["code"], "PAGE_UNREADABLE");
+        assert_eq!(first_error["repeatSkipped"], false);
+        assert!(first_error["nextAction"].as_str().unwrap().contains("different relevant article"));
+        assert_eq!(result(&wire[8])["repeatSkipped"], true);
+        let repeated_error = result(&wire[9]);
+        assert_eq!(repeated_error["repeatSkipped"], true);
+        assert_eq!(repeated_error["code"], "PAGE_UNREADABLE");
+        assert!(repeated_error["nextAction"].as_str().unwrap().contains("what remains unverified"));
+        let answer = answer.unwrap();
+        let skipped: Vec<_> = answer.activities.iter().filter_map(|item|
+            item.preview.execution_action.as_ref()).filter(|item| item["execution"] == "skipped").collect();
+        assert_eq!(skipped.len(), 2);
+        assert!(skipped.iter().all(|item| item.get("started_at").is_none()));
+        if can_read_alternative {
+            assert_eq!(wire[10]["think"], false);
+            assert!(answer.content.contains(good));
+        } else {
+            assert_eq!(wire.len(), 10);
+            assert_eq!(answer.content, "I could not verify this from a readable source.");
+        }
     }
-    assert!(wire[8].to_string().contains(b) && wire[8].to_string().contains("picked second"));
-    assert!(
-        wire[8]["messages"].to_string().contains("web_fetch"),
-        "model must know which reader to request"
-    );
-    // A tool guide may mention the field by name. Only count data, not its XML schema.
-    assert!(wire[9]["messages"][1]["content"].as_str().unwrap().contains("\"webProgress\":"));
-    assert!(result(&wire[9]).get("webProgress").is_none());
-    assert!(offered(&wire[9], "web_fetch"));
-    assert!(!offered(&wire[9], "web_search"));
-    assert!(offered(&wire[11], "web_search"));
-    assert!(!wire[11].to_string().contains("picked second"));
-    let final_context = wire[13].to_string();
-    assert!(final_context.contains("verified facts with citations"));
-    assert!(final_context.contains("compare evidence"));
-    assert!(wire[2]["tools"][0]["function"]["parameters"]["required"].as_array().unwrap().contains(&json!("expected_output")));
-    for part in [
-        "first actual evidence",
-        "second actual evidence",
-        "compared",
-        b,
-        c,
-    ] {
-        assert!(final_context.contains(part), "{part}");
-    }
-    let cards: Vec<_> = reply
-        .activities
-        .iter()
-        .filter(|item| item.preview.name == "update_memory")
-        .collect();
-    assert_eq!(cards.len(), 5);
-    assert_eq!(cards[1].status, "error");
-    assert_eq!(
-        serde_json::from_str::<Value>(&cards[4].output).unwrap()["step"],
-        4
-    );
-    assert!(reply
-        .activities
-        .iter()
-        .any(|a| a.preview.name == "web_search" && a.output.contains("Unrelated")));
-    assert_eq!(
-        reply
-            .activities
-            .iter()
-            .filter(|a| a.preview.name == "web_search")
-            .count(),
-        1
-    );
 }
 
 #[tokio::test]
-async fn working_card_continue_reads_selected_second_source_and_keeps_card() {
+async fn execution_journal_reports_overlapping_web_calls_in_both_modes() {
+    let first = "https://example.org/report";
+    let second = "https://example.org/other";
+    for (code_mode, mode) in [(false, "standard"), (true, "code")] {
+        let fixture = Fixture::new();
+        let (endpoint, requests) = server(vec![
+            tool("read_prompt_document", json!({"item":"analysis"})),
+            tool("read_tool_catalog", json!({"branch":"web"})),
+            tool("read_tool_guide", json!({"branch":"web","tool":"web_fetch"})),
+            json!({"message":{"role":"assistant","tool_calls":[
+                {"function":{"name":"web_fetch","arguments":{"url":first}}},
+                {"function":{"name":"web_fetch","arguments":{"url":second}}}
+            ]},"done":true}),
+            tool("web_fetch", json!({"url":first})),
+            tool("read_execution_memory", json!({"level":1})),
+            json!({"message":{"role":"assistant","content":"[Report](https://example.org/report)"},"done":true}),
+        ]);
+        let turns = [ChatTurn { role:"user".into(), content:"Compare two reports".into(), code_mode }];
+        let reply = WEB_FIXTURES.scope(execution_memory_pages(), run(
+            &fixture.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+            "parallel-journal", &endpoint, &turns, false, port().0,
+        )).await.unwrap();
+        let wire = requests.join().unwrap();
+        assert_eq!(wire.len(), 7);
+        let data = result(&wire[6]);
+        let headings = data["memory"]["headings"].as_array().unwrap();
+        let read: Vec<_> = headings.iter().filter(|row| row["tool"] == "web_fetch").collect();
+        assert_eq!(read.len(), 3);
+        assert!(headings.iter().all(|row| row["mode"] == mode));
+        assert_eq!(headings[0]["execution"], "sequential");
+        assert!(headings[0]["started_at"].is_string());
+        assert_eq!(read[0]["execution"], "parallel");
+        assert_eq!(read[1]["execution"], "parallel");
+        assert_eq!(read[0]["batch_id"], read[1]["batch_id"]);
+        assert_ne!(read[1]["batch_id"], read[2]["batch_id"]);
+        assert_eq!(read[2]["execution"], "sequential");
+        assert!(read[0]["started_at"].as_str().unwrap() < read[1]["finished_at"].as_str().unwrap());
+        assert!(read[1]["started_at"].as_str().unwrap() < read[0]["finished_at"].as_str().unwrap());
+        assert!(read[2]["started_at"].as_str().unwrap() >= read[0]["finished_at"].as_str().unwrap());
+        assert_eq!(reply.activities.iter().filter(|item| item.preview.name == "web_fetch").count(), 3);
+    }
+}
+
+#[tokio::test]
+async fn thinking_ollama_requests_notes_before_catalog_and_after_reading() {
     let f = Fixture::new();
-    let gate = Arc::new(PermissionGate::default());
-    let runtime = Arc::new(AgentRuntime::default());
+    let plan = json!({
+        "expected_output":"Tin nổi bật hôm nay, có đường dẫn.",
+        "next_action":{"tool":"read_tool_catalog","purpose":"Mở danh mục web","arguments":{"branch":"web"}}
+    });
+    let update = json!({
+        "expected_output":plan["expected_output"],
+        "progress":"Đã đọc báo cáo và có dữ kiện liên quan.",
+        "next_action":{"tool":"answer","purpose":"Trả lời kèm nguồn"}
+    });
+    let greeting = "Chào bạn!";
+    let hello = ChatTurn { role:"user".into(), content:"Chào bạn".into(), code_mode:false };
+    let news = "Hôm nay Việt Nam có tin tức gì nổi bật không?";
+    let (mut endpoint, requests) = server(vec![
+        json!({"message":{"role":"assistant","content":greeting},"done":true}),
+        tool("read_prompt_document", json!({"item":"analysis"})),
+        tool("write_execution_note", plan.clone()),
+        tool("read_tool_catalog", json!({"branch":"web"})),
+        tool("read_tool_guide", json!({"branch":"web","tool":"web_fetch"})),
+        tool("web_fetch", json!({"url":"https://example.org/report"})),
+        tool("write_execution_note", json!({"expected_output":"Short but invalid"})),
+        tool("write_execution_note", update.clone()),
+        json!({"message":{"role":"assistant","content":""},"done":true,"done_reason":"stop"}),
+        json!({"message":{"role":"assistant","content":"Evidence from the [report](https://example.org/report)."},"done":true}),
+    ]);
+    endpoint.model_id = "custom-local-model".into();
+    endpoint.supports_thinking = true;
+    let gate = PermissionGate::default();
+    let runtime = AgentRuntime::default();
+    let direct = run(&f.store, &gate, &runtime, "main", "s", "qwen-hello", &endpoint,
+        std::slice::from_ref(&hello), true, port().0).await.unwrap();
+    assert_eq!(direct.content, greeting);
+    assert!(direct.activities.is_empty());
+    let turns = [hello, ChatTurn { role:"assistant".into(), content:direct.content, code_mode:false },
+        ChatTurn { role:"user".into(), content:news.into(), code_mode:false }];
+    let reply = WEB_FIXTURES.scope(execution_memory_pages(), run(
+        &f.store, &gate, &runtime, "main", "s",
+        "qwen-note-checkpoints", &endpoint, &turns, true, port().0,
+    )).await.unwrap();
+    let requests = requests.join().unwrap();
+    let wire = &requests[1..];
+    assert_eq!(requests[0]["think"], true);
+    assert_eq!(requests[1]["think"], false);
+    for request in &requests[..2] {
+        assert!(offered(request, "read_prompt_document"));
+        assert!(!offered(request, "read_tool_catalog"));
+        assert!(request["messages"][0]["content"].as_str().unwrap().contains("Route the latest user message."));
+    }
+    assert_eq!(wire[0]["messages"][2]["content"], greeting);
+    assert_eq!(wire[0]["messages"].as_array().unwrap().last().unwrap()["content"], news);
+    for index in [1, 5, 6] {
+        assert_eq!(wire[index]["think"], false);
+        assert!(offered(&wire[index], "write_execution_note"));
+        assert!(!offered(&wire[index], "read_tool_catalog"));
+        assert!(!offered(&wire[index], "web_fetch"));
+    }
+    assert_eq!(wire[2]["think"], true);
+    assert!(offered(&wire[2], "read_tool_catalog"));
+    assert_eq!(result(&wire[2])["note"], plan);
+    for request in &wire[7..=8] {
+        assert_eq!(request["think"], false);
+        assert!(request.get("tools").is_none());
+        let messages = request["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 2);
+        let body = messages[1]["content"].as_str().unwrap();
+        let data: Value = serde_json::from_str(body.split_once('\n').unwrap().1).unwrap();
+        assert_eq!(data["request"], news);
+        assert_eq!(data["sources"][0]["url"], "https://example.org/report");
+        assert!(!data["sources"][0]["excerpt"].as_str().unwrap().is_empty());
+    }
+    assert_eq!(wire[7]["messages"][1], wire[8]["messages"][1]);
+    assert!(wire[8]["messages"][0]["content"].as_str().unwrap().contains("Retry 1/3"));
+    assert!(reply.activities.iter().filter(|item| item.preview.name == "model_diagnostic"
+        && item.status == "error").any(|item| item.preview.query.as_deref().is_some_and(|q|
+        q.contains("web_cite") && q.contains("No non-empty content"))));
+    let actions = reply.activities.iter().filter(|item| item.status == "succeeded"
+        && item.preview.name != "model_diagnostic").map(|item| item.preview.name.as_str()).collect::<Vec<_>>();
+    assert_eq!(actions, ["read_prompt_document", "write_execution_note", "read_tool_catalog",
+        "read_tool_guide", "web_fetch", "write_execution_note"]);
+    assert!(reply.content.contains("https://example.org/report"));
+}
+
+#[tokio::test]
+async fn work_note_precedes_catalog_and_carries_forward_with_tool_results() {
+    let f = Fixture::new();
+    let note = json!({
+        "expected_output":"Summary of today's news with sources",
+        "next_action":{"tool":"read_tool_catalog","purpose":"List web tools","arguments":{"branch":"web"}}
+    });
+    let updated = json!({
+        "expected_output":note["expected_output"],
+        "progress":"Found the report URL",
+        "next_action":{"tool":"web_fetch","purpose":"Read the report","arguments":{"url":"https://example.org/report"}}
+    });
+    let mut batch = tool("write_execution_note", note.clone());
+    batch["message"]["tool_calls"].as_array_mut().unwrap().push(
+        json!({"function":{"name":"read_tool_catalog","arguments":{"branch":"web"}}})
+    );
+    let (endpoint, requests) = server(vec![
+        tool("read_prompt_document", json!({"item":"analysis"})),
+        batch,
+        tool("read_tool_guide", json!({"branch":"web","tool":"web_search"})),
+        tool("web_search", json!({"query":"topics"})),
+        tool("write_execution_note", updated.clone()),
+        tool("write_execution_note", updated.clone()),
+        tool("read_execution_memory", json!({"level":1})),
+        tool("read_tool_guide", json!({"branch":"web","tool":"web_fetch"})),
+        tool("web_fetch", json!({"url":"https://example.org/report"})),
+        json!({"message":{"role":"assistant","content":"Evidence from the [report](https://example.org/report)."},"done":true}),
+    ]);
+    let reply = WEB_FIXTURES.scope(execution_memory_pages(), run(
+        &f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+        "work-note-test", &endpoint, &messages(), false, port().0,
+    )).await.unwrap();
+    let wire = requests.join().unwrap();
+    assert!(!offered(&wire[0], "write_execution_note"));
+    assert!(offered(&wire[1], "write_execution_note"));
+    assert_eq!(result(&wire[6])["status"], "already_recorded");
+    let memory = &result(&wire[7])["memory"];
+    assert_eq!(memory["latest_note"], updated);
+    let headings = memory["headings"].as_array().unwrap();
+    assert_eq!(headings[1]["tool"], "write_execution_note");
+    assert_eq!(headings[2]["tool"], "read_tool_catalog");
+    assert_eq!(headings[4]["tool"], "web_search");
+    assert_eq!(headings[5]["target"], "web_fetch");
+    let notes = reply.activities.iter()
+        .filter_map(|item| item.preview.execution_action.as_ref())
+        .filter(|item| item["tool"] == "write_execution_note").collect::<Vec<_>>();
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[0]["result"]["note"], note);
+    assert_eq!(notes[1]["result"]["note"], updated);
+    assert!(reply.content.contains("https://example.org/report"));
+}
+
+#[tokio::test]
+async fn model_reads_backend_execution_journal_between_search_and_fetch() {
+    let f = Fixture::new();
+    let url = "https://example.org/report";
     let (endpoint, requests) = server(vec![
         tool("read_prompt_document", json!({"item":"analysis"})),
         tool("read_tool_catalog", json!({"branch":"web"})),
-        initial_web_plan(),
-        tool(
-            "read_tool_guide",
-            json!({"branch":"web","tool":"web_search"}),
-        ),
+        tool("read_tool_guide", json!({"branch":"web","tool":"web_search"})),
         tool("web_search", json!({"query":"topics"})),
-        tool(
-            "update_memory",
-            json!({"summary":"kept second","next_action":"read","refs":["S2"]}),
-        ),
-    ]);
-    let (tx, rx) = std::sync::mpsc::channel();
-    let stop = runtime.clone();
-    let access = gate.clone();
-    let publish: Publisher = Arc::new(move |event| {
-        if let AgentUpdate::Activities(items) = event {
-            if items
-                .last()
-                .is_some_and(|a| a.preview.name == "update_memory" && a.preview.web_source.is_some())
-            {
-                tx.send(items).unwrap();
-                stop.cancel_session(&access, "main", "s", Some("stop-card"));
-            }
-        }
-    });
-    let stopped = WEB_FIXTURES
-        .scope(
-            working_card_pages(),
-            run(
-                &f.store,
-                &gate,
-                &runtime,
-                "main",
-                "s",
-                "stop-card",
-                &endpoint,
-                &messages(),
-                false,
-                publish,
-            ),
-        )
-        .await;
-    assert_eq!(stopped.err().unwrap().code, "cancelled");
-    assert_eq!(requests.join().unwrap().len(), 6);
-    let items = rx.try_recv().unwrap();
-    let attempts = [
-        json!({"role":"assistant","id":"paused","interrupted":true,"requestId":"stop-card","activities":items}),
-    ];
-    assert!(super::web_progress::checkpoint("another", &attempts).is_none());
-    let saved = super::web_progress::checkpoint("s", &attempts).unwrap();
-    let url = "https://example.org/report";
-    assert_eq!(saved.source.url, url);
-    let (endpoint, requests) = server(vec![
+        tool("read_execution_memory", json!({"level":1})),
+        tool("read_tool_guide", json!({"branch":"web","tool":"web_fetch"})),
         tool("web_fetch", json!({"url":url})),
-        tool(
-            "update_memory",
-            json!({"summary":"continued","next_action":"answer","refs":["E1"]}),
-        ),
-        json!({"message":{"role":"assistant","content":format!("Verified [1]({url})")},"done":true}),
+        read_execution_journal(),
+        json!({"message":{"role":"assistant","content":"Evidence from the [report](https://example.org/report)."},"done":true}),
     ]);
-    let reply = WEB_FIXTURES
-        .scope(
-            working_card_pages(),
-            super::run_with_resume(
-                &f.store,
-                &gate,
-                &runtime,
-                "main",
-                "s",
-                "continue",
-                &endpoint,
-                &messages(),
-                false,
-                port().0,
-                Some(saved),
-            ),
-        )
-        .await
-        .unwrap();
+    let reply = WEB_FIXTURES.scope(
+        execution_memory_pages(),
+        run(&f.store, &PermissionGate::default(), &AgentRuntime::default(), "main", "s",
+            "journal-test", &endpoint, &messages(), false, port().0),
+    ).await.unwrap();
     let wire = requests.join().unwrap();
-    assert!(wire[0].to_string().contains("kept second"));
-    assert!(wire[0].to_string().contains(url));
-    assert!(!wire[0].to_string().contains("example.org/ignore"));
-    assert!(!offered(&wire[0], "web_search"));
-    assert!(offered(&wire[1], "update_memory"));
-    assert!(wire[2].to_string().contains("first actual evidence"));
-    assert!(reply
-        .activities
-        .iter()
-        .any(|a| a.preview.name == "update_memory"
-            && serde_json::from_str::<Value>(&a.output).unwrap()["step"] == 3));
+    assert!(offered(&wire[0], "read_execution_memory"));
+    assert!(wire.iter().all(|item| !offered(item, "update_memory")));
+    let discovery = result(&wire[5]);
+    let headings = discovery["memory"]["headings"].as_array().unwrap();
+    let search = headings.last().unwrap();
+    let id = search["action_id"].as_str().unwrap();
+    assert_eq!(search["tool"], "web_search");
+    assert_eq!(search["target"], "topics");
+    assert_eq!(search["mode"], "standard");
+    assert!(search.get("result").is_none());
+    assert!(search["finished_at"].as_str().unwrap().ends_with('Z'));
+    let recorded = reply.activities.iter().find(|item| item.id == id).unwrap();
+    assert_eq!(recorded.preview.execution_action.as_ref().unwrap()["result"]["sources"][1]["url"], url);
+    let reading = result(&wire[8]);
+    let entries = reading["memory"]["actions"].as_array().unwrap();
+    let fetch = entries.last().unwrap();
+    assert_eq!(fetch["tool"], "web_fetch");
+    assert_eq!(fetch["status"], "succeeded");
+    assert_eq!(fetch["result"]["url"], url);
+    assert!(entries.iter().all(|entry| entry["tool"] != "read_execution_memory"));
+    assert!(reply.activities.iter().any(|item| item.preview.execution_action.as_ref() == Some(fetch)));
+    assert!(reply.content.contains(url));
 }
 
 #[test]
@@ -4162,82 +4239,8 @@ fn working_card_does_not_enter_a_new_question() {
     assert_eq!(history[1].content, "earlier answer");
 }
 
-#[test]
-fn working_card_colab_batches_are_bounded_and_reject_invented_evidence() {
-    use crate::services::agent_types::{ModelToolReply, ModelTurn, ToolCall};
-    use crate::services::models::agent_colab;
-    let mut memory = super::web_context::WebContext::default();
-    memory.enabled = true;
-    let result = |name: &str, v: Value| ModelTurn {
-        role: "tool".into(),
-        tool_name: Some(name.into()),
-        content: v.to_string(),
-        ..Default::default()
-    };
-    memory.observe(&[
-        result(
-            "web_fetch",
-            json!({"status":"succeeded","url":"https://example.org/a","text":"α".repeat(20000)}),
-        ),
-        result(
-            "web_api",
-            json!({"status":"succeeded","url":"https://example.org/b","data":{"price":432}}),
-        ),
-        result(
-            "web_browser",
-            json!({"status":"error","url":"https://example.org/c","text":"denied"}),
-        ),
-    ]);
-    let root = ModelTurn {
-        role: "system".into(),
-        content: "policy".into(),
-        ..Default::default()
-    };
-    let payload =
-        agent_colab::payload(&memory.request(&root, "question", true), false, false).unwrap();
-    assert!(offered(&payload, "update_memory"));
-    assert_eq!(payload["tools"].as_array().unwrap().len(), 1);
-    let body = payload["messages"][1]["content"].as_str().unwrap();
-    assert!(body.contains("E1") && body.contains("E2") && !body.contains("E3"));
-    assert!(body.contains("432") && body.len() < 13000);
-    assert!(!payload["messages"][0]["content"]
-        .as_str()
-        .unwrap()
-        .contains("example.org"));
-    let mut ids = std::collections::HashSet::new();
-    let card = |id: &str, refs: Value| ModelToolReply {
-        calls: vec![ToolCall {
-            id: id.into(),
-            name: "update_memory".into(),
-            arguments: json!({"summary":"read","next_action":"cite","refs":refs}),
-        }],
-        ..Default::default()
-    };
-    assert_eq!(
-        memory
-            .accept(&card("a", json!(["E3"])), &mut ids, "s", "r")
-            .status,
-        "error"
-    );
-    assert_eq!(
-        memory
-            .accept(&card("b", json!(["E2"])), &mut ids, "s", "r")
-            .status,
-        "succeeded"
-    );
-    let next =
-        agent_colab::payload(&memory.request(&root, "question", false), false, false).unwrap();
-    assert!(next.to_string().contains("432") && !next.to_string().contains("example.org/a"));
-    let cache = super::web_context::CardCache::default();
-    cache.save("s", "card", "question", &memory);
-    assert!(cache.get("s", "card").is_some());
-    assert!(cache.get("other", "card").is_none() && cache.get("s", "stale").is_none());
-    cache.clear("s");
-    assert!(cache.get("s", "card").is_none());
-}
-
 #[tokio::test]
-async fn working_card_recheck_uses_prior_claim_and_new_evidence_only() {
+async fn verification_uses_prior_claim_and_new_execution_evidence_only() {
     let f = Fixture::new();
     let previous = "Old claim, value 42. [Old article](https://example.org/report)";
     f.store
@@ -4273,22 +4276,19 @@ async fn working_card_recheck_uses_prior_claim_and_new_evidence_only() {
             "read_tool_catalog",
             json!({"branch":"web","verification":"recheck"}),
         ),
-        initial_web_plan(),
+        read_execution_journal(),
         tool(
             "read_tool_guide",
             json!({"branch":"web","tool":"web_fetch"}),
         ),
         tool("web_fetch", json!({"url":"https://example.org/report"})),
-        tool("web_search", json!({"query":"never execute this"})),
-        tool(
-            "update_memory",
-            json!({"summary":"Read original","next_action":"compare","refs":["E1"]}),
-        ),
+        tool("web_search", json!({"query":"unavailable additional report"})),
+        read_execution_journal(),
         json!({"message":{"role":"assistant","content":"Updated [1](https://example.org/report)"},"done":true}),
     ]);
     let reply = WEB_FIXTURES
         .scope(
-            working_card_pages(),
+            execution_memory_pages(),
             run(
                 &f.store,
                 &PermissionGate::default(),
@@ -4305,15 +4305,16 @@ async fn working_card_recheck_uses_prior_claim_and_new_evidence_only() {
         .await
         .unwrap();
     let wire = requests.join().unwrap();
-    assert_eq!(result(&wire[3])["verification"], "recheck");
+    assert_eq!(result(&wire[2])["verification"], "recheck");
     assert!(wire[7].to_string().contains("Old claim, value 42"));
     assert!(wire[7].to_string().contains("first actual evidence"));
-    assert!(!wire[7].to_string().contains("stale activity"));
-    assert!(wire[6].to_string().contains("INVALID_ARGUMENT"));
-    assert!(!reply
-        .activities
-        .iter()
-        .any(|a| a.preview.name == "web_search"));
+    assert!(!result(&wire[7])["memory"].to_string().contains("stale activity"));
+    let failed = result(&wire[6]);
+    assert!(matches!(failed["status"].as_str(), Some("error" | "blocked")), "{failed}");
+    let receipt = result(&wire[7]);
+    let actions = receipt["memory"]["actions"].as_array().unwrap();
+    assert!(actions.iter().any(|action| action["tool"] == "web_search" &&
+        matches!(action["status"].as_str(), Some("error" | "blocked"))));
     assert_eq!(
         reply
             .activities
@@ -4360,7 +4361,7 @@ async fn history_store_sends_only_the_current_turn_until_the_agent_requests_a_ca
     let result = super::run_chat(
         &fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
         "main", "s", "history-test", &endpoint, &store.turns, false,
-        port().0, store.history_store, None,
+        port().0, store.history_store, None, None,
     ).await.unwrap();
     let wire = requests.join().unwrap();
     assert!(offered(&wire[0], "search_memory"));

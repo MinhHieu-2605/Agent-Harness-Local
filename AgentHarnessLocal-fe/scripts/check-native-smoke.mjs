@@ -83,7 +83,8 @@ try{
    }
    const schemas = request => request.tools.map(tool => tool.function.name);
    const first = schemas(promptRequests[offset]);
-   if (first.length !== 2 || !first.includes('check_environment') || !first.includes('read_prompt_document')
+   if (first.length !== 3 || !first.includes('check_environment') || !first.includes('read_prompt_document')
+      || !first.includes('read_execution_memory')
       || schemas(promptRequests[offset+1]).includes('read_tool_catalog')
       || !schemas(promptRequests[offset+2]).includes('read_tool_catalog')
       || schemas(promptRequests[offset+2]).includes('read_tool_guide')

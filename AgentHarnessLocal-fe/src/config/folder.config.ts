@@ -74,7 +74,7 @@ export interface FolderClipboard {
   entries: FolderClipboardEntry[];
 }
 
-export type DesktopWindowTarget = 'main' | 'chat' | 'code-window';
+export type DesktopWindowTarget = 'main' | 'chat' | 'code-window' | 'memory-window';
 export interface DesktopWindowState { target: DesktopWindowTarget; isMaximized: boolean; }
 
 export interface CodeFileSource {

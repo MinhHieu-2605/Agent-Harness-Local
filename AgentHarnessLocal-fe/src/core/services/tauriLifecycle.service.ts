@@ -66,6 +66,11 @@ export async function installTauriLifecycle(flush: () => Promise<void>, installD
       }
       quit = action === 'quit';
     }
+    if (current.label === 'memory-window') {
+      closing = true;
+      await current.destroy();
+      return;
+    }
     if (current.label === 'code-window') {
       try { await queueCodeAction({ kind: 'dock' }); }
       catch (error) { window.alert(String(error)); }

@@ -103,9 +103,9 @@ export function AgentActivityCard({activity:record,raw=false,reviewed=false,onRe
  </section>;
 }
 
-// Display the saved fields directly. Web response bodies are shown once in AgentActivityResult.
+// Tool details show original inputs and outputs. The execution journal has its own panel.
 function RawPreview({preview}: {preview: AgentActivity['preview']}) {
- const {name, webExcerpt, webTrace, ...fields} = preview;
+ const {name, webExcerpt, webTrace, executionInput, executionAction, startedAt, finishedAt, ...fields} = preview;
  return <>{Object.entries(fields).map(([key, value]) => value == null ? null :
   <div className="agent-raw-field" key={key}>
    <span>{key}</span>

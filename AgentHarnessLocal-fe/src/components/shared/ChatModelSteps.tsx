@@ -17,8 +17,7 @@ interface Props {
   thinkingActive?: boolean;
 }
 
-function WebReminderRow({step, reminder, retry}: {
-  step: number;
+function WebReminderRow({reminder, retry}: {
   reminder: NonNullable<ModelStep['webReminder']>;
   retry: ModelStep['webRetry'];
 }) {
@@ -32,7 +31,6 @@ function WebReminderRow({step, reminder, retry}: {
     <summary>
       <Icon name="chevron"/>
       <Icon name="refresh"/>
-      <span>{t('Step')} {step}</span>
       <strong>{t(title)}</strong>
       {retry && <span>{t('Retry {count}/{limit}').replace('{count}', String(retry.attempt)).replace('{limit}', String(retry.limit))}</span>}
       <code>BE → Model</code>
@@ -87,11 +85,9 @@ export function ChatModelSteps({steps, activities, initial, linked, renderActivi
       const current = streaming && number === steps.length;
       return <section key={index} className="chat-model-step" data-model-step={number}
         aria-label={`${t('Step')} ${number}`}>
-        {step.webReminder && <WebReminderRow step={number} reminder={step.webReminder} retry={step.webRetry}/>}
-        {thought
-          ? <ChatThinking step={step.webReminder ? undefined : number} content={thought} durationMs={step.thinkingMs}
-              active={current && thinkingActive}/>
-          : !step.webReminder && <div className="chat-model-step-label"><Icon name="terminal"/>{t('Step')} {number}</div>}
+        {step.webReminder && <WebReminderRow reminder={step.webReminder} retry={step.webRetry}/>}
+        {thought && <ChatThinking content={thought} durationMs={step.thinkingMs}
+          active={current && thinkingActive}/>}
         {step.colabTrace && <ColabTraceRow trace={step.colabTrace}/>}
         {items.map(a => <Fragment key={a.id}>
           {a.preview.name === 'model_diagnostic'

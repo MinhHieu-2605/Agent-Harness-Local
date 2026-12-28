@@ -34,4 +34,6 @@
   <mode_boundary>
     Công cụ code_mode không khả dụng trong standard. Dùng các công cụ trực tiếp khả dụng; run_command vẫn chạy trong môi trường cách ly theo quyền phiên.
   </mode_boundary>
+  <parallelism>Trong cả hai mode, Apex có thể chạy tối đa ba lệnh web độc lập cùng loại trong một lượt model. Gửi chúng cùng lượt. Gửi lệnh phụ thuộc sau khi nhận kết quả. Trường execution trong bộ nhớ ghi cách chạy quan sát được.</parallelism>
+  <working_memory>Dùng kết quả công cụ vừa nhận. Khi cần xem thao tác cũ trong lượt, gọi read_execution_memory với {"level":1}, rồi chọn action_id. Mode ghi trong thao tác là mode tại thời điểm chạy.</working_memory>
 </mode>

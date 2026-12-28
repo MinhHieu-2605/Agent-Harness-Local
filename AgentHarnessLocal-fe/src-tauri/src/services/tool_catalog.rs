@@ -6,12 +6,12 @@ use quick_xml::{events::Event, Reader};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
-pub(super) const INITIAL_LOOKUPS: [&str; 2] = ["check_environment", "read_prompt_document"];
+pub(super) const INITIAL_LOOKUPS: [&str; 3] = ["check_environment", "read_prompt_document", super::agent::execution_memory::READ];
 
 pub(super) fn is_lookup(name: &str) -> bool {
     matches!(
         name,
-        "check_environment" | "read_prompt_document" | "read_tool_catalog" | "read_tool_guide" | "read_skill" | "update_memory"
+        "check_environment" | "read_prompt_document" | "read_tool_catalog" | "read_tool_guide" | "read_skill" | super::agent::execution_memory::READ | super::agent::execution_memory::WRITE_NOTE
             | super::history_memory::SEARCH | super::history_memory::READ | super::history_memory::SAVE
     )
 }
@@ -180,7 +180,7 @@ impl TurnPrompt {
             output.push_str(&format!("  <{key}>{value}</{key}>\n"));
         }
         output.push_str(&format!(
-            "  <project_name>{}</project_name>\n</runtime_environment>",
+            "  <project_name>{}</project_name>\n  <tool_scope>A selected project is required for project files, commands, and code_mode only. Public web tools work in both modes without a project. For public information, open query-analysis.md with read_prompt_document and item=analysis.</tool_scope>\n</runtime_environment>",
             self.title
         ));
         PromptDocument {
@@ -267,7 +267,7 @@ impl TurnPrompt {
             "document": {"name": doc.path.rsplit('/').next(), "path": doc.path, "content": content},
         });
         if doc.item == "analysis" {
-            result["nextAction"] = json!("Apply the guide to the original request. For web research call read_tool_catalog with branch=web now. For project tools use branch=code. Do not summarize the guide.");
+            result["nextAction"] = json!("Apply the guide to the original request. Call write_execution_note with the expected output and next action. You may include the next call in the same batch after the note. For web research use read_tool_catalog with branch=web. For project tools use branch=code.");
         }
         result
     }
@@ -284,7 +284,11 @@ impl TurnPrompt {
                 entry
             })
             .collect();
-        json!({"status":"succeeded","operation":"check_environment","environment":self.environment,"loaded":loaded})
+        let mut report = json!({"status":"succeeded","operation":"check_environment","environment":self.environment,"loaded":loaded});
+        if self.environment["project_selected"] == false && self.valid_document(3) {
+            report["nextAction"] = json!(r#"Public web tools are available in both modes without a project. For public information call read_prompt_document with {"item":"analysis"} first, then use the web catalog. Ask to select a project only for project work."#);
+        }
+        report
     }
 }
 
@@ -311,13 +315,21 @@ pub(super) fn definitions() -> Vec<Value> {
     [
         ("read_prompt_document","Call with item=analysis first to check a previous answer, confirm a fact, research the web or work on a project. Use other guides only as needed.",json!({"item":{"type":"string","enum":["analysis","mode","project","approval"]}})),
         ("check_environment","Check session mode, project, approval, and document validation.",json!({})),
-        ("update_memory","Plan the web task or update progress. Include plan and expected_output on the first card. Omit unchanged plan fields later.",json!({
-            "summary":{"type":"string","minLength":1,"maxLength":400},
-            "next_action":{"type":"string","minLength":1,"maxLength":220},
-            "plan":{"type":"array","items":{"type":"string","maxLength":180},"minItems":1,"maxItems":8},
-            "expected_output":{"type":"string","maxLength":400},
-            "missing":{"type":"string","maxLength":300},
-            "refs":{"type":"array","items":{"type":"string"},"maxItems":6}
+        (super::agent::execution_memory::READ,"Read earlier tool actions from this turn. Level 1 lists headings, level 2 opens action_id, and level 3 reads the result at log_ref.",json!({
+            "level":{"type":"integer","enum":[1,2,3]},
+            "before":{"type":"integer","minimum":0},
+            "action_id":{"type":"string","maxLength":128},
+            "log_ref":{"type":"string","maxLength":128},
+            "offset":{"type":"integer","minimum":0}
+        })),
+        (super::agent::execution_memory::WRITE_NOTE,"Save a short visible work note for this turn before the next action. Record the expected answer, optional progress, and the next tool and purpose. Use tool=answer before composing the final answer.",json!({
+            "expected_output":{"type":"string","maxLength":512},
+            "progress":{"type":"string","maxLength":512},
+            "next_action":{"type":"object","properties":{
+                "tool":{"type":"string","maxLength":80},
+                "purpose":{"type":"string","maxLength":384},
+                "arguments":{"type":"object"}
+            },"required":["tool","purpose"],"additionalProperties":false}
         })),
         ("read_skill","Open one web workflow, source guide, domain skill or example. Use the skill and section pair from skillCatalog.",skill::parameters()),
         ("read_tool_guide","Read the chosen tool guide before first use.",json!({"branch":branch,"tool":{"type":"string"}})),
@@ -328,7 +340,7 @@ pub(super) fn definitions() -> Vec<Value> {
         })),
     ].into_iter().map(|(name,description,properties)| {
         let required: Vec<_> = properties.as_object().unwrap().keys()
-            .filter(|key| !matches!(key.as_str(), "verification" | "plan" | "expected_output" | "missing")).collect();
+            .filter(|key| !matches!(key.as_str(), "verification" | "level" | "before" | "action_id" | "log_ref" | "offset" | "progress")).collect();
         json!({"name":name,"description":description,"strict":false,
             "parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
     }).collect()
@@ -483,10 +495,6 @@ pub(super) struct CatalogSession {
 
 impl CatalogSession {
     pub(super) fn request(&mut self, name: &str, args: &Value, prompt: &TurnPrompt) -> Value {
-        // Only the runner can open a write window, for planning or after real web results.
-        if name == "update_memory" {
-            return failure(name, "NOT_AVAILABLE", &[], "Wait for the next memory checkpoint.");
-        }
         if name == "check_environment" {
             return if valid(name, args) {
                 prompt.report()

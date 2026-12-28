@@ -143,7 +143,14 @@ impl Store {
         let data: Option<String>=connection.query_row("SELECT data FROM app_state WHERE id=1",[],|row|row.get(0)).optional().map_err(error)?;
         let value: Value=data.map(|text|serde_json::from_str(&text)).transpose().map_err(error)?.unwrap_or_else(||json!({}));
         let mut settings=serde_json::Map::new();
-        for key in ["theme","language","dayStart","nightStart","frameRate","motion","uiFont","uiFontSize","lightPalette","darkPalette","browserBookmarks","allowBackgroundRunning","sshBackground"] {if let Some(item)=value.get("settings").and_then(|settings|settings.get(key)){settings.insert(key.into(),item.clone());}}
+        for key in [
+            "theme", "language", "dayStart", "nightStart", "frameRate", "motion", "uiFont",
+            "uiFontSize", "lightPalette", "darkPalette", "browserBookmarks", "allowBackgroundRunning",
+            "sshBackground", "memoryCardColor", "memoryStoreCardColor", "memoryBeforeColor",
+            "memoryAfterColor", "executionBeforeColor", "executionAfterColor", "memoryOverlay",
+            "executionMemoryOverlay", "memoryStoreAutoContrast", "executionMemoryAutoContrast",
+            "memoryStoreJsonFormat", "executionMemoryJsonFormat",
+        ] {if let Some(item)=value.get("settings").and_then(|settings|settings.get(key)){settings.insert(key.into(),item.clone());}}
         Ok(Value::Object(settings))
     }
     pub(crate) fn model_timeout_seconds(&self) -> Result<Option<u32>, String> {

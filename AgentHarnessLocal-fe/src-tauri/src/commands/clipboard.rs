@@ -5,7 +5,10 @@ pub(super) async fn clipboard_write(
     app: tauri::AppHandle,
     text: String,
 ) -> Result<(), String> {
-    super::allowed(&window)?;
+    let memory = super::memory_window::LABEL;
+    if window.label() != memory || window.window().label() != memory {
+        super::allowed(&window)?;
+    }
     write(app, text).await
 }
 pub(super) async fn write(app: tauri::AppHandle, text: String) -> Result<(), String> {

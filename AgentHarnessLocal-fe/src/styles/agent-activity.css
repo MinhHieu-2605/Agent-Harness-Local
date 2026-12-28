@@ -270,31 +270,9 @@
   margin-block: var(--space-3);
   min-width: 0;
 }
-.chat-model-step-label {
-  color: var(--color-secondary);
-  font-size: var(--font-caption);
-  font-variant-numeric: tabular-nums;
-  font-weight: 500;
-}
-.chat-model-step > .chat-model-step-label {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding-inline: var(--space-3);
-  min-height: var(--size-chat-row);
-}
-.chat-model-step > .chat-model-step-label > .icon {
-  width: var(--size-icon-small);
-  height: var(--size-icon-small);
-  flex: none;
-}
 .chat-model-step > .chat-thinking > summary { flex-wrap: wrap; }
 .chat-model-step .chat-thinking-chevron { order: -1; margin-inline-start: 0; }
 .chat-model-step .chat-thinking-time { margin-inline-start: auto; }
-.chat-model-step .chat-thinking .chat-model-step-label {
-  padding-inline-end: var(--space-2);
-  border-inline-end: var(--size-border) solid var(--color-border);
-}
 .chat-model-step > :is(.chat-thinking, .agent-activity-group, .agent-activity, .model-diagnostic) {
   margin-block: 0;
 }

@@ -62,6 +62,6 @@
 .standalone-code-root > .code-window {flex:1;}
 .code-detached-heading {justify-content:flex-end;}
 
-.standalone-code-titlebar {min-height:var(--size-topbar);flex-shrink:0;justify-content:space-between;gap:var(--space-2);}
-.standalone-code-titlebar > span {margin-inline-start:var(--space-control-inline);font-size:var(--font-panel-heading);}
-.code-native-resize-handle {z-index:1;}
+.standalone-code-titlebar,.standalone-memory-titlebar {min-height:var(--size-topbar);flex-shrink:0;justify-content:space-between;gap:var(--space-2);}
+.standalone-code-titlebar > span,.standalone-memory-titlebar > span {margin-inline-start:var(--space-control-inline);font-size:var(--font-panel-heading);}
+.code-native-resize-handle,.memory-native-resize-handle {z-index:1;}

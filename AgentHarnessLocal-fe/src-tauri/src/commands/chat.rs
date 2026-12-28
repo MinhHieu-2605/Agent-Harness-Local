@@ -146,7 +146,7 @@ pub(super) async fn chat_generate(
             &state.store, &source_session, model, regenerate_message_id.as_deref(),
         ).await?;
         app.state::<ChatRuntime>()
-            .set_parent(&owner, &source_session, &request_id, parent)?;
+            .set_parent(&owner, &source_session, &request_id, parent.clone())?;
         let gate = app.state::<crate::services::permissions::PermissionGate>();
         let runtime = app.state::<crate::services::agent::runtime::AgentRuntime>();
         crate::services::agent::run_chat(
@@ -162,6 +162,7 @@ pub(super) async fn chat_generate(
             updates,
             history_store,
             web_resume.filter(|saved| Some(&saved.message_id) == resume_message_id.as_ref()),
+            Some((&parent, resume_message_id.as_deref())),
         )
         .await
     })

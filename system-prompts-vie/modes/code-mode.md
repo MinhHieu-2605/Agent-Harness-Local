@@ -26,4 +26,6 @@
     Khi chạy code_mode lỗi, đọc lỗi và báo người dùng. Nếu Apex xác nhận chuyển sang standard, dùng runtime_environment được Apex cập nhật. Giữ kết quả đã xác nhận và tiếp tục phần chưa hoàn thành.
     Không đổi mode để vượt qua từ chối quyền hoặc tiếp tục tác vụ đã bị hủy.
   </fallback_policy>
+  <parallelism>Trong cả hai mode, Apex có thể chạy tối đa ba lệnh web độc lập cùng loại trong một lượt model. Gửi chúng cùng lượt. Gửi lệnh phụ thuộc sau khi nhận kết quả. Trường execution trong bộ nhớ ghi cách chạy quan sát được.</parallelism>
+  <working_memory>Dùng kết quả công cụ vừa nhận. Khi cần xem thao tác cũ trong lượt, gọi read_execution_memory với {"level":1}, rồi chọn action_id. Mode ghi trong thao tác là mode tại thời điểm chạy.</working_memory>
 </mode>

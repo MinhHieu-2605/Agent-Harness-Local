@@ -6,15 +6,17 @@ import type { PanelLimits, PanelWidths, ResizablePanel } from '../config/panels.
 import { resolvePanelWidths, resizePanel } from '../core/utils/panelResize.util';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Callback chỉ đóng giao diện, không xóa dữ liệu ===
-interface ResizablePanelsOptions { chatOpen: boolean; folderOpen: boolean; folderPanelKey: string; onCloseChat: () => void; onCloseFolder: () => void; }
+type RightPanel = 'folder' | 'store' | 'execution';
+interface ResizablePanelsOptions { rightPanel: RightPanel; chatOpen: boolean; folderOpen: boolean; folderPanelKey: string; onCloseChat: () => void; onCloseFolder: () => void; }
 interface DragState { side: ResizablePanel; pointerId: number; startX: number; startWidth: number; maximum: number; handle: HTMLDivElement; }
 
-export function useResizablePanels({ chatOpen, folderOpen, folderPanelKey, onCloseChat, onCloseFolder }: ResizablePanelsOptions) {
+export function useResizablePanels({ rightPanel, chatOpen, folderOpen, folderPanelKey, onCloseChat, onCloseFolder }: ResizablePanelsOptions) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Chiều rộng ưa thích giữ khi đóng hoặc đổi màn ===
   const shellRef = useRef<HTMLDivElement>(null);
   const chatHandleRef = useRef<HTMLDivElement>(null);
   const folderHandleRef = useRef<HTMLDivElement>(null);
-  const preferredRef = useRef<PanelWidths | null>(null);
+  const preferredChat = useRef<number | undefined>(undefined);
+  const preferredRight = useRef<Partial<Record<RightPanel, number>>>({});
   const callbacksRef = useRef({ onCloseChat, onCloseFolder });
 
   // === [TẦNG 6 - VÒNG ĐỜI & CHẠY NGẦM]: Listener có cleanup, pointer capture giữ kéo khi ra ngoài mép ===
@@ -26,10 +28,13 @@ export function useResizablePanels({ chatOpen, folderOpen, folderPanelKey, onClo
     if (!shell || !chatHandle || !folderHandle) return;
     const style = getComputedStyle(shell);
     const token = (name: string) => Number.parseFloat(style.getPropertyValue(name));
-    const defaults = { chat: token('--size-chat-panel'), folder: token('--size-folder-window') };
+    const defaults = { chat: token('--size-chat-panel'), folder: token(rightPanel === 'folder' ? '--size-folder-window' : '--size-memory-window') };
     const limits: PanelLimits = { min: token('--size-panel-min'), max: token('--size-panel-max'), collapse: token('--size-panel-collapse'), main: token('--size-main-min'), sidebar: token('--size-sidebar'), compact: token('--size-panel-compact') };
     const step = token('--size-panel-key-step');
-    preferredRef.current ??= defaults;
+    function setPreferred(side: ResizablePanel, width: number) {
+      if (side === 'chat') preferredChat.current = width;
+      else preferredRight.current[rightPanel] = width;
+    }
     let widths: PanelWidths = { chat: 0, folder: 0 };
     let drag: DragState | null = null;
 
@@ -40,7 +45,10 @@ export function useResizablePanels({ chatOpen, folderOpen, folderPanelKey, onClo
       return Math.min(limits.max, Math.max(0, available - other - reserve));
     }
     function apply() {
-      widths = resolvePanelWidths(preferredRef.current!, chatOpen, folderOpen, shell!.clientWidth, limits);
+      widths = resolvePanelWidths({
+        chat: preferredChat.current ?? defaults.chat,
+        folder: preferredRight.current[rightPanel] ?? defaults.folder,
+      }, chatOpen, folderOpen, shell!.clientWidth, limits);
       shell!.style.setProperty('--chat-panel-width', `${widths.chat}px`);
       shell!.style.setProperty('--folder-window-width', `${widths.folder}px`);
       for (const [side, handle] of [['chat', chatHandle], ['folder', folderHandle]] as const) {
@@ -70,7 +78,7 @@ export function useResizablePanels({ chatOpen, folderOpen, folderPanelKey, onClo
       if (!widths[side]) return;
       event.preventDefault();
       // Bắt đầu kéo từ kích thước đang thấy, không để tween tiếp tục điều khiển panel.
-      for(const pane of ['chat','folder'] as const){const element=shell!.querySelector<HTMLElement>(pane==='chat'?'.chat-panel':'.folder-window');if(element&&widths[pane]){preferredRef.current![pane]=element.getBoundingClientRect().width;cancelUiMotion(element,false);}}
+      for(const pane of ['chat','folder'] as const){const element=shell!.querySelector<HTMLElement>(pane==='chat'?'.chat-panel':'.folder-window');if(element&&widths[pane]){setPreferred(pane,element.getBoundingClientRect().width);cancelUiMotion(element,false);}}
       shell!.classList.add('is-resizing-panels');apply();
       drag = { side, pointerId: event.pointerId, startX: event.clientX, startWidth: widths[side], maximum: maximum(side), handle };
       handle.setPointerCapture(event.pointerId);
@@ -81,7 +89,7 @@ export function useResizablePanels({ chatOpen, folderOpen, folderPanelKey, onClo
       if (!drag || event.pointerId !== drag.pointerId) return;
       const result = resizePanel(drag.startWidth, event.clientX - drag.startX, drag.side, drag.maximum, limits);
       if (result.close) { close(drag.side); return; }
-      preferredRef.current![drag.side] = result.width;
+      setPreferred(drag.side, result.width);
       painting.request();
     }
     function end(event: PointerEvent) { if (drag?.pointerId === event.pointerId) stop(); }
@@ -91,10 +99,10 @@ export function useResizablePanels({ chatOpen, folderOpen, folderPanelKey, onClo
       event.preventDefault();
       if (event.key === 'Home') { close(side); return; }
       const delta = event.key === 'ArrowLeft' ? -step : step;
-      if (event.key === 'Enter') preferredRef.current![side] = defaults[side];
+      if (event.key === 'Enter') setPreferred(side, defaults[side]);
       else {
         const result = resizePanel(widths[side], delta, side, maximum(side), limits);
-        preferredRef.current![side] = result.width;
+        setPreferred(side, result.width);
       }
       apply();
     }
@@ -124,6 +132,6 @@ export function useResizablePanels({ chatOpen, folderOpen, folderPanelKey, onClo
       shell.style.removeProperty('--chat-panel-width');
       shell.style.removeProperty('--folder-window-width');
     };
-  }, [chatOpen, folderOpen, folderPanelKey]);
+  }, [chatOpen, folderOpen, folderPanelKey, rightPanel]);
   return { shellRef, chatHandleRef, folderHandleRef };
 }

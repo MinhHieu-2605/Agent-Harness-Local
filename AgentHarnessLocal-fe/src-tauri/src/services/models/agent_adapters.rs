@@ -46,12 +46,6 @@ pub(super) fn turn_definitions(turns: &[ModelTurn], code_mode: bool) -> Vec<Valu
     }
     let mut tools = definitions(code_mode);
     tools.retain(|tool| tool["name"].as_str().is_some_and(|name| root.discovered_tools.contains(name)));
-    if root.planning_web_task {
-        if let Some(tool) = tools.iter_mut().find(|tool| tool["name"] == "update_memory") {
-            tool["parameters"]["required"] = json!(["summary", "plan", "expected_output", "next_action", "refs"]);
-            tool["description"] = json!("Write the initial plan and expected_output before the first lookup. Use empty refs.");
-        }
-    }
     if turns.first().and_then(|turn| turn.project_selected) == Some(false) {
         tools.retain(|tool| tool["name"].as_str().is_some_and(|name|
             tool_catalog::is_lookup(name) || crate::services::web_research::is_tool(name)

@@ -37,10 +37,12 @@
          {"item":"approval","file":"modes/approval/ask.md","ok":true},
          {"item":"analysis","file":"query-analysis.md","ok":true}]}
 
+      When no project is selected, nextAction may direct the model to open the analysis guide for web research. Web tools work in both modes.
+
       If a document fails validation, the check still returns succeeded. The failed entry has ok=false:
       {"item":"approval","file":"modes/approval/ask.md","ok":false,"code":"UNKNOWN_DOCUMENT"}
 
-      environment contains the runtime_environment fields excluding project_name.
+      environment contains the runtime_environment fields excluding project_name and the tool_scope guidance.
       loaded contains four entries in this order: mode, project, approval, and analysis.
       Each entry has item, file, and ok. Failed entries also have code.
     </response_format>
@@ -85,18 +87,38 @@
     <error_handling>Possible error codes: INVALID_ARGUMENT and INTERNAL.</error_handling>
   </operation>
 
-  <operation name="update_memory">
-    <purpose>Plan the output before research. Update the card after each web result or parallel batch. Never store private reasoning or invent reference IDs.</purpose>
+  <operation name="write_execution_note">
+    <purpose>Save a short work note for the current request. Apex records the actual tool results separately.</purpose>
     <parameters>
-      <parameter name="plan" type="array" required="false" maxItems="8">Ordered steps. Required on the first planning card.</parameter>
-      <parameter name="expected_output" type="string" required="false" maxLength="400">Required when planning. Retained across updates.</parameter>
-      <parameter name="missing" type="string" required="false" maxLength="300"/>
-      <parameter name="summary" type="string" required="true" maxLength="400"/>
-      <parameter name="next_action" type="string" required="true" maxLength="220"/>
-      <parameter name="refs" type="array" required="true" maxItems="6">Use supplied IDs only. May be empty.</parameter>
+      <parameter name="expected_output" type="string" required="true"/>
+      <parameter name="progress" type="string" required="false"/>
+      <parameter name="next_action" type="object" required="true"/>
     </parameters>
-    <call_format>{"name":"update_memory","arguments":{"summary":"Found a relevant article","next_action":"Read S2","refs":["S2"]}}</call_format>
-    <response_format>status, step, card, references</response_format>
+    <call_format>{"name":"write_execution_note","arguments":{"expected_output":"Summary with sources","next_action":{"tool":"read_tool_catalog","arguments":{"branch":"web"},"purpose":"List web tools"}}}</call_format>
+    <response_format>Returns status succeeded and note. An identical latest note returns already_recorded. The next action is a plan and is executed through its own tool call.</response_format>
+  </operation>
+
+  <operation name="read_execution_memory">
+    <purpose>Read tool actions Apex recorded in the current turn. Choose the level for the data you need.</purpose>
+    <parameters>
+      <parameter name="level" type="integer" values="1 2 3" required="false"/>
+      <parameter name="before" type="integer" required="false"/>
+      <parameter name="action_id" type="string" required="false"/>
+      <parameter name="log_ref" type="string" required="false"/>
+      <parameter name="offset" type="integer" required="false"/>
+    </parameters>
+    <levels>
+      <level number="1">Action headings with ID, tool, status, mode, time, and target when available.</level>
+      <level number="2">Input and result summary for one action. Use action_id from level 1.</level>
+      <level number="3">Original result in chunks. Use log_ref from level 2.</level>
+    </levels>
+    <call_format>
+      {"name":"read_execution_memory","arguments":{"level":1}}
+      {"name":"read_execution_memory","arguments":{"level":2,"action_id":"ID"}}
+      {"name":"read_execution_memory","arguments":{"level":3,"log_ref":"REF"}}
+    </call_format>
+    <response_format>Level 1: memory.headings, memory.latest_note, memory.next_before → before. Level 2: action, action.log_ref. Level 3: result, next_offset → offset.</response_format>
+    <execution_fields>mode is the environment used. execution is sequential, parallel when work overlaps, or skipped when it does not run. batch_id identifies a web group. started_at and finished_at are UTC timestamps when available.</execution_fields>
   </operation>
 
   <operation name="read_skill">

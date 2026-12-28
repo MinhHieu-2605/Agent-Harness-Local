@@ -572,6 +572,28 @@ test('routing operations show their actual name and raw response in chat',async(
  }
 });
 
+test('prompt tool logs use the XML tag theme and preserve the original JSON', async () => {
+ const {ChatMessageItem} = await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
+ const output = JSON.stringify({
+  document:{path:'query-analysis.md', content:'<query_analysis>\n  <reference term="scope" />\n</query_analysis>'},
+  researchGuide:{content:'<web_research>Read a source & cite it</web_research>'},
+  status:'succeeded',
+ });
+ const escaped = output.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+ const render = name => renderToStaticMarkup(createElement(ChatMessageItem, {message:{
+  role:'assistant', id:'r', content:'', modelSteps:[{activityStart:0}],
+  activities:[activity({status:'succeeded', preview:{name, query:'{"item":"analysis"}'}, output})],
+ }}));
+ for (const name of ['read_prompt_document', 'read_tool_catalog', 'read_tool_guide', 'read_skill']) {
+  const html = render(name);
+  assert.match(html, /agent-xml-source.*hljs-name">query_analysis<.*hljs-name">reference<.*hljs-name">web_research</s);
+  assert.ok(withoutSyntax(html).includes('<code>' + escaped + '</code>'));
+ }
+ const unrelated = render('read_file');
+ assert.doesNotMatch(unrelated, /agent-xml-source/);
+ assert.ok(unrelated.includes('<code>' + escaped + '</code>'));
+});
+
 test('runtime and prompt stay separate from model read_mode in live and saved chat',async()=>{
  const {ChatMessageItem}=await server.ssrLoadModule('/src/components/shared/ChatMessageItem.tsx');
  const raw='<runtime_environment>\n  <mode>code</mode>\n  <project_name>A&amp;B</project_name>\n</runtime_environment>';
@@ -769,12 +791,13 @@ test('model steps keep their own thinking, tool batches, silent calls and last a
   const parts=html.split(/data-model-step="\d+"/);
   assert.equal(parts.length,5);
   assert.match(parts[0],/system-root\.md/);
-  assert.match(parts[1],/Bước 1.*1 s.*marker-a.*first\.ts.*second\.ts/s);
+  assert.match(parts[1],/Suy nghĩ.*1 s.*marker-a.*first\.ts.*second\.ts/s);
   assert.doesNotMatch(parts[1],/third\.ts/);
   assert.match(parts[2],/third\.ts/);
   assert.doesNotMatch(parts[2],/chat-thinking/);
-  assert.match(parts[3],/Bước 3.*3 s.*marker-b/s);
-  assert.match(parts[4],/Bước 4.*5 s.*marker-c/s);
+  assert.match(parts[3],/Suy nghĩ.*3 s.*marker-b/s);
+  assert.match(parts[4],/suy nghĩ.*5 s.*marker-c/is);
+  assert.doesNotMatch(html, />Bước \d+\s*</);
   assert.equal((html.match(/class="chat-thinking(?: is-thinking)?"/g)||[]).length,3);
   assert.equal((html.match(/class="chat-thinking is-thinking"/g)||[]).length,live?1:0);
   assert.doesNotMatch(html,/obsolete-aggregate/);
@@ -807,7 +830,8 @@ test('step frames start closed and preserve recorded text, markup, JSON tokens a
  const body='\n<rss>\tA & B</rss>  ';
  const error='502 SEARCH_BLOCKED · No repeat request. Original text.';
  const message={id:'r',role:'assistant',content:'**answer**',modelSteps:[{activityStart:0,thinking}],
-  activities:[activity({status:'error',preview:{name:'web_fetch',query:'  abc\tdef  ',webTrace:{
+  activities:[activity({status:'error',preview:{name:'web_fetch',query:'  abc\tdef  ',executionInput:{query:'duplicate-journal-input'},
+   executionAction:{result:'duplicate-journal-action'},finishedAt:1798360976997,webTrace:{
    input:{text:input,truncated:false},responses:[{url:'https://example.org',status:502,body:{text:body,truncated:false}}],
    result:{text:result,truncated:false}}},output:'  title\nhttps://example.org\n',error})]};
  const html=renderToStaticMarkup(createElement(ChatMessageItem,{message}));
@@ -816,6 +840,7 @@ test('step frames start closed and preserve recorded text, markup, JSON tokens a
   assert.ok(plain.includes('<code>'+value+'</code>'),'Missing verbatim field: '+value);
  }
  assert.doesNotMatch(html,/<script>|<strong>verbatim|<details[^>]+ open/);
+ assert.doesNotMatch(html,/executionInput|executionAction|duplicate-journal-|1798360976997/);
  assert.match(html,/<strong>answer<\/strong>/);
  assert.equal((html.match(/<details class="chat-activity-summary"/g)??[]).length,1);
  assert.equal((html.match(/<details/g)??[]).length,3);

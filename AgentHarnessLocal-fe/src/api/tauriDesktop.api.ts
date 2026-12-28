@@ -59,7 +59,7 @@ export function createTauriDesktop(flushStorage: () => Promise<void>): DesktopBr
     reopenProject: (projectId) => invoke('workspace_reopen', { projectId }), listDirectory: (request) => invoke('workspace_list', { request }),
     mutateWorkspaceEntry: (request) => invoke('workspace_mutate', { request }),
     transferWorkspaceEntry: (request) => invoke('workspace_transfer', { request }),
-    storageBootstrap: () => invoke(current.label==='terminal-window'?'terminal_preferences':['browser-window','code-window'].includes(current.label)?'browser_preferences':'storage_bootstrap'), loadSession: (id) => invoke('storage_load_session', { id }),
+    storageBootstrap: () => invoke(current.label==='terminal-window'?'terminal_preferences':['browser-window','code-window','memory-window'].includes(current.label)?'browser_preferences':'storage_bootstrap'), loadSession: (id) => invoke('storage_load_session', { id }),
     saveSession: (session) => invoke('storage_save_session', { session }), deleteSession: (id) => invoke('storage_delete_session', { id }),
     deleteProject: (id) => invoke('storage_delete_project', { id }),
     saveProject: (project) => invoke('storage_save_project', { project }), saveState: (state) => invoke('storage_save_state', { state }),
@@ -70,7 +70,7 @@ export function createTauriDesktop(flushStorage: () => Promise<void>): DesktopBr
     onWindowState(callback) {
       let disposed = false;
       const stop = current.onResized(async () => {
-        if (!disposed) callback({ target: current.label === 'chat' || current.label === 'code-window' ? current.label : 'main', isMaximized: await current.isMaximized() });
+        if (!disposed) callback({ target: current.label === 'chat' || current.label === 'code-window' || current.label === 'memory-window' ? current.label : 'main', isMaximized: await current.isMaximized() });
       });
       return () => { disposed = true; void stop.then((unlisten) => unlisten()); };
     },
