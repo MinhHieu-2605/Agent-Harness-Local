@@ -5,6 +5,7 @@ import type { ChatFolder, ChatSession } from '../../config/chat.config';
 import { ActionMenu } from '../ui/ActionMenu';
 import { Icon } from '../ui/Icon';
 import { ChatSessionRow } from './ChatSessionRow';
+import { ChatSidebarTitle } from './ChatSidebarTitle';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Dòng dự án không tự lọc hoặc sửa dữ liệu nghiệp vụ ===
 interface ChatProjectRowProps {
@@ -40,7 +41,7 @@ export function ChatProjectRow({ folder, sessions, activeSessionId, rowProps, on
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Disclosure gốc; nút thao tác nằm ngoài summary ===
   return (
     <details className="chat-folder" open>
-      <summary data-tooltip={folder.title}><Icon name="folder" className="folder-closed-icon" /><Icon name="folder-open" className="folder-open-icon" /><span>{folder.title}</span></summary>
+      <summary data-tooltip={folder.title}><Icon name="folder" className="folder-closed-icon" /><Icon name="folder-open" className="folder-open-icon" /><ChatSidebarTitle label={folder.title} /></summary>
       <div className="chat-folder-actions">
         <button className="ui-icon-button" type="button" onClick={handleCreateSession} aria-label={`${t('New chat in')} ${folder.title}`} data-tooltip={t("New chat")}><Icon name="new-chat" /></button>
         <ActionMenu label={`${t('Project actions')}: ${folder.title}`} actions={[

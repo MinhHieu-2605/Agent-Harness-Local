@@ -134,6 +134,21 @@ impl Session {
         }
     }
 
+    pub(crate) fn authenticated_ssh(&self) -> bool {
+        self.has_live_ssh() && self.ssh.as_ref().is_some_and(|ssh| ssh.authenticated.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn ssh_exec_command(&self, command: &str) -> Result<std::process::Command, String> {
+        let ssh = self.ssh.as_ref().ok_or("Select an SSH server.")?;
+        if !self.authenticated_ssh() {
+            return Err("The SSH server assigned to this turn is disconnected.".into());
+        }
+        let connection = ssh.connection.lock().map_err(|_| "SSH is busy")?;
+        let mut client = crate::services::ssh_folders::attached_ssh_command(&ssh.socket.path(), &connection)?;
+        client.args(["--", &connection.host, command]);
+        Ok(client)
+    }
+
     pub fn list_ssh_folder(&self, path: &str) -> Result<Vec<crate::services::ssh_folders::RemoteEntry>, String> {
         self.ssh_transfer(path, crate::services::ssh_folders::list)
     }
@@ -153,8 +168,7 @@ impl Session {
         run: impl FnOnce(&std::path::Path, &SshConnection, &str) -> Result<T, String>,
     ) -> Result<T, String> {
         let ssh = self.ssh.as_ref().ok_or("Select an SSH server.")?;
-        if !ssh.authenticated.load(Ordering::Acquire) || self.closed.load(Ordering::Acquire)
-            || self.exit.load(Ordering::Acquire) >= 0 {
+        if !self.authenticated_ssh() {
             return Err("Connect to the SSH server to browse its folders.".into());
         }
         let connection = ssh.connection.lock().map_err(|_| "SSH is busy")?.clone();
@@ -210,8 +224,17 @@ impl Session {
         }
         let master=&io.as_ref().ok_or("Terminal is closed")?.master;
         let size=master.get_size().map_err(|e|e.to_string())?;if size.cols!=cols||size.rows!=rows{master.resize(PtySize{cols,rows,pixel_width:0,pixel_height:0}).map_err(|e|e.to_string())?;}
-        // Gate đã dừng trước khi create trả về, nên SIGCONT không bị gửi quá sớm.
-        if !self.started.swap(true,Ordering::AcqRel){unsafe{libc::kill(self.pid as i32,libc::SIGCONT);}}Ok(())
+        self.start()
+    }
+    pub(crate) fn start(&self) -> Result<(), String> {
+        // create chờ gate dừng hẳn, nên SIGCONT không thể đến trước gate.
+        if self.started.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            if unsafe { libc::kill(self.pid as i32, libc::SIGCONT) } != 0 {
+                self.started.store(false, Ordering::Release);
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+        }
+        Ok(())
     }
     // Chỉ gọi khi giữ child mutex và leader chưa bị reap, tránh SID bị tái sử dụng.
     fn stop_processes(&self){

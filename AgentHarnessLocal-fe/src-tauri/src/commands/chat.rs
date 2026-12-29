@@ -68,12 +68,25 @@ pub(super) async fn chat_begin(
             "This model does not support the selected Thinking setting.",
         ));
     }
+    let ssh = if let Some(id) = request.ssh_session_id.as_deref() {
+        if window.label() != "main" {
+            return Err(ProbeError::new("permission", "Open SSH in the main window."));
+        }
+        identity(id)?;
+        let session = app.state::<super::terminal::TerminalRuntime>().sessions.get(id)
+            .ok().filter(|session| session.authenticated_ssh())
+            .ok_or_else(|| ProbeError::new("ssh_unavailable", "Connect to the selected SSH server before sending."))?;
+        Some(session)
+    } else {
+        None
+    };
     app.state::<ChatRuntime>().begin(
         window.label(),
         &request.session_id,
         &request.request_id,
         target,
         request.thinking,
+        ssh,
     )?;
     notify(&app);
     Ok(())
@@ -88,7 +101,7 @@ pub(super) async fn chat_generate(
     resume_message_id: Option<String>,
 ) -> Result<ChatReply, ProbeError> {
     permit(&window)?;
-    let (target, thinking, cancel) =
+    let (target, thinking, cancel, ssh) =
         app.state::<ChatRuntime>()
             .take(window.label(), &session_id, &request_id)?;
     let source_session = session_id.clone();
@@ -163,6 +176,7 @@ pub(super) async fn chat_generate(
             history_store,
             web_resume.filter(|saved| Some(&saved.message_id) == resume_message_id.as_ref()),
             Some((&parent, resume_message_id.as_deref())),
+            ssh,
         )
         .await
     })

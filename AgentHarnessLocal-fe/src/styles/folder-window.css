@@ -58,3 +58,52 @@
   .app-shell.has-folder-window { --chat-panel-width: 0px; }
   .has-folder-window > .chat-panel { display: none; }
 }
+
+.ssh-folder-navigation {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2);
+  border-block-end: var(--size-border) solid var(--color-chat-line);
+}
+.ssh-folder-servers {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: calc(var(--space-2) / 2);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: calc(var(--space-2) / 2);
+}
+.ssh-folder-server {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: calc(var(--space-2) / 2);
+  max-width: 10rem;
+  min-height: var(--size-chat-icon-button);
+  padding-inline: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-medium);
+  color: var(--color-secondary);
+  background: transparent;
+  font: var(--font-caption) var(--font-ui);
+  cursor: pointer;
+}
+.ssh-folder-server > i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.ssh-folder-server > span {
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--color-text);
+}
+.ssh-folder-server:hover { background: var(--color-hover); }
+.ssh-folder-server[aria-pressed="true"] { background: var(--color-active-bg); }

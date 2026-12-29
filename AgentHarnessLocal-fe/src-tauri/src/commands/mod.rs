@@ -44,7 +44,7 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
     #[cfg(feature = "native-smoke")]
     {
         tauri::generate_handler![
-            agent::agent_respond,agent::agent_recoverable_deletions,agent::agent_undo_deletion,permissions::permission_check,permissions::permission_respond,
+            agent::agent_respond,agent::agent_recoverable_deletions,agent::agent_undo_deletion,permissions::permission_policy,permissions::permission_check,permissions::permission_respond,
             clipboard::clipboard_write,chat::chat_begin,
             chat::chat_generate,
             chat::chat_cancel,
@@ -122,7 +122,7 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
     #[cfg(not(feature = "native-smoke"))]
     {
         tauri::generate_handler![
-            agent::agent_respond,agent::agent_recoverable_deletions,agent::agent_undo_deletion,permissions::permission_check,permissions::permission_respond,
+            agent::agent_respond,agent::agent_recoverable_deletions,agent::agent_undo_deletion,permissions::permission_policy,permissions::permission_check,permissions::permission_respond,
             clipboard::clipboard_write,chat::chat_begin,
             chat::chat_generate,
             chat::chat_cancel,

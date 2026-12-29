@@ -12,7 +12,7 @@ impl Default for TerminalRuntime {fn default()->Self{Self{sessions:Terminals::de
 pub struct TerminalState {sessions:Vec<TerminalMeta>,shells:Vec<ShellInfo>,active_id:Option<String>,detached:bool,maximized:bool,can_dock:bool,ssh_profiles:Vec<crate::storage::ssh::SshProfile>}
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
-pub struct CreateRequest {project_id:Option<String>,shell:String,ssh:Option<terminal::SshConnection>,#[serde(default)] new_tab:bool}
+pub struct CreateRequest {project_id:Option<String>,shell:String,ssh:Option<terminal::SshConnection>,#[serde(default)] new_tab:bool,#[serde(default)] start_in_background:bool}
 fn allowed(window:&Webview)->Result<(),String>{if matches!(window.label(),"main"|"terminal-window")&&window.window().label()==window.label(){Ok(())}else{Err("This window cannot access terminal sessions.".into())}}
 fn owner(window:&Webview,app:&tauri::AppHandle)->Result<(),String>{allowed(window)?;let detached=app.state::<TerminalRuntime>().detached.load(Ordering::Acquire);if window.label()==if detached{HOST}else{"main"}{Ok(())}else{Err("Use the terminal owner window.".into())}}
 fn main_only(window: &Webview) -> Result<(), String> {
@@ -68,7 +68,11 @@ pub async fn terminal_create(window:Webview,app:tauri::AppHandle,request:CreateR
             let runtime = worker.state::<TerminalRuntime>();
             let _change = runtime.ssh_profiles_change.lock().map_err(|_| "SSH is busy")?;
             let connection = worker.state::<NativeState>().store.remember_ssh(connection)?;
-            runtime.sessions.create_ssh(home, connection, request.new_tab)
+            let meta = runtime.sessions.create_ssh(home, connection, request.new_tab)?;
+            if request.start_in_background {
+                runtime.sessions.get(&meta.id)?.start()?;
+            }
+            Ok::<_, String>(meta)
         }).await.map_err(|error| error.to_string())??;
         *app.state::<TerminalRuntime>().ssh_active.lock().map_err(|_| "SSH is busy")? = Some(meta.id);
         return ssh_snapshot(&app);

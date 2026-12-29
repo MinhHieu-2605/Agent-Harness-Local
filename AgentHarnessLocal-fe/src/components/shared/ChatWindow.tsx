@@ -18,13 +18,13 @@ import {ChatMessageNavigation} from './ChatMessageNavigation';
 import { ChatComposer } from './ChatComposer';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Một dòng tin chỉ hiển thị dữ liệu thực của phiên ===
-export interface ChatWindowProps extends ChatPageContext { headingActions?: ReactNode; sourcePreview?: OpenCodeFile; onCloseSourcePreview?: () => void; }
+export interface ChatWindowProps extends ChatPageContext { headingActions?: ReactNode; sshConnected?: boolean; composerContext?: ReactNode; sourcePreview?: OpenCodeFile; onCloseSourcePreview?: () => void; }
 const EMPTY_ATTACHMENTS: readonly ChatAttachment[] = [];
 const EMPTY_MESSAGES: readonly ChatMessage[] = [];
 const ChatChangesPanel = lazy(() => import('./ChatChangesPanel').then(module => ({ default: module.ChatChangesPanel })));
 const ProjectSourceDialog = lazy(() => import('./ProjectSourceDialog').then(module => ({ default: module.ProjectSourceDialog })));
 
-export function ChatWindow({ session, undo, loading, sending=false,partial,replacingId,onRespondApproval,requestError,requestErrorCode,onDismissRequestError,onReconnectModel,onStop,onRetry,onContinue,onCopyMessage,onCopyCode,onRunCode,onOpenProjectSource,onReviewChanges, projectName, models, defaultApprovalMode = DEFAULT_APPROVAL_MODE, defaultModelId, onDraftChange, onCodeModeChange, onApprovalChange, onModelChange, onThinkingChange, onManageModels, onSend, onAddAttachments, onRemoveAttachment, headingActions, sourcePreview, onCloseSourcePreview }: ChatWindowProps) {
+export function ChatWindow({ session, undo, loading, sending=false,partial,replacingId,onRespondApproval,requestError,requestErrorCode,onDismissRequestError,onReconnectModel,onStop,onRetry,onContinue,onCopyMessage,onCopyCode,onRunCode,onOpenProjectSource,onReviewChanges, projectName, models, defaultApprovalMode = DEFAULT_APPROVAL_MODE, defaultModelId, onDraftChange, onCodeModeChange, onApprovalChange, onModelChange, onThinkingChange, onManageModels, onSend, onAddAttachments, onRemoveAttachment, headingActions, sshConnected, composerContext, sourcePreview, onCloseSourcePreview }: ChatWindowProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
   const t = useTranslation();
   const [quietProgress, setQuietProgress] = useState<string>();
@@ -95,7 +95,8 @@ export function ChatWindow({ session, undo, loading, sending=false,partial,repla
       </div>
       {!loading && <ChatMessageNavigation messages={messages} showJump={showJump} thinkingActive={thinkingActive} onJump={jumpToMessage} onBottom={jumpToBottom} />}
       <div ref={composerRef} className="chat-composer-slot" inert={loading || undefined}>
-        <ChatComposer sending={sending} onStop={onStop} onContinue={canContinue?onContinue:undefined} attachments={attachments} onAddAttachments={onAddAttachments} onRemoveAttachment={onRemoveAttachment} onManageModels={onManageModels} onReconnectColab={onReconnectModel} thinking={session?.thinking===true} onThinkingChange={onThinkingChange} draft={draft} codeMode={session?.codeMode === true} onCodeModeChange={onCodeModeChange} approvalMode={approvalMode} modelId={modelId} models={models} onDraftChange={onDraftChange} onApprovalChange={onApprovalChange} onModelChange={onModelChange} onSend={onSend} />
+        {composerContext && <div className="chat-composer-context">{composerContext}</div>}
+        <ChatComposer sending={sending} sshConnected={sshConnected} onStop={onStop} onContinue={canContinue?onContinue:undefined} attachments={attachments} onAddAttachments={onAddAttachments} onRemoveAttachment={onRemoveAttachment} onManageModels={onManageModels} onReconnectColab={onReconnectModel} thinking={session?.thinking===true} onThinkingChange={onThinkingChange} draft={draft} codeMode={session?.codeMode === true} onCodeModeChange={onCodeModeChange} approvalMode={approvalMode} modelId={modelId} models={models} onDraftChange={onDraftChange} onApprovalChange={onApprovalChange} onModelChange={onModelChange} onSend={onSend} />
       </div>
       {localSelection && <div className="chat-changes-standalone"><Suspense fallback={null}>
         <ChatChangesPanel messages={savedMessages} selection={localSelection} restored={undo?.restored} onSelect={reviewChanges} onClose={() => setLocalChanges(null)} />

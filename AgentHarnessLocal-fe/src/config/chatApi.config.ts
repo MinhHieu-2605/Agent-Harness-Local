@@ -1,6 +1,7 @@
+import type { ApprovalPolicyRow } from './settings.config';
 import type { ProjectAnalysis } from './projectAnalysis.config';
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Chat và hoạt động công cụ do Rust quản lý ===
-export interface ChatBegin {sessionId:string;requestId:string;modelId:string;thinking:boolean;}
+export interface ChatBegin {sessionId:string;requestId:string;modelId:string;thinking:boolean;sshSessionId?:string;}
 export interface ChatJob {sessionId:string;requestId:string;owner:string;}
 export interface CodeModeStep {
   sequence: number;
@@ -55,7 +56,7 @@ export interface ModelStep {
 }
 export interface ChatReply {modelSteps?:ModelStep[];promptDocuments?:PromptDocument[];activities?:AgentActivity[];projectAnalysis?:ProjectAnalysis;content:string;thinking?:string;thinkingMs?:number;modelId:string;modelName:string;}
 export interface ChatPartial extends ChatReply {sessionId:string;requestId:string;sequence:number;thinking:string;thinkingActive?:boolean;parentMessageId?:string;}
-export interface ChatApiBridge {recoverableDeletions?:(sessionId:string)=>Promise<string[]>;undoDeletion?:(sessionId:string,activityId:string)=>Promise<void>;respondApproval?:(sessionId:string,requestId:string,activityId:string,allow:boolean)=>Promise<void>;begin:(request:ChatBegin)=>Promise<void>;generate:(sessionId:string,requestId:string,regenerateMessageId?:string,resumeMessageId?:string)=>Promise<ChatReply>;cancel:(sessionId:string,requestId:string)=>Promise<ChatPartial|null|undefined>;release:(sessionId:string,requestId:string)=>Promise<void>;onDelta:(callback:(partial:ChatPartial)=>void)=>()=>void;state:()=>Promise<ChatJob[]>;onChanged:(callback:(jobs:ChatJob[])=>void)=>()=>void;}
+export interface ChatApiBridge {permissionPolicy?:()=>Promise<ApprovalPolicyRow[]>;recoverableDeletions?:(sessionId:string)=>Promise<string[]>;undoDeletion?:(sessionId:string,activityId:string)=>Promise<void>;respondApproval?:(sessionId:string,requestId:string,activityId:string,allow:boolean)=>Promise<void>;begin:(request:ChatBegin)=>Promise<void>;generate:(sessionId:string,requestId:string,regenerateMessageId?:string,resumeMessageId?:string)=>Promise<ChatReply>;cancel:(sessionId:string,requestId:string)=>Promise<ChatPartial|null|undefined>;release:(sessionId:string,requestId:string)=>Promise<void>;onDelta:(callback:(partial:ChatPartial)=>void)=>()=>void;state:()=>Promise<ChatJob[]>;onChanged:(callback:(jobs:ChatJob[])=>void)=>()=>void;}
 export const CHAT_ATTACHMENT_BYTES=512*1024;
 export const CHAT_API_ERRORS:Readonly<Record<string,string>>={
  stream_error:'The response stream failed. The received text has been kept.',stream_incomplete:'The response stream ended unexpectedly. The received text has been kept.',
@@ -67,6 +68,7 @@ export const CHAT_API_ERRORS:Readonly<Record<string,string>>={
  incomplete_tool_batch:'The model stopped before completing its tool calls. None in this batch ran.',
  invalid_tool_arguments:'The model returned a malformed tool call. This batch was not executed.',
  invalid_response:'The model response was empty or had an invalid format.',invalid_history:'This conversation cannot be sent. Start a new chat or check the last message.',
+ ssh_unavailable:'Connect to the selected SSH server before sending.',
  colab_disconnected:'Connect a Colab notebook in Settings → Models.',
  colab_memory:'Not enough Colab GPU memory. Load fewer or smaller models.',
  colab_busy:'The Colab model is busy. Try again shortly.',

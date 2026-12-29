@@ -45,11 +45,15 @@ pub(super) fn turn_definitions(turns: &[ModelTurn], code_mode: bool) -> Vec<Valu
         return Vec::new();
     }
     let mut tools = definitions(code_mode);
+    if code_mode && root.discovered_tools.contains(crate::services::agent::ssh_exec::TOOL) {
+        tools.push(crate::services::agent::ssh_exec::definition());
+    }
     tools.retain(|tool| tool["name"].as_str().is_some_and(|name| root.discovered_tools.contains(name)));
     if turns.first().and_then(|turn| turn.project_selected) == Some(false) {
         tools.retain(|tool| tool["name"].as_str().is_some_and(|name|
             tool_catalog::is_lookup(name) || crate::services::web_research::is_tool(name)
-                || name == crate::services::task_intent::TOOL));
+                || name == crate::services::task_intent::TOOL || crate::services::agent::ssh_read::is_tool(name)
+                || name == crate::services::agent::ssh_exec::TOOL));
     }
     tools
 }
@@ -67,6 +71,8 @@ pub(super) fn definitions(code_mode: bool) -> Vec<Value> {
      ("create_directory", "Create a project directory whose parent already exists, subject to the current approval mode", vec!["path"]),
      ("delete_file", "Delete a regular project file, subject to the current approval mode", vec!["path"]),
      ("run_command", "Run a command in an offline project copy, subject to the current approval mode", vec!["command", "shell"]),
+     ("list_ssh_files", "List immediate entries in a directory on the SSH server assigned to this turn. Pass path \".\" for the SSH starting directory or a relative directory. For more entries use next_offset.", vec!["path"]),
+     ("read_ssh_file", "Read UTF-8 text from a file on the SSH server assigned to this turn. Pass a relative file path. For more text pass the returned next_offset.", vec!["path"]),
      ("web_search", "Find public sources. For an encyclopedia topic, use source=wikipedia and put only the English topic name in query. Example: for “bộ nhớ ảo là gì”, use query “virtual memory”. Titles and snippets are leads, not evidence. For facts, read each relevant source with web_fetch, web_api for structured data or web_browser for dynamic pages. Check each requested item, data date and units. Use source web or wikipedia. Group independent searches in Code Mode.", vec!["query"]),
      ("web_api", "GET public HTTPS JSON, RSS or Atom. Use a current quote endpoint for live prices. Include currency, timestamp and source.", vec!["url"]),
      ("web_browser", "Render a public HTTPS page with JavaScript in an isolated browser when static content is insufficient. No login or challenge bypass.", vec!["url"]),
@@ -79,6 +85,8 @@ pub(super) fn definitions(code_mode: bool) -> Vec<Value> {
             for key in ["offset", "limit"] {
                 properties.insert(key.into(), json!({"type":"integer","minimum":1}));
             }
+        } else if crate::services::agent::ssh_read::is_tool(name) {
+            properties.insert("offset".into(), json!({"type":"integer","minimum":0}));
         } else if name == "edit_file" {
             properties.insert("replace_all".into(), json!({"type":"boolean"}));
         } else if name == "web_search" {
@@ -88,7 +96,7 @@ pub(super) fn definitions(code_mode: bool) -> Vec<Value> {
             properties.insert("focus".into(), json!({"type":"string","maxLength":160}));
             properties.insert("section_id".into(), json!({"type":"string","maxLength":200}));
         }
-        let strict = !matches!(name, "read_file" | "edit_file" | "web_fetch" | "web_search");
+        let strict = !crate::services::agent::ssh_read::is_tool(name) && !matches!(name, "read_file" | "edit_file" | "web_fetch" | "web_search");
         json!({"name":name,"description":description,"strict":strict,"parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
     });
     script.into_iter().chain(native).chain(std::iter::once(crate::services::task_intent::definition())).chain(tool_catalog::definitions()).chain(crate::services::history_memory::definitions()).collect()
@@ -119,8 +127,12 @@ pub fn validate_calls(calls: &[ToolCall]) -> Result<(), ProbeError> {
             crate::services::task_intent::TaskIntent::parse(&call.arguments).ok_or_else(rejected)?;
             continue;
         }
+        if call.name == crate::services::agent::ssh_exec::TOOL {
+            crate::services::agent::ssh_exec::command(&call.arguments).ok_or_else(rejected)?;
+            continue;
+        }
         let keys: &[&str] = match call.name.as_str() {
-            "list_files" | "read_file" | "delete_file" | "create_directory" => &["path"],
+            "list_files" | "read_file" | "delete_file" | "create_directory" | "list_ssh_files" | "read_ssh_file" => &["path"],
             "search_files" => &["path", "query"],
             "web_search" => &["query"],
             "web_fetch" | "web_inspect" | "web_api" | "web_browser" => &["url"],
@@ -141,6 +153,7 @@ pub fn validate_calls(calls: &[ToolCall]) -> Result<(), ProbeError> {
                     return false;
                 }
                 match (call.name.as_str(), key.as_str()) {
+                    ("list_ssh_files" | "read_ssh_file", "offset") => !value.as_u64().is_some_and(|n| usize::try_from(n).is_ok()),
                     ("read_file", "offset" | "limit") => !value.as_u64().is_some_and(|n| n > 0 && usize::try_from(n).is_ok()),
                     ("edit_file", "replace_all") => !value.is_boolean(),
                     ("web_search", "source") => !value.as_str().is_some_and(|source| crate::services::web_research::WEB_SEARCH_SOURCES.contains(&source) || source == "wikipedia-en"),
@@ -435,7 +448,12 @@ pub(super) fn body_for_mode(
             value["max_tokens"] = json!(MODEL_CHAT_TOKENS);
             chat_adapters::apply_openai_thinking(&mut value, endpoint, thinking);
         } else {
-            value["options"] = json!({"num_predict":MODEL_CHAT_TOKENS});
+            let output_limit = if thinking {
+                messages.first().and_then(|root| root.thinking_output_limit).unwrap_or(MODEL_CHAT_TOKENS)
+            } else {
+                MODEL_CHAT_TOKENS
+            };
+            value["options"] = json!({"num_predict":output_limit});
             if endpoint.supports_thinking {
                 value["think"] = json!(thinking);
             }

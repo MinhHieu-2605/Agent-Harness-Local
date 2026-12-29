@@ -28,6 +28,15 @@ use std::{
     time::Instant,
 };
 pub(super) const LATEST_REQUEST_ROUTING: &str = concat!("\n\n", r#"Route the latest user message. Use prior chat only to resolve references. A greeting or a request you can answer from the supplied content may receive a direct answer in the user's language. If the answer depends on current information, external evidence, verification, or work in a project, call read_prompt_document with {"item":"analysis"} before answering. Apex can access public web sources after this call, even when the initial list of tools is short. Continue with the tool call when sources are needed."#);
+const SSH_FOLLOW_UP_ROUTING: &str = concat!(
+    " For a follow-up about the selected SSH server, interpret the latest request in context. ",
+    "If the user asks for an explanation of observed results, use those results and label them as prior observations. ",
+    "If the user narrows or corrects the target, requests current state, or asks for a fact not established earlier, ",
+    "use an available read-only SSH check before answering. Earlier checks do not establish the new scope. ",
+    "For example, if a server inventory is followed by a clarification about deployed web apps, inspect active proxy routes ",
+    "and their listening upstreams with run_ssh_command in Code Mode. Skip the general inventory in this case. ",
+    "If the requested evidence cannot be obtained, say what is missing."
+);
 
 pub enum AgentUpdate {
     StepStarted(ModelStep),
@@ -690,7 +699,7 @@ pub(crate) async fn run_with_resume<'a>(
     publish: Publisher,
     resume: Option<WebResume>,
 ) -> Result<ChatReply, ProbeError> {
-    run_chat(store, gate, runtime, owner, session, request, model, messages, thinking, publish, false, resume, None).await
+    run_chat(store, gate, runtime, owner, session, request, model, messages, thinking, publish, false, resume, None, None).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -708,6 +717,7 @@ pub(crate) async fn run_chat<'a>(
     history_store: bool,
     resume: Option<WebResume>,
     turn: Option<(&str, Option<&str>)>,
+    ssh: Option<Arc<crate::services::terminal::Session>>,
 ) -> Result<ChatReply, ProbeError> {
     let mut catalog = tool_catalog::CatalogSession::default();
     let model = model.into();
@@ -722,10 +732,14 @@ pub(crate) async fn run_chat<'a>(
     registration.on_drop = Some(Arc::new(move |job| notify(&final_publish, job)));
     let job = &registration.job;
     job.set_code_mode(code_mode);
-    let title = policy_key.project_id.as_deref().map(|id| store.project_title(id))
+    let project_id = if ssh.is_some() { None } else { policy_key.project_id.as_deref() };
+    let title = project_id.map(|id| store.project_title(id))
         .transpose().map_err(error)?;
-    let mut prompt = tool_catalog::TurnPrompt::new(policy_key.mode, policy_key.project_id.is_some(), title.as_deref(), code_mode)
+    let mut prompt = tool_catalog::TurnPrompt::new(policy_key.mode, project_id.is_some(), title.as_deref(), code_mode)
         .ok_or_else(|| ProbeError::new("prompt_document", "Apex could not load system-root.md."))?;
+    if let Some(ssh) = &ssh {
+        prompt.set_ssh(&ssh.metadata().title, ssh.authenticated_ssh(), code_mode, policy_key.mode);
+    }
     let mut prompt_documents = prompt.snapshot();
     let mut instruction = prompt.instruction();
     instruction.push_str(execution_memory::GUIDE);
@@ -735,6 +749,12 @@ pub(crate) async fn run_chat<'a>(
         turn, stored_turn.as_ref(),
     );
     let mut discovered_tools: HashSet<String> = tool_catalog::INITIAL_LOOKUPS.map(str::to_owned).into();
+    if ssh.is_some() {
+        discovered_tools.extend(super::ssh_read::TOOLS.map(str::to_owned));
+        if code_mode {
+            discovered_tools.insert(super::ssh_exec::TOOL.into());
+        }
+    }
     if history_store {
         instruction.push_str(history_memory::GUIDE);
         discovered_tools.extend([history_memory::SEARCH, history_memory::READ, history_memory::SAVE].map(str::to_owned));
@@ -755,6 +775,7 @@ pub(crate) async fn run_chat<'a>(
         content: turn.content.clone(),
         ..Default::default()
     }));
+    let current_request = turns.len().saturating_sub(1);
     let goal = resume.as_ref().map(|saved| saved.goal.as_str())
         .or_else(|| messages.last().map(|message| message.content.as_str())).unwrap_or_default();
     let mut web_task = super::web_task::WebTask::new(goal);
@@ -780,7 +801,7 @@ pub(crate) async fn run_chat<'a>(
         runtime.web.clear(session);
     }
     let colab_model = matches!(model, AgentModel::Colab(..));
-    let colab_project = policy_key.project_id.is_some() && colab_model;
+    let colab_project = project_id.is_some() && colab_model;
     let mut content = String::new();
     let mut model_steps = Vec::new();
     let local_model = matches!(model, AgentModel::Endpoint(endpoint, _)
@@ -789,6 +810,8 @@ pub(crate) async fn run_chat<'a>(
     let mut route_latest_request = model.offers_tools() && web_step.is_none();
     let mut pending_note = None;
     let mut denied = HashSet::new();
+    let mut denied_ssh_commands = HashSet::new();
+    let mut ssh_result_pending = false;
     let mut call_ids = HashSet::new();
     let mut recorded_intent = false;
     // A guide is preparation. Give a premature answer one chance to route the
@@ -857,15 +880,40 @@ pub(crate) async fn run_chat<'a>(
             // Scope the correction to this request (including its transport retries).
             // Never carry an obsolete "search now" into a later reading/citation step.
             let base_len = turns[0].content.len();
+            let route_follow_up = route_request && turns.iter().any(|turn| turn.role == "assistant");
             if route_request {
                 turns[0].content.push_str(LATEST_REQUEST_ROUTING);
+                if ssh.is_some() {
+                    turns[0].content.push_str(" For SSH questions use the SSH fields and tools in runtime_environment. SSH does not require a local project.");
+                    if route_follow_up {
+                        turns[0].content.push_str(SSH_FOLLOW_UP_ROUTING);
+                    }
+                }
+            }
+            let after_ssh_result = std::mem::take(&mut ssh_result_pending);
+            if after_ssh_result {
+                turns[0].content.push_str(super::ssh_exec::RESULT_GUIDE);
             }
             if let Some(reminder) = web_task.pending_reminder.as_ref().filter(|_| note_checkpoint.is_none()) {
                 turns[0].content.push('\n');
                 turns[0].content.push_str(reminder.instruction());
             }
-            let route_follow_up = route_request && turns.iter().any(|turn| turn.role == "assistant");
-            let response = recovery.request(model, &turns, &mut web_task, scoped_step, thinking && !route_follow_up, code_mode, &mut model_steps, |mut delta| {
+            // Keep the last exchange for references and the complete current operation.
+            // The shorter Ollama request preserves the already-read SSH results and tool IDs.
+            let ssh_context = (after_ssh_result && local_model && web_step.is_none() && !checking).then(|| {
+                let prior_exchange = current_request.min(turns.len()).saturating_sub(2).max(1);
+                let mut system = turns[0].clone();
+                system.thinking_output_limit = Some(super::ssh_exec::THINKING_OUTPUT_LIMIT);
+                let mut context = Vec::with_capacity(turns.len() - prior_exchange + 1);
+                context.push(system);
+                context.extend(turns[prior_exchange..].iter().cloned().map(|mut turn| {
+                    turn.thinking = None;
+                    turn
+                }));
+                context
+            });
+            let request_turns = ssh_context.as_deref().unwrap_or(&turns);
+            let response = recovery.request(model, request_turns, &mut web_task, scoped_step, thinking && !route_follow_up, code_mode, &mut model_steps, |mut delta| {
                 if note_checkpoint.is_some() { return 0; }
                 if awaiting_read || checking || planning_only || waiting_for_source { delta.content.clear(); }
                 let shown = delta.content.len();
@@ -975,14 +1023,109 @@ pub(crate) async fn run_chat<'a>(
                 planning_only = false;
                 route_reviewed = true;
             }
-            if tool_catalog::is_lookup(&requested.name) {
+            if requested.name == super::ssh_exec::TOOL {
+                require_active(job, gate, store, &policy_key)?;
+                model.require_current_session()?;
+                if !call_ids.insert(requested.id.clone()) {
+                    return Err(error("Duplicate tool call ID"));
+                }
+                let command = super::ssh_exec::command(&requested.arguments)
+                    .ok_or_else(|| error("Invalid SSH command"))?;
+                let target = ssh.as_ref().filter(|_| code_mode);
+                let metadata = target.map(|ssh| ssh.metadata());
+                let destination = metadata.as_ref().and_then(|meta| meta.ssh.as_ref().map(|ssh| {
+                    let connection = &ssh.connection;
+                    serde_json::json!({"server":meta.title,"host":connection.host,"user":connection.username,"port":connection.port})
+                }));
+                let id = uuid::Uuid::new_v4().to_string();
+                let approval = match target {
+                    Some(ssh) if ssh.authenticated_ssh() && !denied_ssh_commands.contains(command) => Some(
+                        gate.prepare(store, owner, session, Action::SshCommand {
+                            session: ssh.id.clone(), command: command.into()
+                        }).map_err(error)?
+                    ),
+                    _ => None,
+                };
+                job.push(AgentActivity {
+                    id: id.clone(), tool_call_id: requested.id.clone(),
+                    session_id: session.into(), request_id: request.into(),
+                    status: match approval.as_ref().map(|approval| approval.decision) {
+                        Some(Decision::Allow) => "running",
+                        Some(Decision::ApprovalRequired) => "pending",
+                        _ => "blocked",
+                    }.into(),
+                    preview: ToolPreview {
+                        name: requested.name.clone(), command: Some(command.into()),
+                        query: destination.as_ref().map(|target| target.to_string()),
+                        execution_input: destination,
+                        ..Default::default()
+                    },
+                    output: String::new(), error: None, exit_code: None,
+                }).map_err(error)?;
+                let result = if let Some((ssh, (ticket, decision))) = target.zip(
+                    approval.as_ref().and_then(|preview| Some((preview.request_id.as_deref()?, preview.decision)))
+                ) {
+                    let answer = if decision == Decision::ApprovalRequired {
+                        let wait = job.wait_for_approval(&id, ticket).map_err(error)?;
+                        notify(&publish, job);
+                        wait.await.unwrap_or_else(|_| Err("Approval cancelled".into()))
+                    } else {
+                        notify(&publish, job);
+                        Ok(decision == Decision::Allow)
+                    };
+                    require_active(job, gate, store, &policy_key)?;
+                    model.require_current_session()?;
+                    match answer {
+                        Ok(true) => match gate.consume(store, owner, ticket) {
+                            Ok(permit) => {
+                                if decision == Decision::ApprovalRequired {
+                                    job.update(&id, "running", None, None, None);
+                                    notify(&publish, job);
+                                }
+                                super::ssh_exec::execute(ssh, permit, &job.cancelled).await
+                            }
+                            Err(reason) => super::ssh_exec::failure("error", "SSH_PERMISSION", &reason),
+                        },
+                        Ok(false) => {
+                            denied_ssh_commands.insert(command.to_owned());
+                            super::ssh_exec::failure("denied", "SSH_REJECTED", "The user rejected this command. Do not repeat it in this turn.")
+                        }
+                        Err(reason) => super::ssh_exec::failure("error", "SSH_PERMISSION", &reason),
+                    }
+                } else if denied_ssh_commands.contains(command) {
+                    super::ssh_exec::failure("denied", "SSH_REJECTED", "The user already rejected this command in this turn.")
+                } else {
+                    super::ssh_exec::failure("blocked", "SSH_UNAVAILABLE", "Select a connected SSH server and use Code Mode to run an SSH command.")
+                };
+                ssh_result_pending = true;
+                let output = result.to_string();
+                job.update(&id, result["status"].as_str().unwrap_or("error"), Some(&output),
+                    result["error"].as_str().map(str::to_owned),
+                    result["exitCode"].as_i64().and_then(|exit| i32::try_from(exit).ok()));
+                notify(&publish, job);
+                require_active(job, gate, store, &policy_key)?;
+                turns.push(if text_environment {
+                    ModelTurn { role: "user".into(), content: output, ..Default::default() }
+                } else {
+                    ModelTurn { role: "tool".into(), content: output,
+                        tool_call_id: Some(requested.id), tool_name: Some(requested.name), ..Default::default() }
+                });
+                continue;
+            }
+            let ssh_tool = super::ssh_read::is_tool(&requested.name);
+            if tool_catalog::is_lookup(&requested.name) || ssh_tool {
                 require_active(job, gate, store, &policy_key)?;
                 model.require_current_session()?;
                 if !call_ids.insert(requested.id.clone()) {
                     return Err(error("Duplicate tool call ID"));
                 }
                 let started_at = chrono::Utc::now().timestamp_millis();
-                let mut result = if requested.name == execution_memory::READ {
+                let mut result = if ssh_tool {
+                    let result = super::ssh_read::execute(ssh.as_ref(), &requested).await;
+                    require_active(job, gate, store, &policy_key)?;
+                    model.require_current_session()?;
+                    result
+                } else if requested.name == execution_memory::READ {
                     journal.read(&requested.arguments, &job.activities())
                 } else if requested.name == execution_memory::WRITE_NOTE {
                     journal.write_note(&requested.arguments, &job.activities())
@@ -1001,6 +1144,9 @@ pub(crate) async fn run_chat<'a>(
                         history_memory::request(&requested.name, &requested.arguments, history)
                     }
                 } else {
+                    if requested.name == "check_environment" {
+                        if let Some(ssh) = &ssh { prompt.set_ssh_connected(ssh.authenticated_ssh()); }
+                    }
                     catalog.request(&requested.name, &requested.arguments, &prompt)
                 };
                 if result["status"] == "succeeded" {
@@ -1057,10 +1203,10 @@ pub(crate) async fn run_chat<'a>(
                     preview: ToolPreview { name: requested.name.clone(),
                         started_at: Some(started_at),
                         execution_input: execution_memory::input(&requested),
-                        path: result["document"]["path"].as_str().map(str::to_owned),
+                        path: result["document"]["path"].as_str().or_else(|| if ssh_tool { requested.arguments["path"].as_str() } else { None }).map(str::to_owned),
                         query: Some(requested.arguments.to_string()), ..Default::default() },
                     output: result.to_string(),
-                    error: result["correction"].as_str().map(str::to_owned), exit_code: None,
+                    error: result["correction"].as_str().or_else(|| result["message"].as_str()).map(str::to_owned), exit_code: None,
                 }).map_err(error)?;
                 notify(&publish, job);
                 turns.push(if text_environment {

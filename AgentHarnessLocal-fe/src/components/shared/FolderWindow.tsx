@@ -16,6 +16,8 @@ import { useFolderSelectionKeys } from '../../effects/useFolderSelectionKeys.eff
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Không đọc API hoặc state nghiệp vụ trong cửa sổ ===
 interface FolderWindowProps {
   resizeHandle?: ReactNode;
+  navigation?: ReactNode;
+  showHeadingIcon?: boolean;
   onExpand?: (path: string) => void;
   loading?: boolean;
   loadingPaths?: string[];
@@ -41,7 +43,7 @@ interface FolderWindowProps {
   onPasteEntry?: (mode: FolderClipboardMode, source: FolderClipboardEntry, destination: string, keepBoth: boolean) => Promise<FolderTransferResult>;
 }
 
-export function FolderWindow({ onExpand, loading, loadingPaths, expandedPaths, onToggleBranch, treeKey, resizeHandle, root, projectTitle, selectedPath, isOpen, error, onSelectPath, onOpenFolder, onRefresh, onRetry, onError, onClose, onMutation, onEditFile, onValidateTrash, clipboard, onCopyEntries, onPasteEntry }: FolderWindowProps) {
+export function FolderWindow({ onExpand, loading, loadingPaths, expandedPaths, onToggleBranch, treeKey, resizeHandle, navigation, showHeadingIcon = true, root, projectTitle, selectedPath, isOpen, error, onSelectPath, onOpenFolder, onRefresh, onRetry, onError, onClose, onMutation, onEditFile, onValidateTrash, clipboard, onCopyEntries, onPasteEntry }: FolderWindowProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
   const t = useTranslation();
   const presence=useMotionPresence<HTMLElement>(isOpen,'right');
@@ -180,7 +182,7 @@ export function FolderWindow({ onExpand, loading, loadingPaths, expandedPaths, o
     <aside ref={presence.ref} id="folder-window" className="folder-window" aria-label={t("Folder window")} hidden={!presence.visible} inert={!isOpen}>
       {resizeHandle}
       <header className="folder-window-heading">
-        <h2 data-tooltip={title}><Icon name="folder" /><span>{title}</span></h2>
+        <h2 data-tooltip={title}>{showHeadingIcon && <Icon name="folder" />}<span>{title}</span></h2>
         <div className="folder-window-actions">
           {root && onMutation ? <>
             <button type="button" className="ui-icon-button" aria-label={t('New file')} data-tooltip={t('New file')} onClick={() => choose('create-file', root)}><Icon name="file" /></button>
@@ -193,6 +195,7 @@ export function FolderWindow({ onExpand, loading, loadingPaths, expandedPaths, o
           <button className="ui-icon-button" type="button" onClick={onClose} aria-label={t("Close folder window")} data-tooltip={t("Close folder window")}><Icon name="close" /></button>
         </div>
       </header>
+      {navigation}
       {loading && <p className="folder-window-status" role="status">{t("Loading folder…")}</p>}
       {error && <p className="folder-window-error" role="alert">{t(error)}</p>}
       {pasteError && <p className="folder-window-error" role="alert">{t(pasteError)}</p>}

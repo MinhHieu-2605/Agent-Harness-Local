@@ -4361,7 +4361,7 @@ async fn history_store_sends_only_the_current_turn_until_the_agent_requests_a_ca
     let result = super::run_chat(
         &fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
         "main", "s", "history-test", &endpoint, &store.turns, false,
-        port().0, store.history_store, None, None,
+        port().0, store.history_store, None, None, None,
     ).await.unwrap();
     let wire = requests.join().unwrap();
     assert!(offered(&wire[0], "search_memory"));
@@ -4376,4 +4376,173 @@ async fn history_store_sends_only_the_current_turn_until_the_agent_requests_a_ca
     assert_eq!(result.content, "We ran cargo test.");
     assert!(result.activities.iter().any(|item| item.preview.name == "save_memory"
         && item.status == "succeeded" && item.output.contains("Recall the build test")));
+}
+
+#[tokio::test]
+async fn ssh_reads_are_scoped_to_the_session_pinned_in_the_chat_lease() {
+    use crate::services::{models::chat_runtime::ChatRuntime, terminal::Terminals};
+    let fixture = Fixture::new();
+    let terminals = Terminals::default();
+    let first = terminals.authenticated_fixture("Máy A & <test>");
+    let second = terminals.authenticated_fixture("Máy B");
+    let (endpoint, requests) = server(vec![
+        tool("check_environment", json!({})),
+        tool("list_ssh_files", json!({"path":"."})),
+        tool("read_ssh_file", json!({"path":"excerpt.txt"})),
+        finished(),
+    ]);
+    let leases = ChatRuntime::default();
+    leases.begin("main", "s", "read-a", endpoint.clone(), false, Some(first.clone())).unwrap();
+    leases.begin("main", "another-chat", "read-b", endpoint.clone(), false, Some(second.clone())).unwrap();
+    let (_, _, _cancel, pinned) = leases.take("main", "s", "read-a").unwrap();
+    assert!(Arc::ptr_eq(pinned.as_ref().unwrap(), &first));
+    let (_, _, _other_cancel, other) = leases.take("main", "another-chat", "read-b").unwrap();
+    assert!(Arc::ptr_eq(other.as_ref().unwrap(), &second));
+
+    let turns = [
+        ChatTurn { role: "user".into(), content: "Liệt kê thư mục".into(), code_mode: false },
+        ChatTurn { role: "assistant".into(), content: "Tôi đã liệt kê thư mục gốc.".into(), code_mode: false },
+        ChatTurn { role: "user".into(), content: "Tôi cần đọc tệp trên máy SSH".into(), code_mode: false },
+    ];
+    let reply = super::ssh_read::TEST_SFTP.scope(
+        |id, name, path| json!({"status":"succeeded","fixture_id":id,"operation":name,"path":path}),
+        super::run_chat(&fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
+            "main", "s", "read-a", &endpoint, &turns, false, port().0, false, None, None, pinned),
+    ).await.unwrap();
+    let wire = requests.join().unwrap();
+    let environment = reply.prompt_documents.iter().find(|doc| doc.path == "runtime_environment").unwrap();
+    assert!(environment.output.contains("<ssh_server>Máy A &amp; &lt;test&gt;</ssh_server>"));
+    assert!(environment.output.contains("<ssh_access>read_only</ssh_access>"));
+    assert!(!environment.output.contains("<ssh_inspection>"));
+    assert!(environment.output.contains("<project_selected>false</project_selected>"));
+    assert!(offered(&wire[0], "list_ssh_files") && offered(&wire[0], "read_ssh_file"));
+    let routing = wire[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(routing.contains("Earlier checks do not establish the new scope"));
+    assert!(routing.contains("asks for an explanation of observed results"));
+    assert!(!offered(&wire[0], "edit_file") && !offered(&wire[0], "run_command")
+        && !offered(&wire[0], "code_mode") && !offered(&wire[0], "run_ssh_command"));
+    assert_eq!(result(&wire[1])["environment"]["ssh_status"], "connected");
+    for (n, name) in [(2, "list_ssh_files"), (3, "read_ssh_file")] {
+        assert_eq!(result(&wire[n])["fixture_id"], first.id);
+        assert_eq!(result(&wire[n])["operation"], name);
+    }
+    assert!(reply.activities.iter().any(|item| item.preview.name == "read_ssh_file" && item.status == "succeeded"));
+    terminals.close(&first.id, true).unwrap();
+    let call = crate::services::agent_types::ToolCall { id: "after-close".into(), name: "read_ssh_file".into(), arguments: json!({"path":"excerpt.txt"}) };
+    let closed = super::ssh_read::execute(Some(&first), &call).await;
+    assert_eq!(closed["code"], "SSH_UNAVAILABLE");
+    assert!(second.authenticated_ssh());
+}
+
+#[tokio::test]
+async fn ssh_command_follows_all_three_approval_modes_on_the_pinned_session() {
+    use crate::services::{permissions::policy_rows, terminal::Terminals};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static EXECUTIONS: AtomicUsize = AtomicUsize::new(0);
+    let terminals = Terminals::default();
+    let ssh = terminals.authenticated_fixture("Máy A");
+    let command = "printf result; printf diagnostic >&2; exit 7";
+    let messages = [
+        ChatTurn { role: "user".into(), content: "Earlier completed request.".into(), code_mode: true },
+        ChatTurn { role: "assistant".into(), content: "Earlier completed result.".into(), code_mode: false },
+        ChatTurn { role: "user".into(), content: "Máy chủ A có gì?".into(), code_mode: true },
+        ChatTurn { role: "assistant".into(), content: "Cần kiểm tra Máy A.".into(), code_mode: false },
+        ChatTurn { role: "user".into(), content: "Chạy lệnh trên Máy A.".into(), code_mode: true },
+    ];
+    let rows = serde_json::to_value(policy_rows()).unwrap();
+    let ssh_policy = rows.as_array().unwrap().iter().find(|row| row["id"] == "sshCommand").unwrap();
+
+    for (mode, approval) in [("ask", Some(false)), ("ask", Some(true)), ("assisted", Some(true)), ("full", None)] {
+        let fixture = Fixture::new();
+        let mut session = fixture.store.load_session("s").unwrap();
+        session["revision"] = json!(2);
+        session["approvalMode"] = json!(mode);
+        fixture.store.save_session(session).unwrap();
+        let gate = PermissionGate::default();
+        let runtime = AgentRuntime::default();
+        let executions_before = EXECUTIONS.load(Ordering::SeqCst);
+        let mut responses = vec![
+            tool("check_environment", json!({})),
+            tool("run_ssh_command", json!({"command":command})),
+        ];
+        if approval.is_none() {
+            responses.push(json!({
+                "message":{"role":"assistant","thinking":"Unfinished synthesis","content":""},
+                "done":true, "done_reason":"length"
+            }));
+        }
+        responses.push(finished());
+        let (mut endpoint, requests) = server(responses);
+        endpoint.supports_thinking = true;
+        let (publish, mut updates) = port();
+        let (reply, ()) = tokio::time::timeout(Duration::from_secs(8), async {
+            tokio::join!(
+                super::ssh_exec::TEST_EXEC.scope(|session, command| {
+                    EXECUTIONS.fetch_add(1, Ordering::SeqCst);
+                    let mut child = std::process::Command::new("/bin/sh");
+                    child.args(["-c", "printf '%s:' \"$1\"; exec /bin/sh -c \"$2\"", "test", session, command]);
+                    child
+                }, super::run_chat(&fixture.store, &gate, &runtime, "main", "s", "ssh-exec", &endpoint,
+                    &messages, true, publish, false, None, None, Some(ssh.clone()))),
+                async {
+                    if let Some(approve) = approval {
+                        let item = pending(&mut updates).await;
+                        assert_eq!(EXECUTIONS.load(Ordering::SeqCst), executions_before);
+                        assert_eq!(item.preview.command.as_deref(), Some(command));
+                        assert!(item.preview.query.unwrap().contains("Máy A"));
+                        runtime.respond(&fixture.store, &gate, "main", "s", "ssh-exec", &item.id, approve).unwrap();
+                    }
+                }
+            )
+        }).await.unwrap();
+        let reply = reply.unwrap();
+        let wire = requests.join().unwrap();
+        assert!(offered(&wire[0], "run_ssh_command"));
+        assert!(!offered(&wire[0], "run_command") && !offered(&wire[0], "edit_file"));
+        let environment = reply.prompt_documents.iter().find(|doc| doc.path == "runtime_environment").unwrap();
+        let (access, decision) = if approval.is_none() {
+            let mut observed_running = false;
+            while let Ok(items) = updates.try_recv() {
+                assert!(!items.iter().any(|item| item.status == "pending"));
+                observed_running |= items.iter().any(|item| item.preview.name == "run_ssh_command" && item.status == "running");
+            }
+            assert!(observed_running);
+            ("command_allowed", "allow")
+        } else {
+            ("command_with_approval", "approvalRequired")
+        };
+        assert_eq!(ssh_policy[mode], decision);
+        assert!(environment.output.contains(&format!("<ssh_access>{access}</ssh_access>")));
+        assert_eq!(result(&wire[1])["environment"]["ssh_access"], access);
+        assert!(environment.output.contains("<ssh_inspection>"));
+        let after_ssh = wire[2]["messages"][0]["content"].as_str().unwrap();
+        assert!(after_ssh.contains("quote the complete proxy_pass value verbatim"));
+        assert!(after_ssh.contains("http://127.0.0.1:9001/api/"));
+        assert_eq!(wire[2]["think"], true);
+        assert_eq!(wire[2]["options"]["num_predict"], super::ssh_exec::THINKING_OUTPUT_LIMIT);
+        assert!(wire[0]["messages"].to_string().contains("Earlier completed result."));
+        assert!(!wire[2]["messages"].to_string().contains("Earlier completed result."));
+        assert!(wire[2]["messages"].to_string().contains("Chạy lệnh trên Máy A."));
+        if approval.is_none() {
+            assert_eq!(wire[3]["think"], false);
+            assert_eq!(wire[3]["options"]["num_predict"], crate::config::MODEL_CHAT_TOKENS);
+            assert_eq!(result(&wire[2]), result(&wire[3]));
+        }
+        assert!(!wire[0]["messages"][0]["content"].as_str().unwrap().contains("quote the complete proxy_pass value verbatim"));
+        assert!(wire[0]["messages"][0]["content"].as_str().unwrap().contains("trả lời bằng tiếng Việt"));
+        assert!(wire[0]["messages"][0]["content"].as_str().unwrap().contains("docker ps --format"));
+        if approval != Some(false) {
+            assert_eq!(EXECUTIONS.load(Ordering::SeqCst), executions_before + 1);
+            assert_eq!(result(&wire[2])["stdout"], format!("{}:result", ssh.id));
+            assert_eq!(result(&wire[2])["stderr"], "diagnostic");
+            assert_eq!(result(&wire[2])["exitCode"], 7);
+            let activity = reply.activities.iter().find(|item| item.preview.name == "run_ssh_command").unwrap();
+            assert_eq!(activity.exit_code, Some(7));
+        } else {
+            assert_eq!(EXECUTIONS.load(Ordering::SeqCst), executions_before);
+            assert_eq!(result(&wire[2])["status"], "denied");
+        }
+    }
+    terminals.close(&ssh.id, true).unwrap();
 }

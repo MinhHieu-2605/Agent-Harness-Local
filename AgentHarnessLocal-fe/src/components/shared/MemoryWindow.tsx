@@ -69,7 +69,7 @@ export function MemoryWindow({data, detached, resizeHandle, onClose, onExpand, e
     aria-labelledby={`${id}-title`}>
     {resizeHandle}
     <header className="folder-window-heading">
-      <h2 id={`${id}-title`}><Icon name={MEMORY_ICON[kind]} /><span>{title}{detached && data?.title && ` · ${data.title}`}</span></h2>
+      <h2 id={`${id}-title`}>{kind === 'store' && <Icon name={MEMORY_ICON.store} />}<span>{title}{detached && data?.title && ` · ${data.title}`}</span></h2>
       <div className="folder-window-actions">
         <button ref={filterButton} type="button" className="ui-icon-button memory-filter-button"
           aria-label={filtered ? t('Memory filter active') : filterLabel} data-tooltip={filterLabel}
@@ -118,7 +118,7 @@ export function MemoryWindow({data, detached, resizeHandle, onClose, onExpand, e
       {kind === 'store' ? <MemoryStoreView key={data.sessionId} cards={cards} query={query} /> :
         visibleLogs.length ? visibleLogs.map(({id, output, flow}) => <div className="memory-window-card memory-execution-log memory-panel-card"
           data-memory-kind="execution" data-memory-flow={flow} key={id}>
-          <MemoryCardCopyButton source={output} />
+          <div className="memory-execution-toolbar"><MemoryCardCopyButton source={output} /></div>
           <MemoryCodeView source={output} kind="execution" format="raw" flow={flow} />
         </div>) : <div className="folder-empty-state">
           <Icon name={query ? 'search' : MEMORY_ICON.execution} />

@@ -1,5 +1,6 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: Form giao diện, chọn mô hình và menu phê duyệt dùng chung ===
 import { useTranslation } from '../../effects/useTranslation.effect';
+import { usePermissionPolicy } from '../../core/hooks/usePermissionPolicy.hook';
 import type { ChangeEvent, FormEvent, KeyboardEvent } from 'react';
 import type { ApprovalMode, ChatAttachment, ChatAttachmentKind, ChatModel } from '../../config/chat.config';
 import { Icon } from '../ui/Icon';
@@ -12,6 +13,7 @@ import { ChatPermissionMenu } from './ChatPermissionMenu';
 interface ChatComposerProps {
   draft: string;
   codeMode: boolean;
+  sshConnected?: boolean;
   onCodeModeChange: (value: boolean) => void;
   attachments?: readonly ChatAttachment[];
   onAddAttachments: (files: File[], kind: ChatAttachmentKind) => void;
@@ -34,9 +36,10 @@ interface ChatComposerProps {
 
 const EMPTY_ATTACHMENTS: readonly ChatAttachment[] = [];
 
-export function ChatComposer({ draft, codeMode, onCodeModeChange, attachments = EMPTY_ATTACHMENTS, onAddAttachments, onRemoveAttachment, approvalMode, modelId, models, thinking, sending=false, onStop, onContinue, onThinkingChange, onManageModels, onReconnectColab, onDraftChange, onApprovalChange, onModelChange, onSend }: ChatComposerProps) {
+export function ChatComposer({ draft, codeMode, sshConnected = false, onCodeModeChange, attachments = EMPTY_ATTACHMENTS, onAddAttachments, onRemoveAttachment, approvalMode, modelId, models, thinking, sending=false, onStop, onContinue, onThinkingChange, onManageModels, onReconnectColab, onDraftChange, onApprovalChange, onModelChange, onSend }: ChatComposerProps) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Ngôn ngữ giao diện dùng chung ===
   const t = useTranslation();
+  const policy = usePermissionPolicy(sshConnected && codeMode);
 
   // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Không tạo option mẫu khi chưa có mô hình ===
 
@@ -73,7 +76,9 @@ export function ChatComposer({ draft, codeMode, onCodeModeChange, attachments = 
       <div className="chat-composer-toolbar">
         <div className="chat-composer-actions" inert={sending||undefined}>
           <ChatAttachmentMenu onAdd={onAddAttachments} />
-          <ChatPermissionMenu value={approvalMode} onChange={onApprovalChange} />
+          <ChatPermissionMenu value={approvalMode} onChange={onApprovalChange}
+            sshPolicy={sshConnected && codeMode ? policy.rows?.find(row => row.id === 'sshCommand') : undefined}
+            sshReadOnly={sshConnected && !codeMode} />
           <button type="button" className="chat-composer-toggle" role="switch" aria-checked={codeMode} disabled={sending} data-tooltip={t('Toggle Code Mode')} onClick={() => onCodeModeChange(!codeMode)}><Icon name="terminal" /><span>{t('Code Mode')}</span></button>
         </div>
         <div className="chat-composer-controls">

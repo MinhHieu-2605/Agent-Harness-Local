@@ -66,20 +66,27 @@ pub fn save(
     transfer(socket, connection, |out, input| save_file(out, input, path, content, expected))
 }
 
+pub(super) fn attached_ssh_command(socket: &Path, connection: &SshConnection) -> Result<Command, String> {
+    let ssh = shell_path("ssh").ok_or("OpenSSH client is not installed.")?;
+    let mut command = Command::new(ssh);
+    // If the pinned control socket is gone, fail instead of authenticating again.
+    command.args(["-F", "/dev/null", "-o", "ControlMaster=no", "-o", "ProxyCommand=/bin/false",
+        "-o", "BatchMode=yes", "-S"])
+        .arg(socket)
+        .args(["-p", &connection.port.to_string(), "-l", &connection.username, "-T"]);
+    Ok(command)
+}
+
 fn transfer<T>(
     socket: &Path, connection: &SshConnection,
     operation: impl FnOnce(&mut std::process::ChildStdin, &mut std::process::ChildStdout) -> Result<T, String>,
 ) -> Result<T, String> {
-    let ssh = shell_path("ssh").ok_or("OpenSSH client is not installed.")?;
+    let ssh = attached_ssh_command(socket, connection)?;
     let mut child = Command::new("/usr/bin/timeout")
         .args(["--kill-after=1s", SSH_FOLDER_TIMEOUT])
-        .arg(ssh)
-        // ProxyCommand chặn đường dự phòng nếu socket của phiên đã đóng.
-        .args(["-F", "/dev/null", "-o", "ControlMaster=no", "-o", "ProxyCommand=/bin/false",
-            "-o", "BatchMode=yes", "-S"])
-        .arg(socket)
-        .args(["-p", &connection.port.to_string(), "-l", &connection.username,
-            "-T", "-s", "--", &connection.host, "sftp"])
+        .arg(ssh.get_program())
+        .args(ssh.get_args())
+        .args(["-s", "--", &connection.host, "sftp"])
         .process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
         .spawn().map_err(|_| "Could not start SSH folder access.")?;
     let mut input = child.stdin.take().expect("piped SFTP input");

@@ -72,8 +72,8 @@ test('memory toolbar has different icons and labels for its two panels', () => {
 test('only the requested memory kind renders and each panel has a filter', () => {
   const execution = render([]);
   const store = render([], undefined, 'store');
-  assert.match(execution, /<h2[^>]*>.*?Execution memory.*?<\/h2>/);
-  assert.match(store, /<h2[^>]*>.*?Memory store.*?<\/h2>/);
+  assert.match(execution, /<h2[^>]*><span>Execution memory<\/span><\/h2>/);
+  assert.match(store, /<h2[^>]*><svg[^>]*class="icon icon--memory [^"]*".*?<span>Memory store<\/span><\/h2>/);
   assert.doesNotMatch(execution, /No saved memory cards/);
   assert.doesNotMatch(store, /No memory card for this turn/);
   assert.match(store, /type="text" aria-label="Filter memory"/);

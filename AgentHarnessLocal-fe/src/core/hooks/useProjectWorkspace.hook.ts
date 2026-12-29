@@ -27,12 +27,15 @@ export function useProjectWorkspace() {
 
   // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Tạo tên dự án và gắn thư mục trong một thao tác xác nhận ===
   // Không tạo dự án nếu tên trống; ID mới liên kết chính xác với cây đã chọn.
-  function createProject(title: string, selection: DirectorySelection) {
+  function createProject(title: string, selection: DirectorySelection, placement: 'default' | 'draft' = 'default') {
     const id = chat.createFolder(title);
     if (!id) return false;
     workspace.openFolder(id, selection);
     const current = chat.sessions.find(session => session.id === chat.activeSessionId);
-    if (current && !current.folderId) chat.moveSession(current.id, id);
+    const attachToCurrent = current && (placement === 'draft'
+      ? current.messages.length === 0 && !chat.runningSessionIds.has(current.id)
+      : !current.folderId);
+    if (current && attachToCurrent) chat.moveSession(current.id, id);
     else chat.createSession(id);
     if (typeof window !== 'undefined' && window.desktop?.saveProject) {
       void persistStorageMutation(`project-create:${id}`, () => window.desktop!.saveProject!({id, title:title.trim(), workspaceId:selection.workspaceId})).catch(error => setStorageError(error instanceof Error ? error.message : String(error)));

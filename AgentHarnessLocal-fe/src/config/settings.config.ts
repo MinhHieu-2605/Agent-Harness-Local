@@ -30,13 +30,8 @@ export const DEFAULT_SSH_BACKGROUND: SshBackgroundPreference = { mode: 'all', pr
 export const MODELS_SETTINGS_ROUTE='/settings?section=models';
 export const COLAB_RECONNECT_ROUTE=`${MODELS_SETTINGS_ROUTE}&focus=colab`;
 
-export const APPROVAL_POLICY_ROWS = [
-  { action: 'Read, list and search project files', ask: 'Allowed', assisted: 'Allowed', full: 'Allowed' },
-  { action: 'Create folders, create and edit files', ask: 'Approval required', assisted: 'Allowed', full: 'Allowed' },
-  { action: 'Delete files', ask: 'Approval required', assisted: 'Approval required', full: 'Allowed' },
-  { action: 'Run commands in the offline box', ask: 'Approval required', assisted: 'Allowed', full: 'Allowed' },
-  { action: 'Access outside the project, host shell or network', ask: 'Blocked', assisted: 'Blocked', full: 'Blocked' },
-] as const satisfies readonly ({ action: string } & Record<ApprovalMode, 'Allowed' | 'Approval required' | 'Blocked'>)[];
+export type PolicyDecision = 'allow' | 'approvalRequired' | 'deny';
+export type ApprovalPolicyRow = { id: string; action: string } & Record<ApprovalMode, PolicyDecision>;
 
 export const DIFF_COLOR_FIELDS = [
   {key:'diffAddColor', label:'Added lines', inputLabel:'Hex color for added lines', pickerLabel:'Choose color for added lines', defaultToken:'--color-code-number'},

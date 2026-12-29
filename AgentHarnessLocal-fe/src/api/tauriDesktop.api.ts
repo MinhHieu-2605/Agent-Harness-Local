@@ -14,6 +14,7 @@ export function createTauriDesktop(flushStorage: () => Promise<void>): DesktopBr
     readSshFile: (id, path) => invoke('ssh_read_file', { id, path }),
     listSshFolder: (id, path) => invoke('ssh_list_folder', { id, path }),
     chat:{
+      permissionPolicy:()=>invoke('permission_policy'),
       recoverableDeletions:sessionId=>invoke('agent_recoverable_deletions',{sessionId}),
       undoDeletion:(sessionId,activityId)=>invoke('agent_undo_deletion',{sessionId,activityId}),
       respondApproval:(sessionId,requestId,activityId,allow)=>invoke('agent_respond',{sessionId,requestId,activityId,allow}),begin:request=>invoke('chat_begin',{request}),generate:(sessionId,requestId,regenerateMessageId,resumeMessageId)=>invoke('chat_generate',{sessionId,requestId,regenerateMessageId:regenerateMessageId??null,resumeMessageId:resumeMessageId??null}),cancel:(sessionId,requestId)=>invoke('chat_cancel',{sessionId,requestId}),release:(sessionId,requestId)=>invoke('chat_release',{sessionId,requestId}),onDelta(callback){let disposed=false;const stop=listen<import('../config/chatApi.config').ChatPartial>('chat-stream',({payload})=>{if(!disposed)callback(payload);});return()=>{disposed=true;void stop.then(unlisten=>unlisten());};},state:()=>invoke('chat_state'),onChanged(callback){let disposed=false;const stop=listen<import('../config/chatApi.config').ChatJob[]>('chat-jobs-changed',({payload})=>{if(!disposed)callback(payload);});return()=>{disposed=true;void stop.then(unlisten=>unlisten());};}},

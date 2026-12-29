@@ -20,3 +20,9 @@ export async function undoChatDeletion(sessionId:string,activityId:string){
   if (!undo) throw {code:'undo_unavailable'};
   await undo(sessionId,activityId);
 }
+
+export async function readPermissionPolicy() {
+  const read = bridge().permissionPolicy;
+  if (!read) throw new Error('Could not load the approval policy.');
+  return read();
+}

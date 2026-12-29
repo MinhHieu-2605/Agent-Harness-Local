@@ -54,6 +54,10 @@ pub enum Action {
         #[serde(rename = "codeSha256")]
         code_sha256: String,
     },
+    SshCommand {
+        session: String,
+        command: String,
+    },
     HostCommand {
         command: String,
     },
@@ -83,6 +87,7 @@ pub struct Preview {
 pub enum ExecutionBoundary {
     ProjectFiles,
     OfflineFilteredBox,
+    RemoteSsh,
 }
 
 pub struct Permit {
@@ -95,7 +100,9 @@ impl Permit {
     /// Box executors MUST exclude protected paths from the snapshot. The existing
     /// manual Run snapshot is not an agent executor and must not be reused as-is.
     pub fn boundary(&self) -> ExecutionBoundary {
-        if matches!(self.action, Action::RunSandbox { .. } | Action::CodeMode { .. }) {
+        if matches!(self.action, Action::SshCommand { .. }) {
+            ExecutionBoundary::RemoteSsh
+        } else if matches!(self.action, Action::RunSandbox { .. } | Action::CodeMode { .. }) {
             ExecutionBoundary::OfflineFilteredBox
         } else {
             ExecutionBoundary::ProjectFiles

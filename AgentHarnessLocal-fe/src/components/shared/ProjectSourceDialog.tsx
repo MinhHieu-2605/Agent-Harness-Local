@@ -25,7 +25,7 @@ export function ProjectSourceDialog({ file, onClose }: Props) {
   return <dialog ref={dialogRef} className="ui-dialog project-source-dialog" aria-labelledby={titleId} onCancel={handleCancel}>
     <div className="project-source-dialog-content">
       <header className="ui-dialog-heading">
-        <h2 id={titleId}>{file.path}:{file.citation?.line}</h2>
+        <h2 id={titleId}>{file.path}{file.citation && `:${file.citation.line}`}</h2>
         <button className="ui-button" type="button" onClick={onClose} data-dialog-initial-focus>{t('Close')}</button>
       </header>
       <CodeDocument file={file} active mode="view" readOnly />

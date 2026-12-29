@@ -176,11 +176,16 @@
   --size-composer-input-min: 32px;
   --size-composer-input-max: 160px;
   --size-model-picker: 112px;
-  --size-composer-width: 680px;
+  --size-composer-width: 744px;
   --size-approval-picker: 232px;
   --size-composer-clearance: 120px;
   --size-chat-attachments: 96px;
-  --radius-chat-composer: 16px;
+  --radius-chat-composer: var(--radius-large);
+  --color-chat-panel: color-mix(in srgb, var(--color-sidebar) 72%, var(--color-navigation-bg));
+  --color-chat-log: color-mix(in srgb, var(--color-bg) 65%, var(--color-chat-panel));
+  --color-chat-log-heading: color-mix(in srgb, var(--color-surface-raised) 60%, var(--color-bg));
+  --color-chat-line: color-mix(in srgb, var(--color-border) 54%, var(--color-bg));
+  --shadow-chat-composer: 0 6px 20px rgb(12 8 24 / 25%), 0 14px 36px rgb(12 8 24 / 18%);
   --size-topbar: 48px;
   --size-control: 36px;
   --space-navigation: 10px;
@@ -197,7 +202,7 @@
   --size-chat-icon-button: 28px;
   --size-chat-row: 30px;
   --size-chat-actions-menu: 280px;
-  --radius-chat-actions-menu: 16px;
+  --radius-chat-actions-menu: var(--radius-card);
   --space-menu-row-block: 4px;
   --size-chat-menu: 220px;
   --space-chat-section: 16px;
@@ -205,6 +210,8 @@
   --radius-small: 6px;
   --shadow-menu: 0 8px 24px rgb(0 0 0 / 24%);
   --radius-medium: 8px;
+  --radius-card: 12px;
+  --radius-large: 16px;
   --motion-icon-duration: 220ms;
   --motion-icon-easing: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -265,6 +272,7 @@
   --color-image-checker: #EAE1F2;
   --shadow-tooltip: 0 4px 16px rgb(42 27 62 / 16%);
   --shadow-menu: 0 8px 24px rgb(42 27 62 / 12%);
+  --shadow-chat-composer: 0 6px 20px rgb(42 27 62 / 11%), 0 14px 36px rgb(42 27 62 / 7%);
   --color-code-keyword: #8B1675;
   --color-code-string: #9C3F1E;
   --color-code-number: #376B28;

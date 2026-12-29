@@ -9,6 +9,7 @@ use crate::{
     storage::Store,
 };
 use scope::{Scope, Stamp};
+pub(crate) use policy::{policy_rows, ssh_command_decision, PolicyRow};
 pub(crate) use scope::DirectoryTarget;
 use std::{collections::HashMap, sync::Mutex};
 pub use types::{Action, ApprovalMode, Decision, ExecutionBoundary, Permit, Preview};

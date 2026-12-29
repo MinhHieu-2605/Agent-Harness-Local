@@ -2,7 +2,7 @@
 import {useId} from 'react';
 import {APPROVAL_OPTIONS} from '../../config/chat.config';
 import type {ApprovalMode} from '../../config/chat.config';
-import {APPROVAL_POLICY_ROWS} from '../../config/settings.config';
+import type {ApprovalPolicyRow} from '../../config/settings.config';
 import {useTranslation} from '../../effects/useTranslation.effect';
 import {Icon} from '../ui/Icon';
 
@@ -11,6 +11,8 @@ interface Props {
   value: ApprovalMode;
   ready: boolean;
   error: string;
+  policyRows?: readonly ApprovalPolicyRow[];
+  policyError?: boolean;
   onChange: (mode: ApprovalMode) => void;
 }
 
@@ -21,12 +23,12 @@ const MODE_HEADINGS = {
 } as const;
 
 const STATUS_STYLE = {
-  Allowed: {label: 'Allowed', tone: 'allowed', icon: 'check'},
-  'Approval required': {label: 'Needs approval', tone: 'approval', icon: 'shield'},
-  Blocked: {label: 'Blocked', tone: 'blocked', icon: 'close'},
+  allow: {label: 'Allowed', tone: 'allowed', icon: 'check'},
+  approvalRequired: {label: 'Needs approval', tone: 'approval', icon: 'shield'},
+  deny: {label: 'Blocked', tone: 'blocked', icon: 'close'},
 } as const;
 
-export function PermissionsSettings({value, ready, error, onChange}: Props) {
+export function PermissionsSettings({value, ready, error, policyRows, policyError, onChange}: Props) {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Nhóm radio và tiêu đề bảng dùng ID riêng ===
   const id = useId();
   const t = useTranslation();
@@ -46,7 +48,8 @@ export function PermissionsSettings({value, ready, error, onChange}: Props) {
     {error && <p className="ui-field-error" role="alert">{t(error)}</p>}
     <section className="permission-comparison" aria-labelledby={`${id}-policy`}>
       <h2 id={`${id}-policy`}>{t('What the agent can do')}</h2>
-      <div className="permission-table-scroll" role="region" aria-labelledby={`${id}-policy`} tabIndex={0}>
+      {!policyRows && <p role={policyError ? 'alert' : 'status'}>{t(policyError ? 'Could not load the approval policy.' : 'Loading approval policy…')}</p>}
+      {policyRows && <div className="permission-table-scroll" role="region" aria-labelledby={`${id}-policy`} tabIndex={0}>
         <table className="permission-table" aria-labelledby={`${id}-policy`}>
           <colgroup><col className="permission-action-col" /><col span={3} /></colgroup>
           <thead>
@@ -58,7 +61,7 @@ export function PermissionsSettings({value, ready, error, onChange}: Props) {
             </tr>
           </thead>
           <tbody>
-            {APPROVAL_POLICY_ROWS.map(row => <tr key={row.action}>
+            {policyRows.map(row => <tr key={row.id}>
               <th scope="row">{t(row.action)}</th>
               {APPROVAL_OPTIONS.map(({id: mode}) => {
                 const status = STATUS_STYLE[row[mode]];
@@ -69,7 +72,7 @@ export function PermissionsSettings({value, ready, error, onChange}: Props) {
             </tr>)}
           </tbody>
         </table>
-      </div>
+      </div>}
     </section>
   </div>;
 }

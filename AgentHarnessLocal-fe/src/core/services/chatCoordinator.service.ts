@@ -7,7 +7,7 @@ import {chatApiError,chatApiErrorCode,hasModelStepLog} from '../utils/chatApi.ut
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Dữ liệu của phiên và lượt chat ===
 interface Port {get:(id:string)=>ChatSession|undefined;model:(id:string|null)=>ChatModel|undefined;flush:(session:ChatSession)=>Promise<void>;commit:(session:ChatSession)=>Promise<void>;}
 interface Status {replacingId?:string;pending:boolean;error:string;errorCode?:string;partial?:ChatPartial;}
-interface Job {startedAt:number;previousId?:string;requestId:string;cancelled:boolean;finished:boolean;settled:Promise<boolean>;partial?:ChatPartial;abort?:Promise<void>;decisions?:Set<string>;}
+interface Job {sshSessionId?:string;startedAt:number;previousId?:string;requestId:string;cancelled:boolean;finished:boolean;settled:Promise<boolean>;partial?:ChatPartial;abort?:Promise<void>;decisions?:Set<string>;}
 const IDLE:Status={pending:false,error:''};
 // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Điều phối stream và lưu lượt chat ===
 export class ChatCoordinator {
@@ -33,14 +33,16 @@ export class ChatCoordinator {
   try{await this.api.respondApproval(id,requestId,activityId,allow);}catch(error){job.decisions.delete(activityId);throw error;}
  }
  // Lease trước khi dùng bản nháp; mọi lần retry giữ nguyên tin người dùng.
- send(id:string,retry=false):Promise<boolean>{return this.run(id,retry?'retry':'send');}
- private async run(id:string,mode:'send'|'retry'|'resume'):Promise<boolean>{
+ send(id:string,retry=false,sshSessionId?:string|null):Promise<boolean>{return this.run(id,retry?'retry':'send',sshSessionId);}
+ private async run(id:string,mode:'send'|'retry'|'resume',sshSessionId?:string|null):Promise<boolean>{
   const retry=mode!=='send';
-  if(this.jobs.has(id))return false;let session=this.port.get(id);const model=session&&this.port.model(session.modelId);
+  if(this.jobs.has(id))return false;
+  if(sshSessionId===null){this.publish(id,{pending:false,error:chatApiError({code:'ssh_unavailable'}),errorCode:'ssh_unavailable'});return false;}
+  let session=this.port.get(id);const model=session&&this.port.model(session.modelId);
   if(!session||!model)return false;const last=session.messages.at(-1);if(retry?last?.role!=='user'&&last?.role!=='assistant':!session.draft.trim()&&!session.attachments.length)return false;
   let settle!: (resumable:boolean)=>void;
   const settled=new Promise<boolean>(resolve=>{settle=resolve;});
-  const job:Job={startedAt:performance.now(),previousId:retry&&last?.role==='assistant'&&!last.interrupted?last.id:undefined,requestId:crypto.randomUUID(),cancelled:false,finished:false,settled};
+  const job:Job={sshSessionId,startedAt:performance.now(),previousId:retry&&last?.role==='assistant'&&!last.interrupted?last.id:undefined,requestId:crypto.randomUUID(),cancelled:false,finished:false,settled};
   this.jobs.set(id,job);
   this.publish(id,{pending:true,error:''});
   let leased=false,resumable=true;
@@ -48,7 +50,7 @@ export class ChatCoordinator {
    if(!retry)await validateAttachments(session);await this.port.flush(session);if(job.cancelled)throw {code:'cancelled'};
    const thinking = !!(model.thinking && session.thinking) &&
     (mode !== 'resume' || continuingWebTask(session.messages));
-   await this.api.begin({sessionId:id,requestId:job.requestId,modelId:model.id,thinking});leased=true;if(job.cancelled)throw {code:'cancelled'};
+   await this.api.begin({sessionId:id,requestId:job.requestId,modelId:model.id,thinking,...(sshSessionId ? {sshSessionId} : {})});leased=true;if(job.cancelled)throw {code:'cancelled'};
    if(!retry){const latest=this.port.get(id);if(!latest)throw {code:'session'};const message={id:crypto.randomUUID(),role:'user' as const,createdAt:Date.now(),content:session.draft.trim(),codeMode:Boolean(session.codeMode),attachments:session.attachments};session={...latest,modelId:model.id,thinking:!!(model.thinking&&session.thinking),draft:'',attachments:[],messages:[...latest.messages,message]};await this.port.commit(session);}
    if(retry&&(session.modelId!==model.id||session.thinking!==!!(model.thinking&&session.thinking))){const latest=this.port.get(id);if(!latest)throw {code:'session'};await this.port.commit({...latest,modelId:model.id,thinking:!!(model.thinking&&session.thinking)});}
    if(job.cancelled)throw {code:'cancelled'};const reply=await this.api.generate(id,job.requestId,job.previousId,mode==='resume'&&last?.interrupted?last.id:undefined);if(job.cancelled)throw {code:'cancelled'};job.finished=true;
@@ -87,7 +89,7 @@ export class ChatCoordinator {
   await this.port.commit({...latest, messages: [...messages, message]});
  }
  // Chỉ mở request mới sau khi đã lưu kết quả và giải phóng request cũ.
- async resume(id:string):Promise<boolean>{
+ async resume(id:string,sshSessionId?:string|null):Promise<boolean>{
   const job=this.jobs.get(id);
   if(job){
    if(job.cancelled||job.finished||job.partial?.activities?.some(item=>item.status==='pending'||item.status==='running'))return false;
@@ -96,7 +98,7 @@ export class ChatCoordinator {
   }
   const last=this.port.get(id)?.messages.at(-1);
   if(last?.role!=='user'&&!last?.interrupted)return false;
-  return this.run(id,'resume');
+  return this.run(id,'resume',job ? job.sshSessionId : sshSessionId);
  }
  async cancel(id:string){const job=this.jobs.get(id);if(!job||job.finished||job.cancelled)return;job.cancelled=true;for(const listener of this.listeners)listener();await this.capturePartial(id,job);}
  stopAll(){for(const id of this.jobs.keys())void this.cancel(id);}

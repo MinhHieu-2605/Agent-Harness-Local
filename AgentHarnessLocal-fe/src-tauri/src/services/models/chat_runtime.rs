@@ -9,13 +9,14 @@ use crate::config::MODEL_CHAT_STREAM_INTERVAL_MS;
 use std::{
     collections::HashMap,
     future::Future,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::sync::oneshot;
 struct Active {
     job: ChatJob,
     target: ChatTarget,
+    ssh: Option<Arc<crate::services::terminal::Session>>,
     thinking: bool,
     sender: Option<oneshot::Sender<()>>,
     receiver: Option<oneshot::Receiver<()>>,
@@ -54,6 +55,7 @@ impl ChatRuntime {
         request_id: &str,
         target: impl Into<ChatTarget>,
         thinking: bool,
+        ssh: Option<Arc<crate::services::terminal::Session>>,
     ) -> Result<(), ProbeError> {
         let mut jobs = self.jobs.lock().map_err(|_| internal())?;
         if jobs.contains_key(session_id) {
@@ -92,6 +94,7 @@ impl ChatRuntime {
                 },
                 emitted: None,
                 target,
+                ssh,
                 thinking,
                 sender: Some(sender),
                 receiver: Some(receiver),
@@ -105,7 +108,7 @@ impl ChatRuntime {
         owner: &str,
         session_id: &str,
         request_id: &str,
-    ) -> Result<(ChatTarget, bool, oneshot::Receiver<()>), ProbeError> {
+    ) -> Result<(ChatTarget, bool, oneshot::Receiver<()>, Option<Arc<crate::services::terminal::Session>>), ProbeError> {
         let mut jobs = self.jobs.lock().map_err(|_| internal())?;
         let active = jobs
             .get_mut(session_id)
@@ -116,7 +119,7 @@ impl ChatRuntime {
             })
             .ok_or_else(cancelled)?;
         let receiver = active.receiver.take().ok_or_else(busy)?;
-        Ok((active.target.clone(), active.thinking, receiver))
+        Ok((active.target.clone(), active.thinking, receiver, active.ssh.clone()))
     }
     // Gắn câu trả lời vào đúng tin người dùng trước khi bắt đầu nhận delta.
     pub fn set_parent(

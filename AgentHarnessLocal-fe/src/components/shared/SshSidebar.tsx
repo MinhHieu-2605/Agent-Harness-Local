@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { SSH_NAME_MAX_LENGTH } from '../../config/terminal.config';
 import type { SshProfile, SshRow, TerminalController } from '../../config/terminal.config';
+import { sshConnectionStatus } from '../../core/utils/terminal.util';
 import { useTranslation } from '../../effects/useTranslation.effect';
 import { ConfirmDeleteDialog } from '../ui/ConfirmDeleteDialog';
 import { ActionMenu } from '../ui/ActionMenu';
@@ -30,8 +31,7 @@ function SshServerRow({ row: { profile, session, tabs }, controller, onRename, o
   const title = profile.name || profile.host;
   const activeTabs = tabs.filter(tab => tab.exitCode === null);
   const running = activeTabs.length > 0;
-  const status = running ? (activeTabs.some(tab => tab.ssh?.authenticated) ? 'Connected' : 'Connecting')
-    : (server?.disconnected || session?.exitCode !== 255 ? 'Disconnected' : 'Connection failed');
+  const status = sshConnectionStatus({ profile, session, tabs });
   const tone = status === 'Connected' ? 'ui-text-success' : status === 'Connection failed' ? 'ui-text-danger'
     : server?.disconnected ? 'ui-text-warning' : '';
   const selected = controller.activeSshRow?.profile.id === profile.id;

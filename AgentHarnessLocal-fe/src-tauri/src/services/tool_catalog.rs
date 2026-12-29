@@ -1,7 +1,7 @@
 // Chỉ nhúng tài liệu đã đăng ký. Không mở đường dẫn do model cung cấp.
 mod skill;
 use super::models::chat_types::PromptDocument;
-use super::permissions::ApprovalMode;
+use super::permissions::{ssh_command_decision, ApprovalMode, Decision};
 use quick_xml::{events::Event, Reader};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -90,6 +90,24 @@ pub(super) fn root() -> &'static str {
     prompt!("system-root").unwrap()
 }
 
+const SSH_SCOPE: &str = "The SSH server is independent of the local project. For connection status use ssh_status. For remote files call list_ssh_files with path=. or read_ssh_file with a relative path. These tools use the SSH session assigned to this turn. Public web tools are available separately.";
+const SSH_EXEC_SCOPE: &str = " For shell tasks on this server, call run_ssh_command with a command string. Each command runs in a fresh remote shell from the SSH login directory with no interactive input. Use cd in the same command when needed. A local project is unnecessary.";
+const SSH_INSPECTION: &str = concat!(
+    "To identify deployed web applications, use read-only SSH checks for enabled web or reverse proxy routes and match upstreams to listeners or containers. ",
+    "For Nginx, adapt this example to gather both kinds of evidence in one read-only call: ",
+    r#"`printf '%s\n' '[routes]'; grep -Eh '^[[:space:]]*(server_name|listen|proxy_pass)[[:space:]]' /etc/nginx/sites-enabled/* | head -n 30; "#,
+    r#"printf '%s\n' '[listeners]'; ss -lntp | head -n 30`. "#,
+    "Distinguish configured routes from observed running upstreams. Do not reload services to inspect them. ",
+    "Only for a broad inventory of running projects, check services, containers, and listening ports in one call. ",
+    "For a specific workload use the relevant targeted check instead. Broad Linux inventory example: `",
+    r#"printf '%s\n' '[services]'; if [ -x "$(command -v systemctl)" ]; then systemctl list-units --type=service --state=running --no-pager --no-legend | head -n 20; else echo 'systemctl unavailable'; fi; "#,
+    r#"printf '%s\n' '[containers]'; if [ -x "$(command -v docker)" ]; then docker ps --format '{{.Names}} {{.Image}} {{.Ports}}' | head -n 20; elif [ -x "$(command -v podman)" ]; then podman ps --format '{{.Names}} {{.Image}} {{.Ports}}' | head -n 20; else echo 'container CLI unavailable'; fi; "#,
+    r#"printf '%s\n' '[ports]'; if [ -x "$(command -v ss)" ]; then ss -lntup | head -n 21; else echo 'ss unavailable'; fi`. "#,
+    "Keep output brief and avoid full process dumps. Use more targeted checks only when needed. ",
+    "Report confirmed projects and any missing evidence. Answer in the latest user request's language, ",
+    "regardless of the tool output or prior replies. Vietnamese request: trả lời bằng tiếng Việt."
+);
+
 pub(super) struct TurnPrompt {
     environment: Value,
     title: String,
@@ -170,6 +188,33 @@ impl TurnPrompt {
         }
     }
 
+    pub(super) fn set_ssh(&mut self, name: &str, connected: bool, code_mode: bool, mode: ApprovalMode) {
+        self.environment["execution_target"] = json!("ssh");
+        self.environment["ssh_server"] = json!(name);
+        let access = code_mode.then(|| ssh_command_decision(mode));
+        self.environment["ssh_access"] = json!(match access {
+            Some(Decision::Allow) => "command_allowed",
+            Some(Decision::ApprovalRequired) => "command_with_approval",
+            _ => "read_only",
+        });
+        if code_mode {
+            self.environment["ssh_inspection"] = json!(SSH_INSPECTION);
+        }
+        self.set_ssh_connected(connected);
+    }
+
+    pub(super) fn set_ssh_connected(&mut self, connected: bool) {
+        self.environment["ssh_status"] = json!(if connected { "connected" } else { "disconnected" });
+    }
+
+    fn ssh_scope(&self) -> String {
+        match self.environment["ssh_access"].as_str() {
+            Some("command_with_approval") => format!("{SSH_SCOPE}{SSH_EXEC_SCOPE} Each command requires user approval in Chat."),
+            Some("command_allowed") => format!("{SSH_SCOPE}{SSH_EXEC_SCOPE} The selected approval mode permits commands without per-command confirmation."),
+            _ => format!("{SSH_SCOPE} This scope is read only."),
+        }
+    }
+
     fn environment_document(&self) -> PromptDocument {
         let mut output = String::from("<runtime_environment>\n");
         for (key, value) in self.environment.as_object().unwrap() {
@@ -177,12 +222,15 @@ impl TurnPrompt {
                 .as_str()
                 .map(str::to_owned)
                 .unwrap_or_else(|| value.to_string());
+            let value = value.chars()
+                .filter(|c| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}'))
+                .collect::<String>().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
             output.push_str(&format!("  <{key}>{value}</{key}>\n"));
         }
-        output.push_str(&format!(
-            "  <project_name>{}</project_name>\n  <tool_scope>A selected project is required for project files, commands, and code_mode only. Public web tools work in both modes without a project. For public information, open query-analysis.md with read_prompt_document and item=analysis.</tool_scope>\n</runtime_environment>",
-            self.title
-        ));
+        let scope = if self.environment["execution_target"] == "ssh" { self.ssh_scope() } else {
+            "A selected project is required for project files, commands, and code_mode only. Public web tools work in both modes without a project. For public information, open query-analysis.md with read_prompt_document and item=analysis.".into()
+        };
+        output.push_str(&format!("  <project_name>{}</project_name>\n  <tool_scope>{scope}</tool_scope>\n</runtime_environment>", self.title));
         PromptDocument {
             path: "runtime_environment".into(),
             output,
@@ -244,6 +292,10 @@ impl TurnPrompt {
 
     pub(super) fn fallback(&mut self, activity_id: &str) -> PromptDocument {
         self.environment["mode"] = json!("standard");
+        if self.environment["execution_target"] == "ssh" {
+            self.environment["ssh_access"] = json!("read_only");
+            self.environment.as_object_mut().unwrap().remove("ssh_inspection");
+        }
         self.document_checks[0] = Self::mode_document(false);
         let mut doc = self.environment_document();
         doc.id = Some(format!("{activity_id}:environment"));
@@ -267,7 +319,11 @@ impl TurnPrompt {
             "document": {"name": doc.path.rsplit('/').next(), "path": doc.path, "content": content},
         });
         if doc.item == "analysis" {
-            result["nextAction"] = json!("Apply the guide to the original request. Call write_execution_note with the expected output and next action. You may include the next call in the same batch after the note. For web research use read_tool_catalog with branch=web. For project tools use branch=code.");
+            result["nextAction"] = if self.environment["execution_target"] == "ssh" {
+                json!(self.ssh_scope())
+            } else {
+                json!("Apply the guide to the original request. Call write_execution_note with the expected output and next action. You may include the next call in the same batch after the note. For web research use read_tool_catalog with branch=web. For project tools use branch=code.")
+            };
         }
         result
     }
@@ -285,7 +341,9 @@ impl TurnPrompt {
             })
             .collect();
         let mut report = json!({"status":"succeeded","operation":"check_environment","environment":self.environment,"loaded":loaded});
-        if self.environment["project_selected"] == false && self.valid_document(3) {
+        if self.environment["execution_target"] == "ssh" {
+            report["nextAction"] = json!(self.ssh_scope());
+        } else if self.environment["project_selected"] == false && self.valid_document(3) {
             report["nextAction"] = json!(r#"Public web tools are available in both modes without a project. For public information call read_prompt_document with {"item":"analysis"} first, then use the web catalog. Ask to select a project only for project work."#);
         }
         report

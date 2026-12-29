@@ -5,10 +5,13 @@ import type { SVGProps } from 'react';
 type MoreIconProps = SVGProps<SVGSVGElement>;
 
 export function MoreIcon(props: MoreIconProps) {
-  // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Giữ nguyên hình học; CSS chung điều khiển nét, màu và kích thước ===
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" {...props}>
-      <path d="M5 12h.01M12 12h.01M19 12h.01" />
+      <g fill="currentColor" stroke="none">
+        <circle cx="5" cy="12" r="1.65" />
+        <circle cx="12" cy="12" r="1.65" />
+        <circle cx="19" cy="12" r="1.65" />
+      </g>
     </svg>
   );
 }

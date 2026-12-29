@@ -2,6 +2,7 @@
 import { useSearchParams } from 'react-router-dom';
 import { previewModelReply, testConnection, testModel } from '../../api/models.api';
 import { useAppearance } from '../../core/hooks/useAppearance.hook';
+import { usePermissionPolicy } from '../../core/hooks/usePermissionPolicy.hook';
 import { LEGACY_COLAB_MODEL_TIMEOUT_KEY, MODEL_TIMEOUT_KEY, TOOL_CALL_LIMIT_KEY } from '../../config/models.config';
 import { useOptionalModelSetting } from '../../core/hooks/useOptionalModelSetting.hook';
 import { useColabModelConnection } from '../../core/hooks/useColabConnection.hook';
@@ -27,6 +28,7 @@ export function SettingsPage() {
 
   // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Chuẩn hóa mục không tồn tại ===
   const section = getSettingsSection(params.get('section'));
+  const policy = usePermissionPolicy(section.id === 'permissions');
 
   // === [TẦNG 10 - HIỂN THỊ GIAO DIỆN (JSX)]: Ghép đúng mục cài đặt theo URL ===
   return <section className="settings-content" aria-labelledby="settings-section-title">
@@ -45,7 +47,7 @@ export function SettingsPage() {
     {section.id === 'storage' && <div className="general-settings"><HistoryMemorySettings /></div>}
     {section.id === 'appearance' && <AppearanceSettings key={`${ready}-${preferences.dayStart}-${preferences.nightStart}`} preferences={preferences} ready={ready} error={error} onChange={updateAppearance} />}
     {section.id === 'personalization' && <PersonalizationSettings colors={preferences} ready={ready} error={error} onChange={updateAppearance} />}
-    {section.id === 'permissions' && <PermissionsSettings value={preferences.defaultApprovalMode} ready={ready} error={error} onChange={updateDefaultApprovalMode} />}
+    {section.id === 'permissions' && <PermissionsSettings value={preferences.defaultApprovalMode} ready={ready} error={error} policyRows={policy.rows} policyError={policy.error} onChange={updateDefaultApprovalMode} />}
     {section.id === 'models' && <ModelSettingsSection models={models} focusColab={params.get('focus') === 'colab'} />}
   </section>;
 }

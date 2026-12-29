@@ -43,6 +43,7 @@ pub struct ChatBegin {
     pub request_id: String,
     pub model_id: String,
     pub thinking: bool,
+    pub ssh_session_id: Option<String>,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

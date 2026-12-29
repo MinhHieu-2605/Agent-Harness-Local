@@ -3,6 +3,7 @@ import { useTranslation } from '../../effects/useTranslation.effect';
 import type { ChatSession } from '../../config/chat.config';
 import { Icon } from '../ui/Icon';
 import { ActionMenu } from '../ui/ActionMenu';
+import { ChatSidebarTitle } from './ChatSidebarTitle';
 
 // === [TẦNG 2 - ĐỊNH NGHĨA KIỂU & HẰNG SỐ]: Đổi tên/chuyển dự án yêu cầu mở dialog tại ChatSidebar ===
 interface ChatSessionRowProps {
@@ -37,7 +38,7 @@ export function ChatSessionRow({ session, active, runningSessionIds, selectedSes
       {onToggleSelection && <input className="ui-checkbox chat-session-checkbox" type="checkbox" data-selection-target
         checked={selectedSessionIds?.has(session.id) ?? false} aria-label={t('Select chat: {name}').replace('{name}', displayTitle)}
         onChange={() => onToggleSelection(session.id)} />}
-      <button type="button" className="chat-session-name" data-selection-target={onToggleSelection ? true : undefined} data-tooltip={displayTitle} onClick={onToggleSelection ? () => onToggleSelection(session.id) : handleSelect} aria-current={active ? 'true' : undefined}><span>{displayTitle}</span></button>
+      <button type="button" className="chat-session-name" data-selection-target={onToggleSelection ? true : undefined} data-tooltip={displayTitle} onClick={onToggleSelection ? () => onToggleSelection(session.id) : handleSelect} aria-current={active ? 'true' : undefined}><ChatSidebarTitle label={displayTitle} /></button>
       {runningSessionIds?.has(session.id) && <span className="chat-session-running" role="img"
         aria-label={t('AI is running')} data-tooltip={t('AI is running')}><Icon name="chat-running" /></span>}
       {!onToggleSelection && <ActionMenu className="chat-row-menu-trigger" label={`${t('Actions')}: ${displayTitle}`} actions={[

@@ -3,10 +3,7 @@ import { useCallback,useEffect,useRef,useState } from 'react';
 import { TERMINAL_EMPTY,TERMINAL_POLL_MS } from '../../config/terminal.config';
 import type { SshConnection,SshRow,TerminalAction,TerminalController,TerminalMode,TerminalSession,TerminalShell,TerminalState } from '../../config/terminal.config';
 import { readTerminalClipboard,writeTerminalClipboard } from '../../api/terminalClipboard.api';
-import { encodeTerminalBytes } from '../utils/terminal.util';
-function serverKey(connection: SshConnection) {
-  return JSON.stringify([connection.host, connection.username, connection.port]);
-}
+import { encodeTerminalBytes, sshServerKey } from '../utils/terminal.util';
 
 export function useTerminal(projectId?:string|null,standalone=false,ssh=false,enabled=true):TerminalController {
   // === [TẦNG 4 - TRÍ NHỚ TRANG & THAM CHIẾU DOM]: Giao diện không sở hữu vòng đời process ===
@@ -18,8 +15,8 @@ export function useTerminal(projectId?:string|null,standalone=false,ssh=false,en
   // === [TẦNG 5 - DỮ LIỆU TÍNH TOÁN TỰ ĐỘNG]: Native giữ tab đang chọn giữa hai cửa sổ ===
   const active=state.sessions.find(session=>session.id===state.activeId)??state.sessions.at(-1)??null;
   const sshRows: SshRow[] = (state.sshProfiles ?? []).map(profile => {
-    const key = serverKey(profile);
-    const tabs = state.sessions.filter(session => session.ssh && serverKey(session.ssh) === key);
+    const key = sshServerKey(profile);
+    const tabs = state.sessions.filter(session => session.ssh && sshServerKey(session.ssh) === key);
     const rememberedId = lastSshTab.current.get(key);
     const session = tabs.find(tab => tab.id === rememberedId)
       ?? tabs.find(tab => tab.exitCode === null) ?? tabs.at(-1);
@@ -33,7 +30,7 @@ export function useTerminal(projectId?:string|null,standalone=false,ssh=false,en
       session.id === value.activeId && session.shell === 'ssh' && !liveIds.current.has(session.id));
     if (newSsh) setMode('terminal');
     const selected = value.sessions.find(session => session.id === value.activeId);
-    if (selected?.ssh) lastSshTab.current.set(serverKey(selected.ssh), selected.id);
+    if (selected?.ssh) lastSshTab.current.set(sshServerKey(selected.ssh), selected.id);
     liveIds.current = new Set(value.sessions.map(session => session.id));
     setState(value);
   }, []);
@@ -46,12 +43,12 @@ export function useTerminal(projectId?:string|null,standalone=false,ssh=false,en
   // === [TẦNG 7 - LUỒNG NGHIỆP VỤ CHÍNH]: Tạo shell trong dự án được chọn, không đổi cwd phiên cũ ===
   function create(selected:TerminalShell=shell){if(!bridge||creating)return;setCreating(true);setError(null);setShell(selected);setOpen(true);setMode('terminal');const folder=projectId===undefined?active?.projectId??null:projectId;void change(()=>bridge.create({shell:selected,projectId:folder})).catch(reportError).finally(()=>{if(mounted.current)setCreating(false);});}
   // Tạo phiên SSH bằng hàng đợi chung và hiện Terminal sau khi native nhận yêu cầu.
-  async function connectSsh(connection: SshConnection, newTab = false) {
+  async function connectSsh(connection: SshConnection, newTab = false, startInBackground = false) {
     if (!bridge) throw new Error('Open the Linux app to use Terminal.');
     setCreating(true);
     setError(null);
     try {
-      await change(() => bridge.create({ shell: 'ssh', ssh: connection, newTab }));
+      await change(() => bridge.create({ shell: 'ssh', ssh: connection, newTab, startInBackground }));
       setMode('terminal');
       setOpen(true);
     } finally {

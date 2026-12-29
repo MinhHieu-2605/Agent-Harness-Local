@@ -310,7 +310,12 @@ test('the default approval mode seeds new sessions and leaves existing sessions 
 
 test('permission settings render the selected default and a comparison of all three modes', async () => {
   const {PermissionsSettings} = await server.ssrLoadModule('/src/components/shared/PermissionsSettings.tsx');
-  const html = renderToStaticMarkup(createElement(PermissionsSettings, {value:'assisted', ready:true, error:'', onChange:noop}));
+  const policyRows = [
+    {id:'delete', action:'Delete files', ask:'approvalRequired', assisted:'approvalRequired', full:'allow'},
+    {id:'outsideScope', action:'Access outside the project, host shell or network', ask:'deny', assisted:'deny', full:'deny'},
+    {id:'sshCommand', action:'Run commands on the selected SSH server (Code Mode)', ask:'approvalRequired', assisted:'approvalRequired', full:'allow'},
+  ];
+  const html = renderToStaticMarkup(createElement(PermissionsSettings, {value:'assisted', ready:true, error:'', policyRows, onChange:noop}));
   assert.match(html, /checked="" value="assisted"/);
   assert.doesNotMatch(html, /Existing chats keep their selected approval mode/);
   assert.match(html, /<th scope="col" data-selected="true" aria-label="Approve for me"/);
@@ -319,6 +324,11 @@ test('permission settings render the selected default and a comparison of all th
   assert.match(deletion, /<td data-selected="true"><span class="permission-status" data-tone="approval"/);
   const outside = html.match(/<tr><th scope="row">Access outside the project, host shell or network<\/th>(.*?)<\/tr>/)?.[1];
   assert.equal([...outside.matchAll(/data-tone="blocked"/g)].length, 3);
+  const ssh = html.match(/<tr><th scope="row">Run commands on the selected SSH server \(Code Mode\)<\/th>(.*?)<\/tr>/)?.[1];
+  assert.deepEqual([...ssh.matchAll(/data-tone="([^"]+)"/g)].map(match => match[1]), ['approval', 'approval', 'allowed']);
+  const sshMenu = renderToStaticMarkup(createElement(ChatPermissionMenu, {value:'full', sshPolicy:policyRows[2], onChange:noop}));
+  assert.match(sshMenu, /data-tooltip="Approval mode: Full access · SSH commands run without per-command approval\."/);
+  assert.match(sshMenu, /data-tooltip="Approve for me · SSH commands require approval each time\."/);
 });
 
 test('Composer shows one action for a draft, a running response, or a resumable task', () => {

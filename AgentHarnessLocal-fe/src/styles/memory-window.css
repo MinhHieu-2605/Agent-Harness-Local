@@ -1,6 +1,9 @@
-.memory-window-content { flex: 1; min-height: 0; overflow: auto; }
+.memory-window { background: var(--color-chat-panel); }
+.memory-window > .folder-window-heading { border-color: var(--color-chat-line); }
+.memory-window.folder-window { border-color: var(--color-chat-line); }
+.memory-window-content { flex: 1; min-height: 0; overflow: auto; padding: var(--space-2); }
 .memory-window-card {
-  border: var(--size-border) solid var(--color-border);
+  border: var(--size-border) solid var(--color-chat-line);
   border-radius: var(--radius-medium);
   background: var(--color-bg);
   overflow: hidden;
@@ -9,10 +12,11 @@
 .memory-store-entry + .memory-store-entry { margin-top: var(--space-2); }
 .memory-panel-card {
   position: relative;
-  border: 0;
-  border-inline-start: 3px solid var(--memory-overlay-accent, var(--color-border));
-  border-radius: 0;
-  background: var(--memory-overlay-fill, var(--color-bg));
+  border: var(--size-border) solid var(--color-chat-line);
+  border-inline-start: 3px solid var(--memory-overlay-accent, var(--color-chat-line));
+  border-radius: var(--radius-card);
+  background: var(--memory-overlay-fill, var(--color-chat-log));
+  overflow: hidden;
 }
 .ui-button.memory-card-copy {
   position: absolute;
@@ -20,6 +24,7 @@
   inset-inline-end: var(--space-control-inline);
   z-index: 1;
   min-height: var(--size-chat-icon-button);
+  border-radius: var(--radius-medium);
   gap: var(--space-2);
   padding: 0 var(--space-3);
   background: var(--color-bg);
@@ -37,7 +42,7 @@
 .memory-store-entry > .memory-store-card > summary {
   min-height: calc(var(--size-chat-icon-button) + var(--space-2) + var(--space-2));
   padding-inline-end: 9rem;
-  background: var(--memory-overlay-fill, var(--color-surface-raised));
+  background: var(--memory-overlay-fill, var(--color-chat-log-heading));
 }
 .memory-window-card > summary {
   display: flex;
@@ -55,15 +60,23 @@
 .memory-window-card[open] > summary .icon { transform: rotate(90deg); }
 .memory-execution-log > .memory-window-raw {
   max-block-size: none;
-  border-block-start: 0;
-  padding-block-start: calc(var(--size-chat-icon-button) + var(--space-2) + var(--space-2));
+}
+.memory-execution-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--space-2) var(--space-control-inline);
+}
+.memory-execution-toolbar > .memory-card-copy { position: relative; inset: auto; }
+.memory-window-card > summary:focus-visible,
+.memory-window-raw:focus-visible {
+  outline-offset: calc(-1 * var(--size-focus));
 }
 .memory-panel-card .memory-window-raw { background: transparent; }
 .memory-store-entry > .memory-store-card { border: 0; border-radius: 0; }
 .memory-window-raw {
-  background: var(--memory-overlay-fill, var(--color-bg));
+  background: var(--memory-overlay-fill, var(--color-chat-log));
   color: var(--memory-readable-text, var(--color-text));
-  border-block-start: var(--size-border) solid var(--color-border);
+  border-block-start: var(--size-border) solid var(--color-chat-line);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -92,7 +105,6 @@
   flex: 1;
   min-height: 0;
   min-width: 0;
-  background: var(--color-sidebar);
 }
 .memory-window-detached .folder-window-heading .icon { width: var(--size-icon-small); height: var(--size-icon-small); }
 .memory-filter-button[data-filtered="true"] {
@@ -106,15 +118,18 @@
   inset: calc(var(--memory-filter-top, 0px) + var(--space-2)) max(var(--space-2), var(--memory-filter-right, 0px)) auto auto;
   width: min(240px, calc(100vw - max(var(--space-2), var(--memory-filter-right, 0px)) - var(--space-2)));
   margin: 0;
+  border-radius: var(--radius-card);
 }
 .memory-filter-controls { display: flex; align-items: center; gap: var(--space-2); }
 .memory-filter-controls .ui-input { flex: 1; }
-.memory-window-content .memory-window-raw { white-space: pre-wrap; overflow-wrap: anywhere; }
 .memory-store-card > summary { align-items: start; }
 .memory-store-label { min-width: 0; overflow-wrap: anywhere; }
 .memory-store-title { display: block; color: var(--color-text); }
 .memory-store-label time { display: block; font-size: var(--font-caption); }
 .memory-store-items { padding: var(--space-2); }
+.memory-store-card > summary + :is(.memory-store-items, .memory-store-text, .memory-store-result) {
+  border-block-start: var(--size-border) solid var(--color-chat-line);
+}
 .memory-store-text { padding: var(--space-control-inline); white-space: pre-wrap; overflow-wrap: anywhere; }
 .memory-store-result > span { display: block; padding: var(--space-2) var(--space-3); color: var(--color-secondary); }
 .chat-heading-actions .ui-icon-button[aria-expanded="true"][aria-controls="memory-window"] {

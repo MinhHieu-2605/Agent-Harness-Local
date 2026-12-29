@@ -82,3 +82,29 @@ test('Continue releases the stalled request and keeps its partial before startin
  assert.deepEqual(session.messages.map(message=>message.content),['Hello','First half','Second half']);
  assert.equal(session.messages[1].interrupted,true);
 });
+
+test('an SSH turn keeps the selected server through a tab change and an unavailable server preserves the draft', async () => {
+ const {ChatCoordinator}=await server.ssrLoadModule('/src/core/services/chatCoordinator.service.ts');
+ let session={id:'s',draft:'Read this server',modelId:'m',messages:[],attachments:[]};
+ let selected='server-a',releaseFlush;
+ const flushGate=new Promise(resolve=>{releaseFlush=resolve;});
+ const begins=[];
+ const controller=new ChatCoordinator({
+  begin:async request=>{begins.push(request);},generate:async()=>({content:'Read complete',modelId:'m',modelName:'Model'}),
+  cancel:async()=>{},release:async()=>{},
+ },{get:()=>session,model:()=>({id:'m'}),flush:()=>flushGate,commit:async value=>{session=value;}});
+
+ assert.equal(await controller.send('s',false,null),false);
+ assert.equal(controller.getState('s').errorCode,'ssh_unavailable');
+ assert.equal(session.draft,'Read this server');
+ assert.equal(begins.length,0);
+ const first=controller.send('s',false,selected);
+ selected='server-b';
+ releaseFlush();
+ assert.equal(await first,true);
+ assert.equal(begins[0].sshSessionId,'server-a');
+
+ session={...session,draft:'Read a different server'};
+ assert.equal(await controller.send('s',false,selected),true);
+ assert.equal(begins[1].sshSessionId,'server-b');
+});

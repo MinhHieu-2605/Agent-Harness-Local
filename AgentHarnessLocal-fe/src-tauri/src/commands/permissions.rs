@@ -1,6 +1,6 @@
 // === [TẦNG 1 - KHAI BÁO PHỤ THUỘC]: UI chỉ preflight/duyệt; không có IPC thực thi hoặc nhận mode/root ===
 use crate::{
-    services::permissions::{Action, PermissionGate, Preview},
+    services::permissions::{policy_rows, Action, PermissionGate, PolicyRow, Preview},
     NativeState,
 };
 use serde::Deserialize;
@@ -11,6 +11,12 @@ pub(super) struct CheckRequest {
     session_id: String,
     action: Action,
 }
+#[tauri::command]
+pub(super) fn permission_policy(window: Webview) -> Result<Vec<PolicyRow>, String> {
+    super::allowed(&window)?;
+    Ok(policy_rows())
+}
+
 #[tauri::command]
 pub(super) async fn permission_check(
     window: Webview,

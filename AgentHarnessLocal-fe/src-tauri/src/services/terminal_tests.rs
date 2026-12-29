@@ -179,7 +179,9 @@ fn ssh_refusal_retains_server_and_output_and_reconnect_replaces_its_session() {
     let active = terminals.get(&first.id).unwrap();
     assert_eq!(first.title, "Loopback fixture");
     assert_eq!(terminals.create_ssh(home.clone(), connection.clone(), false).unwrap().id, first.id);
-    active.resize(80, 24).unwrap();
+    // Kết nối từ Chat phải chạy được trước khi có trình hiển thị PTY.
+    active.start().unwrap();
+    active.start().unwrap();
     output_until(&active, "127.0.0.1");
     let deadline = Instant::now() + Duration::from_secs(5);
     while active.metadata().exit_code.is_none() && Instant::now() < deadline {
@@ -235,4 +237,19 @@ fn ssh_password_dialog_routes_once_and_never_echoes_the_secret() {
     assert!(session.respond_ssh_password(prompt, Some("private-fixture".into())).is_err());
     let output = output_until(&session, "AUTH_OK");
     assert!(!output.contains("private-fixture"));
+}
+
+impl Terminals {
+    pub(crate) fn authenticated_fixture(&self, name: &str) -> std::sync::Arc<Session> {
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args(["-c", "printf apex-auth-fixture; exec sleep 30"]);
+        let ssh = io::SshSession::new(
+            SshConnection { name: name.into(), host: "localhost".into(), username: "fixture".into(), port: 22 },
+            b"apex-auth-fixture".to_vec(), crate::services::ssh_folders::SshSocket::new().unwrap(), 1,
+        );
+        let session = self.spawn_session(None, std::env::temp_dir(), "ssh", command, false, Some(ssh)).unwrap();
+        output_until(&session, "apex-auth-fixture");
+        assert!(session.authenticated_ssh());
+        session
+    }
 }

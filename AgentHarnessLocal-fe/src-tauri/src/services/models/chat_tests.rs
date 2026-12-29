@@ -18,8 +18,8 @@ async fn real_chat_posts_full_history_and_parses_all_three_protocols(){
 }
 #[tokio::test]
 async fn lease_prevents_double_send_and_cancellation_wins_over_late_reply(){
- let runtime=ChatRuntime::default();runtime.begin("main","session","request",endpoint("http://localhost:1".into(),"openai"),false).unwrap();assert_eq!(runtime.begin("chat","session","other",endpoint("http://localhost:1".into(),"openai"),false).unwrap_err().code,"busy");
- assert!(runtime.take("chat","session","request").is_err());let(_,_,cancel)=runtime.take("main","session","request").unwrap();assert!(runtime.take("main","session","request").is_err());runtime.cancel("main","session","request").unwrap();let result=wait_for_reply(cancel,async{Ok::<_,super::types::ProbeError>("late reply")}).await;assert_eq!(result.unwrap_err().code,"cancelled");assert!(runtime.snapshot().is_empty());
+ let runtime=ChatRuntime::default();runtime.begin("main","session","request",endpoint("http://localhost:1".into(),"openai"),false,None).unwrap();assert_eq!(runtime.begin("chat","session","other",endpoint("http://localhost:1".into(),"openai"),false,None).unwrap_err().code,"busy");
+ assert!(runtime.take("chat","session","request").is_err());let(_,_,cancel,_)=runtime.take("main","session","request").unwrap();assert!(runtime.take("main","session","request").is_err());runtime.cancel("main","session","request").unwrap();let result=wait_for_reply(cancel,async{Ok::<_,super::types::ProbeError>("late reply")}).await;assert_eq!(result.unwrap_err().code,"cancelled");assert!(runtime.snapshot().is_empty());
 }
 #[test]
 fn thinking_off_and_no_tool_calls_are_explicit_in_chat_bodies(){let endpoint=endpoint("http://localhost".into(),"openai");let messages=[ChatTurn{role:"user".into(),content:"Hello".into(), code_mode: false}];assert_eq!(chat_adapters::body(Protocol::OpenAi,&endpoint,&messages,false)["reasoning_effort"],"none");assert_eq!(chat_adapters::body(Protocol::Ollama,&endpoint,&messages,false)["think"],false);assert!(chat_adapters::body(Protocol::Anthropic,&endpoint,&messages,false).get("thinking").is_none());}
@@ -28,7 +28,7 @@ async fn stop_aborts_an_http_response_that_has_started_but_is_still_waiting(){
  use std::{io::{Read,Write},net::TcpListener,sync::{Arc,mpsc},thread};
  let listener=TcpListener::bind("127.0.0.1:0").unwrap();let base=format!("http://{}",listener.local_addr().unwrap());let(tx,rx)=mpsc::channel();
  let server=thread::spawn(move||{let(mut socket,_)=listener.accept().unwrap();let mut bytes=[0;8192];let _=socket.read(&mut bytes);let _=write!(socket,"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nContent-Type: application/json\r\n\r\n");let _=socket.flush();tx.send(()).unwrap();thread::sleep(Duration::from_millis(350));});
- let runtime=Arc::new(ChatRuntime::default());runtime.begin("main","s","r",endpoint(base,"openai"),false).unwrap();let(super::chat_types::ChatTarget::Endpoint(endpoint),thinking,cancel)=runtime.take("main","s","r").unwrap() else {panic!("expected HTTP endpoint")};
+ let runtime=Arc::new(ChatRuntime::default());runtime.begin("main","s","r",endpoint(base,"openai"),false,None).unwrap();let(super::chat_types::ChatTarget::Endpoint(endpoint),thinking,cancel,_)=runtime.take("main","s","r").unwrap() else {panic!("expected HTTP endpoint")};
  let task=tokio::spawn(async move{wait_for_reply(cancel,chat_network::send(&endpoint,&[ChatTurn{role:"user".into(),content:"Hi".into(), code_mode: false}],thinking)).await});
  tokio::task::spawn_blocking(move||rx.recv_timeout(Duration::from_secs(3)).unwrap()).await.unwrap();runtime.cancel("main","s","r").unwrap();let result=tokio::time::timeout(Duration::from_millis(200),task).await.unwrap().unwrap();assert_eq!(result.unwrap_err().code,"cancelled");server.join().unwrap();
 }
@@ -40,7 +40,7 @@ async fn unsupported_thinking_off_is_reported_without_silently_enabling_reasonin
 #[test]
 fn stop_returns_even_throttled_text_and_keeps_lease_until_partial_is_saved(){
  use super::stream_decoder::StreamChunk;
- let runtime=ChatRuntime::default();runtime.begin("main","s","r",endpoint("http://localhost:1".into(),"openai"),false).unwrap();
+ let runtime=ChatRuntime::default();runtime.begin("main","s","r",endpoint("http://localhost:1".into(),"openai"),false,None).unwrap();
  runtime.set_parent("main","s","r","user-1".into()).unwrap();
  runtime.append("main","s","r",StreamChunk{content:"Xin ".into(),thinking:"Reason".into()});runtime.append("main","s","r",StreamChunk{content:"chào".into(),thinking:String::new()});
  assert!(runtime.abort("other","s","r").unwrap().is_none());let partial=runtime.abort("main","s","r").unwrap().unwrap();assert_eq!(partial.content,"Xin chào");assert_eq!(partial.model_steps[0].thinking,"Reason");assert_eq!(partial.sequence,2);
@@ -61,7 +61,7 @@ fn regenerate_sends_history_without_last_answer_but_does_not_change_saved_value(
 #[test]
 fn thinking_time_advances_then_freezes_when_answer_starts(){
  use super::stream_decoder::StreamChunk;
- let runtime=ChatRuntime::default();runtime.begin("main","s","r",endpoint("http://localhost:1".into(),"openai"),true).unwrap();
+ let runtime=ChatRuntime::default();runtime.begin("main","s","r",endpoint("http://localhost:1".into(),"openai"),true,None).unwrap();
  runtime.append("main","s","r",StreamChunk{content:String::new(),thinking:"Reason".into()});std::thread::sleep(Duration::from_millis(10));
  let during=runtime.partial("main","s","r").unwrap().model_steps[0].thinking_ms.unwrap();assert!(during>=5);
  runtime.append("main","s","r",StreamChunk{content:"Answer".into(),thinking:String::new()});let finished=runtime.partial("main","s","r").unwrap().model_steps[0].thinking_ms;std::thread::sleep(Duration::from_millis(10));assert_eq!(runtime.partial("main","s","r").unwrap().model_steps[0].thinking_ms,finished);
@@ -294,7 +294,7 @@ fn thinking_steps_remain_separate_on_stream_and_stop() {
     use super::chat_types::{ModelStep, WebReminder};
     use super::stream_decoder::StreamChunk;
     let runtime = ChatRuntime::default();
-    runtime.begin("main", "s", "r", endpoint("http://localhost:1".into(), "ollama"), true).unwrap();
+    runtime.begin("main", "s", "r", endpoint("http://localhost:1".into(), "ollama"), true, None).unwrap();
     assert!(runtime.start_step("main", "s", "r", ModelStep::new(0)).is_none());
     runtime.append("main", "s", "r", StreamChunk { content: String::new(), thinking: "Pl".into() });
     runtime.append("main", "s", "r", StreamChunk { content: String::new(), thinking: "an".into() });
