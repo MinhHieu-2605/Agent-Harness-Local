@@ -42,22 +42,21 @@ export function MemoryStoreView({cards, query}: {cards: SavedMemoryCard[]; query
     <p>{t(query && cards.length ? 'No matching memory entries.' : 'No saved memory cards in this chat yet.')}</p>
   </div>;
 
-  return visible.map(({id, createdAt, request, answer, title, reads, executions, output}) => {
+  return visible.map(({id, createdAt, title, reads, executions, output}) => {
     const time = messageTime(createdAt, language);
     return <div className="memory-store-entry memory-panel-card" data-memory-kind="store" data-memory-flow="output" key={id}>
-      <MemoryCardCopyButton source={output} />
-      <StoreDetails label={<>
-        <span className="memory-store-title">{title}</span>
-        {time && <time dateTime={time.iso}>{time.full}</time>}
-      </>}>
-        <MemoryCodeView source={output} kind="store" format="raw" flow="output" />
-        <div className="memory-store-items">
-          <StoreDetails label={t('User request')}><div className="memory-store-text">{request}</div></StoreDetails>
-          <StoredTools label={t('Reads')} activities={reads} />
-          <StoredTools label={t('Executions')} activities={executions} />
-          {answer && <StoreDetails label={t('Assistant answer')}><div className="memory-store-text">{answer}</div></StoreDetails>}
-        </div>
-      </StoreDetails>
+      <header className="memory-store-header">
+        <span className="memory-store-label">
+          <span className="memory-store-title">{title}</span>
+          {time && <time dateTime={time.iso}>{time.full}</time>}
+        </span>
+        <MemoryCardCopyButton source={output} />
+      </header>
+      <MemoryCodeView source={output} kind="store" flow="output" />
+      {(reads.length > 0 || executions.length > 0) && <div className="memory-store-items">
+        <StoredTools label={t('Reads')} activities={reads} />
+        <StoredTools label={t('Executions')} activities={executions} />
+      </div>}
     </div>;
   });
 }

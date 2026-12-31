@@ -36,26 +36,20 @@ const XML_PREVIEW = `<runtime_environment><mode name="code">enabled</mode>
   <project_selected>true</project_selected>
   <project_name>Apex Local</project_name></runtime_environment>`;
 
-const MEMORY_STORE_BEFORE_PREVIEW = `{ "card_id": "mem_042",
-  "title": "Review source",
-  "type": "read",
-  "status": "completed",
-  "section_id": "reads" }`;
-const MEMORY_STORE_AFTER_PREVIEW = `{ "card_id": "mem_043",
-  "title": "Verify source",
-  "type": "read",
-  "status": "completed",
-  "section_id": "answer" }`;
-const EXECUTION_MEMORY_BEFORE_PREVIEW = `{ "summary": "Source found",
-  "plan": ["Read", "Verify"],
-  "expected_output": "Verified summary",
-  "next_action": "Read source",
-  "refs": ["S1"] }`;
-const EXECUTION_MEMORY_AFTER_PREVIEW = `{ "summary": "Source read",
-  "plan": ["Read", "Verify"],
-  "expected_output": "Verified summary",
-  "next_action": "Verify source",
-  "refs": ["E1"] }`;
+const MEMORY_STORE_BEFORE_PREVIEW = JSON.stringify({
+  card_id: 'mem_042', title: 'Review source', type: 'read', status: 'completed', section_id: 'reads',
+});
+const MEMORY_STORE_AFTER_PREVIEW = JSON.stringify({
+  card_id: 'mem_043', title: 'Verify source', type: 'read', status: 'completed', section_id: 'answer',
+});
+const EXECUTION_MEMORY_BEFORE_PREVIEW = JSON.stringify({
+  summary: 'Source found', plan: ['Read', 'Verify'], expected_output: 'Verified summary',
+  next_action: 'Read source', refs: ['S1'],
+});
+const EXECUTION_MEMORY_AFTER_PREVIEW = JSON.stringify({
+  summary: 'Source read', plan: ['Read', 'Verify'], expected_output: 'Verified summary',
+  next_action: 'Verify source', refs: ['E1'],
+});
 const COLOR_FIELDS = [...DIFF_COLOR_FIELDS, XML_COLOR_FIELD, MEMORY_STORE_COLOR_FIELD, EXECUTION_MEMORY_COLOR_FIELD, ...MEMORY_OVERLAY_COLOR_FIELDS, ...EXECUTION_OVERLAY_COLOR_FIELDS];
 type Field = (typeof COLOR_FIELDS)[number];
 
@@ -134,14 +128,15 @@ export function PersonalizationSettings({colors, ready, error, onChange}: Props)
   }
 
   function renderMemoryPreviews(kind: 'store' | 'execution', before: string, after: string) {
+    const format = kind === 'store' ? colors.memoryStoreJsonFormat : colors.executionMemoryJsonFormat;
     return <div className="memory-preview-pair">
       <figure>
         <figcaption>{t('Memory before')}</figcaption>
-        <MemoryCodeView source={before} kind={kind} flow="input" format="raw" />
+        <MemoryCodeView source={before} kind={kind} flow="input" format={format} />
       </figure>
       <figure>
         <figcaption>{t('Memory after')}</figcaption>
-        <MemoryCodeView source={after} kind={kind} flow="output" format="raw" />
+        <MemoryCodeView source={after} kind={kind} flow="output" format={format} />
       </figure>
     </div>;
   }

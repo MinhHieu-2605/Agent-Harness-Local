@@ -129,9 +129,9 @@ test('Personalization renders both color controls, reset, and the shared diff pr
  }
  assert.doesNotMatch(html, /(?:Step|Bước) [12]|<details class="memory-window-card"/);
  const samples = [...html.matchAll(/<pre[^>]+(?:agent-xml-source|data-memory-kind)[^>]*><code>([\s\S]*?)<\/code>/g)];
- assert.deepEqual(samples.map(([, sample]) => sample.split('\n').length), [5, 5, 5, 5, 5]);
+ assert.deepEqual(samples.map(([, sample]) => sample.split('\n').length), [5, 1, 1, 12, 12]);
  for (const [, sample] of samples.slice(1)) {
-  assert.ok(sample.split('\n').every(line => line.includes('class="hljs-attr"') && line.includes(':')));
+  assert.match(sample, /class="hljs-attr"/);
   assert.match(sample, /class="hljs-string"/);
  }
  assert.doesNotMatch(html, /Theo giao diện|Theme default/);

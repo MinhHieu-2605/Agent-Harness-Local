@@ -4339,6 +4339,10 @@ async fn history_store_sends_only_the_current_turn_until_the_agent_requests_a_ca
             {"id":"test","preview":{"name":"run_command","command":"cargo test","startedAt":1797750861000_i64},
              "status":"succeeded","output":"12 TESTS PASSED","exitCode":0}
          ]},
+        {"id":"legacy","role":"user","content":"Inspect the web server"},
+        {"id":"legacy-reply","role":"assistant","content":"The proxy is listening."},
+        {"id":"interrupted","role":"user","content":"Interrupted request"},
+        {"id":"interrupted-reply","role":"assistant","interrupted":true,"content":"Partial response"},
         {"id":"new","role":"user","content":"Which test did we run?"}
     ]})).unwrap();
     let (endpoint, requests) = server(vec![
@@ -4358,7 +4362,7 @@ async fn history_store_sends_only_the_current_turn_until_the_agent_requests_a_ca
     assert!(store.history_store);
     assert_eq!(store.turns.len(), 1);
 
-    let result = super::run_chat(
+    let reply = super::run_chat(
         &fixture.store, &PermissionGate::default(), &AgentRuntime::default(),
         "main", "s", "history-test", &endpoint, &store.turns, false,
         port().0, store.history_store, None, None, None,
@@ -4367,14 +4371,19 @@ async fn history_store_sends_only_the_current_turn_until_the_agent_requests_a_ca
     assert!(offered(&wire[0], "search_memory"));
     assert!(!wire[0].to_string().contains("Check the project build"));
     assert!(wire[1].to_string().contains("Earlier build check"));
+    let list = result(&wire[1]);
+    assert_eq!(list["cards"][0]["card_id"], "legacy");
+    assert_eq!(list["cards"][0]["title"], "Inspect the web server");
+    assert_eq!(list["cards"][1]["card_id"], "old");
+    assert_eq!(list["cards"].as_array().unwrap().len(), 2);
     assert!(!wire[1].to_string().contains("12 TESTS PASSED"));
     assert!(!wire[2].to_string().contains("cargo test"));
     assert!(wire[3].to_string().contains("cargo test"));
     assert!(!wire[3].to_string().contains("12 TESTS PASSED"));
     assert!(wire[4].to_string().contains("12 TESTS PASSED"));
     assert!(wire.iter().all(|body| !body.to_string().contains("PRIVATE") && !body.to_string().contains("OTHER_FILE_BODY")));
-    assert_eq!(result.content, "We ran cargo test.");
-    assert!(result.activities.iter().any(|item| item.preview.name == "save_memory"
+    assert_eq!(reply.content, "We ran cargo test.");
+    assert!(reply.activities.iter().any(|item| item.preview.name == "save_memory"
         && item.status == "succeeded" && item.output.contains("Recall the build test")));
 }
 

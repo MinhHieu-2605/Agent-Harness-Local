@@ -17,7 +17,7 @@ export function useMemoryWindow(visible: boolean, kind: MemoryKind, session: Cha
   const live = enabled && partial?.sessionId === session?.id ? partial : undefined;
   const activities = live?.activities;
   const modelSteps = live?.modelSteps;
-  const store = useMemo(() => collectSavedCards(messages), [messages]);
+  const store = useMemo(() => collectSavedCards(messages, session?.id), [messages, session?.id]);
   const execution = useMemo(() => collectExecutionLogs(messages, activities, modelSteps), [messages, activities, modelSteps]);
   const executionHistory = useMemo(() => collectExecutionHistory(messages), [messages]);
   const readsByCard = useMemo(() => countMemoryReads(messages, activities), [messages, activities]);

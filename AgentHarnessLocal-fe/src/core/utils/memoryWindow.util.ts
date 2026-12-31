@@ -37,14 +37,14 @@ export interface MemoryWindowData {
   readsByCard?: Record<string, number>;
 }
 
-const READ_TOOLS = new Set(['read_file', 'list_files', 'search_files', 'web_api', 'web_browser', 'web_fetch', 'web_inspect', 'web_search']);
-const EXECUTION_TOOLS = new Set(['code_mode', 'copy_file', 'create_directory', 'delete_file', 'edit_file', 'run_command', 'write_file']);
+const READ_TOOLS = new Set(['read_file', 'list_files', 'search_files', 'web_api', 'web_browser', 'web_fetch', 'web_inspect', 'web_search', 'list_ssh_files', 'read_ssh_file']);
+const EXECUTION_TOOLS = new Set(['code_mode', 'copy_file', 'create_directory', 'delete_file', 'edit_file', 'run_command', 'run_ssh_command', 'write_file']);
 
 function savedTitle(activity: AgentActivity) {
   if (activity.preview.name !== 'save_memory' || activity.status !== 'succeeded') return;
   try {
     const {title} = JSON.parse(activity.output) ?? {};
-    return typeof title === 'string' && title.trim() ? title : undefined;
+    return typeof title === 'string' && title.trim() ? title.trim() : undefined;
   } catch {
     // Older activities can have an incomplete tool result.
   }
@@ -54,27 +54,48 @@ function toolEntry({id, preview, status, output, error}: AgentActivity): MemoryT
   return {id, name: preview.name, target: preview.path ?? preview.command ?? preview.query, status, output, error};
 }
 
-export function collectSavedCards(messages: readonly ChatMessage[]): SavedMemoryCard[] {
-  const turns: SavedMemoryCard[] = [];
+function memoryTime(timestamp: number | undefined) {
+  const date = new Date(timestamp ?? NaN);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+export function collectSavedCards(messages: readonly ChatMessage[], sessionId?: string): SavedMemoryCard[] {
+  const cards: SavedMemoryCard[] = [];
   let turn: SavedMemoryCard | undefined;
+  let finishedAt: number | undefined;
+
+  function addCard() {
+    if (!turn || (!turn.answer && !turn.title)) return;
+    const {id, createdAt, request, answer, reads, executions} = turn;
+    const title = turn.title || Array.from(request.trim().split(/\s+/).slice(0, 20).join(' ')).slice(0, 96).join('');
+    const type = reads.length ? (executions.length ? 'read_and_execute' : 'read') : executions.length ? 'execute' : null;
+    const reference = ({id, name, target, status}: MemoryTool) => ({tool: name, target, status, log_ref: id});
+    const output = JSON.stringify({
+      schema_version: 1, card_id: id, session_id: sessionId, title,
+      started_at: memoryTime(createdAt), finished_at: memoryTime(finishedAt),
+      status: answer ? 'completed' : 'interrupted', type,
+      request, reads: reads.map(reference), executions: executions.map(reference), answer: answer ?? null,
+    });
+    cards.push({...turn, title, output});
+  }
+
   for (const message of messages) {
     if (message.role === 'user') {
+      addCard();
       turn = {id: message.id, createdAt: message.createdAt, request: message.content, title: '', output: '', reads: [], executions: []};
-      turns.push(turn);
+      finishedAt = undefined;
     } else if (turn) {
-      if (!message.interrupted) turn.answer = message.content;
+      if (!message.interrupted && message.content?.trim()) turn.answer = message.content;
+      finishedAt = message.createdAt;
       for (const activity of message.activities ?? []) {
         if (READ_TOOLS.has(activity.preview.name)) turn.reads.push(toolEntry(activity));
         if (EXECUTION_TOOLS.has(activity.preview.name)) turn.executions.push(toolEntry(activity));
-        const title = savedTitle(activity);
-        if (title) {
-          turn.title = title;
-          turn.output = activity.output;
-        }
+        turn.title = savedTitle(activity) ?? turn.title;
       }
     }
   }
-  return turns.filter(turn => turn.title).reverse();
+  addCard();
+  return cards.reverse();
 }
 
 function readSnapshot(activity: AgentActivity): string | undefined {
@@ -136,7 +157,7 @@ function logsForTurn(messages: readonly ChatMessage[], live?: readonly AgentActi
       status: live ? 'running' : last?.interrupted ? 'interrupted' : 'completed',
     };
     return [...actions.values()].reverse().map(({item, groupId}, index) => ({
-      id: item.id, output: JSON.stringify(item.preview.executionAction, null, 2),
+      id: item.id, output: JSON.stringify(item.preview.executionAction),
       flow: index === 0 ? 'output' : 'input', journal: {...journal, groupId},
     }));
   }
@@ -176,7 +197,7 @@ export function executionJournalCards(logs: readonly MemoryLog[]): MemoryLog[] {
     return [{...log, id: group[0].id, output: JSON.stringify({
       schema_version: 1, session_id: sessionId, turn_id: turnId, user_request: request,
       started_at: startedAt, status, actions,
-    }, null, 2)}];
+    })}];
   });
 }
 

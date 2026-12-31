@@ -47,7 +47,9 @@
 .chat-permission-trigger > .icon { flex: none; }
 .chat-permission-trigger[aria-expanded="true"] { background: var(--color-hover); }
 .chat-permission-trigger:focus-visible { outline-offset: calc(-1 * var(--size-focus)); }
-.chat-permission-menu.ui-action-menu { width: max-content; min-width: min(var(--size-chat-menu), calc(100vw - var(--space-4))); }
+.chat-permission-menu.ui-action-menu { width: max-content; }
+.chat-permission-menu:popover-open { display: flex; flex-direction: column; }
+.chat-permission-menu > .ui-menu-item { width: auto; }
 .chat-permission-menu .ui-menu-item > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @container chat-composer (max-width: 30rem) {

@@ -118,8 +118,8 @@ export function MemoryWindow({data, detached, resizeHandle, onClose, onExpand, e
       {kind === 'store' ? <MemoryStoreView key={data.sessionId} cards={cards} query={query} /> :
         visibleLogs.length ? visibleLogs.map(({id, output, flow}) => <div className="memory-window-card memory-execution-log memory-panel-card"
           data-memory-kind="execution" data-memory-flow={flow} key={id}>
-          <div className="memory-execution-toolbar"><MemoryCardCopyButton source={output} /></div>
-          <MemoryCodeView source={output} kind="execution" format="raw" flow={flow} />
+          <MemoryCardCopyButton source={output} />
+          <MemoryCodeView source={output} kind="execution" flow={flow} />
         </div>) : <div className="folder-empty-state">
           <Icon name={query ? 'search' : MEMORY_ICON.execution} />
           <p>{t(query ? 'No matching memory entries.' : (mode === 'recent' ? 'No memory card for this turn yet.' : 'No execution memory logs in this chat yet.'))}</p>

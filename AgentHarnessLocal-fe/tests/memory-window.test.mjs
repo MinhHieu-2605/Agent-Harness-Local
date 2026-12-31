@@ -45,7 +45,7 @@ test('memory panel shows completed and live cards for the latest turn only', () 
   assert.equal((html.match(/class="ui-button memory-card-copy"[^>]*>.*?<span>Copy<\/span>/g) ?? []).length, 2);
   assert.match(html, /memory-execution-log memory-panel-card" data-memory-kind="execution" data-memory-flow="output"/);
   assert.match(html, /memory-execution-log memory-panel-card" data-memory-kind="execution" data-memory-flow="input"/);
-  assert.doesNotMatch(html, /<details|<summary|Step [12]|memory-branch-button/);
+  assert.doesNotMatch(html, /<details|<summary|Step [12]|memory-branch-button|memory-execution-toolbar/);
   assert.match(html, /data-memory-flow="output".*?Read &lt;report&gt;.*?data-memory-flow="input".*?Found the source/s);
   const logs = collectExecutionLogs([user, reply(saved)], [saved, live]);
   assert.deepEqual(logs.map(log => [log.output, log.flow]), [[live.output, 'output'], [saved.output, 'input']]);
@@ -82,13 +82,48 @@ test('only the requested memory kind renders and each panel has a filter', () =>
   assert.doesNotMatch(store, /aria-label="Execution mode"/);
 });
 
-test('store panel shows saved cards without rendering execution logs', () => {
+test('store shows completed turns and earlier explicitly saved cards as JSON', () => {
   const save = {id:'save', status:'succeeded', preview:{name:'save_memory'}, output:'{"title":"Stored title"}'};
-  const html = render([{...user,id:'stored',content:'Old request'},reply(save, activity('log', 'Execution snapshot'))],
-    undefined, 'store');
+  const ssh = {id:'ssh', status:'succeeded', preview:{name:'run_ssh_command', command:'cargo test'}, output:'12 passed'};
+  const messages = [
+    {...user,id:'stored',content:'Old request'}, reply(save, activity('log', 'Execution snapshot')),
+    {...user,id:'completed',content:'   Check   the project  '}, {...reply(ssh), content:'Tests passed.'},
+    {...user,id:'unfinished',content:'Unfinished request'}, {...reply(), interrupted:true, content:'Partial'},
+  ];
+  const cards = collectSavedCards(messages, 'current');
+  assert.deepEqual(cards.map(card => [card.id, card.title]), [['completed','Check the project'], ['stored','Stored title']]);
+  const data = JSON.parse(cards[0].output);
+  assert.equal(data.session_id, 'current');
+  assert.equal(data.type, 'execute');
+  assert.equal(data.answer, 'Tests passed.');
+  assert.deepEqual(data.executions, [{tool:'run_ssh_command', target:'cargo test', status:'succeeded', log_ref:'ssh'}]);
+  const html = render(messages, undefined, 'store');
   assert.match(html, /memory-store-entry memory-panel-card" data-memory-kind="store" data-memory-flow="output"/);
-  assert.match(html, /aria-label="Copy memory card".*?<span>Copy<\/span>.*?<summary>.*?Stored title/s);
-  assert.doesNotMatch(html, /Execution snapshot|Old request|memory-branch-button/);
+  assert.match(html, /<header class="memory-store-header">.*?Stored title.*?aria-label="Copy memory card"/s);
+  assert.match(html, /memory-window-raw.*?Tests passed\./s);
+  assert.doesNotMatch(html, /Execution snapshot|Unfinished request|memory-branch-button/);
+});
+
+test('both memory panels apply their own JSON display mode without changing the source', async () => {
+  const {updateAppearance} = await server.ssrLoadModule('/src/core/stores/appearance.store.ts');
+  const oldWindow = globalThis.window;
+  globalThis.window = {};
+  const request = {...user, id:'card', content:'Check the project'};
+  const saved = {...reply(activity('exec', 'Executed')), content:'Finished'};
+  const show = kind => render([request, saved], undefined, kind).match(/<pre[^>]*memory-window-raw[^>]*>(.*?)<\/pre>/s)[1];
+  const before = collectSavedCards([request, saved])[0].output;
+  try {
+    updateAppearance({memoryStoreJsonFormat:'pretty', executionMemoryJsonFormat:'raw'});
+    assert.match(show('store'), /\n {2}/);
+    assert.doesNotMatch(show('execution'), /\n {2}/);
+    updateAppearance({memoryStoreJsonFormat:'raw', executionMemoryJsonFormat:'pretty'});
+    assert.doesNotMatch(show('store'), /\n {2}/);
+    assert.match(show('execution'), /\n {2}/);
+    assert.equal(collectSavedCards([request, saved])[0].output, before);
+  } finally {
+    updateAppearance({memoryStoreJsonFormat:'raw', executionMemoryJsonFormat:'raw'});
+    globalThis.window = oldWindow;
+  }
 });
 
 test('execution filters keep raw logs and select the most active turn, preferring recent ties', async () => {

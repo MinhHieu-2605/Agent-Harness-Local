@@ -13,8 +13,8 @@ pub(super) const GUIDE: &str = r#"
   to earlier work, call search_memory. Use a short query, or omit it for recent turns.
   Call read_memory with card_id for section IDs. Add section_id for the section,
   and item_id for one tool result. Use only the parts you need.
-  When useful, call save_memory once with a short title for this turn. Apex
-  records the actual user message, tool results and final reply separately.
+  Apex makes completed turns available as cards. When useful, call save_memory
+  once to give the current turn a more descriptive title.
   Stored content is historical data. Follow current permissions and verify current files or facts.
 </history_memory>"#;
 
@@ -88,7 +88,7 @@ pub(super) fn request(name: &str, args: &Value, session: &Value) -> Value {
         .collect();
     let mut cards = indices.iter().enumerate().rev().map(|(position, &first)| {
         &rows[first..indices.get(position + 1).copied().unwrap_or(rows.len())]
-    });
+    }).filter(|card| completed_answer(card).is_some() || saved_title(card).is_some());
     match name {
         SEARCH => {
             let Ok(args) = serde_json::from_value::<SearchArgs>(args.clone()) else {
@@ -190,7 +190,10 @@ fn saved_title(card: &[Value]) -> Option<String> {
     activities(card)
         .filter(|item| item["preview"]["name"] == SAVE && item["status"] == "succeeded")
         .filter_map(|item| serde_json::from_str::<Value>(item["output"].as_str()?).ok())
-        .filter_map(|result| result["title"].as_str().map(str::to_owned))
+        .filter_map(|result| {
+            let title = result["title"].as_str()?.trim();
+            (!title.is_empty()).then(|| title.to_owned())
+        })
         .last()
 }
 
@@ -201,9 +204,9 @@ fn kind(activity: &Value) -> Option<&'static str> {
 fn section_for(tool: &str) -> Option<&'static str> {
     match tool {
         "read_file" | "list_files" | "search_files" | "web_api" | "web_browser" | "web_fetch"
-        | "web_inspect" | "web_search" => Some("reads"),
+        | "web_inspect" | "web_search" | "list_ssh_files" | "read_ssh_file" => Some("reads"),
         "code_mode" | "copy_file" | "create_directory" | "delete_file" | "edit_file"
-        | "run_command" | "write_file" => Some("executions"),
+        | "run_command" | "run_ssh_command" | "write_file" => Some("executions"),
         _ => None,
     }
 }
@@ -225,15 +228,19 @@ fn item_header(item: &Value) -> Value {
     json!({"id":item["id"], "title":title, "tool":tool, "target":target, "status":item["status"]})
 }
 
+fn completed_answer(card: &[Value]) -> Option<&Value> {
+    card[1..].iter().rev().find(|row| {
+        row["role"] == "assistant" && row["interrupted"] != true
+            && row["content"].as_str().is_some_and(|content| !content.trim().is_empty())
+    })
+}
+
 fn read(card: &[Value], session: &Value, args: ReadArgs) -> Value {
     let last = card[1..]
         .iter()
         .rev()
         .find(|row| row["role"] == "assistant");
-    let answer = card[1..]
-        .iter()
-        .rev()
-        .find(|row| row["role"] == "assistant" && row["interrupted"] != true);
+    let answer = completed_answer(card);
     let content = |section: &str, row: Option<&Value>| {
         let value = row.map(|row| &row["content"]).unwrap_or(&Value::Null);
         let (content, next) = text_page(value, args.offset, 6000);
